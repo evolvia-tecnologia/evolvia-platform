@@ -41,7 +41,7 @@ test('G6.8 worker PostgreSQL — escopo, claim entre réplicas, revogação, ret
     registrationData: { full_name: 'Pessoa teste', email, terms_acceptance: true, event_communications_consent: true },
     basePriceCents: 0, finalPriceCents: 0, status: 'CONFIRMED', confirmedAt: new Date(),
   } });
-  const registration = await makeRegistration('authorized@example.test');
+  const registration = await makeRegistration('authorized@example.test\u00a0');
   await makeRegistration('other@example.test');
   t.after(async () => {
     await prisma.participantAccessSession.deleteMany({ where: { eventId: event.id } });
@@ -77,9 +77,9 @@ test('G6.8 worker PostgreSQL — escopo, claim entre réplicas, revogação, ret
   const realAudience = new EventCommunicationAudienceService(prisma, authorization);
   const area = new ParticipantAreaService(prisma, {}, {}, {});
   const { accessToken } = await area.createSessionForReservation(event.id, org.id, registration.id);
-  const audience = { snapshot: async (user, eventId, filters, consentOnly, tx) => {
+  const audience = { snapshot: async (user, eventId, filters, consentOnly, tx, lockedRegistrationIds) => {
     if (preflightFails) throw new Error('banco indisponível antes de chamar o transporte');
-    const result = await realAudience.snapshot(user, eventId, filters, consentOnly, tx);
+    const result = await realAudience.snapshot(user, eventId, filters, consentOnly, tx, lockedRegistrationIds);
     if (revokeAfterSnapshot && !tx) {
       revokeAfterSnapshot = false;
       await area.revokeEventCommunicationConsent(event.slug, 'Bearer ' + accessToken);

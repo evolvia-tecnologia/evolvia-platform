@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { Prisma } from '@prisma/client';
 import { AuthorizationService } from './authorization.service';
 import { EVENT_EDITOR_ROLES } from './membership-policy';
+import { readRegistrationEmail } from './registration-confirmation-mail.policy';
 import { PrismaService } from './prisma.service';
 import { COMMUNICATION_SCIENTIFIC_STATUSES, communicationAudienceInput, uniqueCommunicationContacts, hasCommunicationOptIn } from './event-communication-audience.policy';
 
@@ -22,7 +23,7 @@ export class EventCommunicationAudienceService {
   // Server-side complete audience snapshot for durable outbox preparation. Never
   // expose this full contact list through a public controller.
   async snapshot(userId: string, eventId: string, raw: unknown, consentOnly = false,
-    transaction?: Prisma.TransactionClient) {
+    transaction?: Prisma.TransactionClient, lockedRegistrationIds?: readonly string[]) {
     const client = transaction ?? this.prisma;
     const scope = transaction ? await (async () => {
       const event = await transaction.event.findUnique({ where: { id: eventId }, select: { id: true, organizationId: true } });
@@ -76,8 +77,8 @@ export class EventCommunicationAudienceService {
     if (input.categoryIds.length) filters.push({ categoryId: { in: input.categoryIds } });
     const predicates = input.filterMode === 'OR' && filters.length > 1 ? [{ OR: filters }] : filters;
     const rows = await client.eventRegistrationReservation.findMany({
-      where: { AND: [scope, { status: 'CONFIRMED' }, ...predicates] },
-      select: { registrationData: true }, orderBy: { id: 'asc' }, take: 5001,
+      where: { AND: [scope, { status: 'CONFIRMED' }, ...predicates, ...(lockedRegistrationIds ? [{ id: { in: [...lockedRegistrationIds] } }] : [])] },
+      select: { id: true, registrationData: true }, orderBy: { id: 'asc' }, take: 5001,
     });
     if (rows.length > 5000) throw new ConflictException('Esta prévia suporta até 5000 inscrições. Selecione categorias para reduzir o público. Nenhuma lista parcial foi gerada.');
     const eligible = consentOnly ? rows.filter(row => hasCommunicationOptIn(row.registrationData)) : rows;
@@ -93,13 +94,22 @@ export class EventCommunicationAudienceService {
       seenEmails.add(email);
       contacts.push({ ...contact, email });
     }
-    return { eventId, audience: 'CONFIRMED_REGISTRATIONS', filters: input, contacts,
+    const registrationIdsByEmail = new Map<string, string[]>();
+    if (consentOnly) for (const row of eligible) {
+      const email = readRegistrationEmail(row.registrationData);
+      if (!email) continue;
+      const key = email.trim().toLowerCase();
+      const ids = registrationIdsByEmail.get(key) ?? [];
+      ids.push(row.id);
+      registrationIdsByEmail.set(key, ids);
+    }
+    return { eventId, audience: 'CONFIRMED_REGISTRATIONS', filters: input, contacts, registrationIdsByEmail,
       matchedRegistrations: rows.length, missingEmail,
       duplicates: initialDuplicates + foldedDuplicates, excludedWithoutConsent: rows.length - eligible.length };
   }
 
   async preview(userId: string, eventId: string, raw: unknown) {
-    const { contacts, ...summary } = await this.snapshot(userId, eventId, raw);
+    const { contacts, registrationIdsByEmail: _internalIds, ...summary } = await this.snapshot(userId, eventId, raw);
     const page = summary.filters.page;
     return { ...summary, total: contacts.length, page, pageSize: 50,
       items: contacts.slice((page - 1) * 50, page * 50), sendingAvailable: false };

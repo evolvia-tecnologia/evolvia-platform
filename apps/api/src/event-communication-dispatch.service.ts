@@ -70,6 +70,10 @@ export class EventCommunicationDispatchService implements OnModuleInit, OnModule
       AND "eventId" = ${scope.eventId} AND "organizationId" = ${scope.organizationId} FOR UPDATE`;
     const rows = await tx.eventCommunicationRecipient.groupBy({ by: ['status'],
       where: { eventId: scope.eventId, organizationId: scope.organizationId, batchId } });
+    if (!rows.length) {
+      this.logger.warn('communication_batch_empty_aggregate');
+      return;
+    }
     const states = new Set(rows.map(row => row.status));
     const status = states.has('CLAIMED') || states.has('PENDING') ? 'SENDING' :
       states.size === 1 ? rows[0].status : 'PARTIAL';
@@ -111,6 +115,8 @@ export class EventCommunicationDispatchService implements OnModuleInit, OnModule
     if (email !== config.mailbox || !row.batch.startedByUserId) return 'CANCELLED';
     const eligible = await this.audience.snapshot(row.batch.startedByUserId, eventId, row.batch.audienceFilters, true);
     if (!eligible.contacts.some(contact => contact.email === email)) return 'CANCELLED';
+    const registrationIds = eligible.registrationIdsByEmail?.get(email) ?? [];
+    if (!registrationIds.length) return 'CANCELLED';
     const org = await this.prisma.organization.findFirst({ where: { id: organizationId, status: 'ACTIVE' }, select: { id: true } });
     if (!org) return 'CANCELLED';
     const event = await this.prisma.event.findFirst({ where: { id: eventId, organizationId, status: 'PUBLISHED' }, select: { id: true } });
@@ -139,12 +145,12 @@ export class EventCommunicationDispatchService implements OnModuleInit, OnModule
         if (!organizations.length) return 'CANCELLED';
         const registrations = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "EventRegistrationReservation"
           WHERE "eventId" = ${eventId} AND "organizationId" = ${organizationId}
-            AND lower(btrim("registrationData"->>'email')) = ${email}
+            AND id IN (${Prisma.join(registrationIds)})
           ORDER BY id FOR UPDATE`;
         if (!registrations.length) return 'CANCELLED';
         // Same transaction/connection as the locks, with the existing audience
         // filters and strict boolean opt-in; no stale snapshot is authoritative.
-        const finalAudience = await this.audience.snapshot(row.batch.startedByUserId!, eventId, row.batch.audienceFilters, true, tx);
+        const finalAudience = await this.audience.snapshot(row.batch.startedByUserId!, eventId, row.batch.audienceFilters, true, tx, registrations.map(registration => registration.id));
         if (!finalAudience.contacts.some(contact => contact.email === email)) return 'CANCELLED';
         const claims = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "EventCommunicationRecipient"
           WHERE id = ${row.id}::uuid AND "eventId" = ${eventId} AND "organizationId" = ${organizationId}
