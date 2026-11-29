@@ -1,4 +1,5 @@
 import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
+import { readExternalProviderJson } from './external-provider-json';
 
 export type SandboxRefund = {
   requestId: string; paymentId: string; checkoutId: string; amountCents: number; checkoutCents: number;
@@ -24,7 +25,7 @@ export async function readSandboxPayment(paymentId: string, token: string) {
   try {
     const response = await callAsaas(paymentId, token);
     if (!response.ok) { await response.body?.cancel(); throw new Error(); }
-    return await response.json() as { id?: unknown; checkoutSession?: unknown; billingType?: unknown; value?: unknown;
+    return await readExternalProviderJson(response) as { id?: unknown; checkoutSession?: unknown; billingType?: unknown; value?: unknown;
       split?: unknown; refunds?: unknown; status?: unknown } | null;
   } catch { throw new ServiceUnavailableException('Consulta ao sandbox indisponível.'); }
 }
