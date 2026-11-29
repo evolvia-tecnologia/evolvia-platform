@@ -64,15 +64,18 @@ test('G6.8 snapshot completo conserva prévia, mas lote só usa inscrições con
     event: { findUnique:async()=>({id:'event-a',organizationId:'org-a'}) },
     eventRegistrationReservation: {findMany:async({where,select,take})=>{
       assert.deepEqual(where.AND.slice(0,2),[{eventId:'event-a',organizationId:'org-a'},{status:'CONFIRMED'}]);
-      assert.deepEqual(select,{registrationData:true});assert.equal(take,5001);reads++;return rows;
+      assert.deepEqual(select,{id:true,registrationData:true});assert.equal(take,5001);reads++;return rows.map((row,index)=>({id:`reservation-${index}`, ...row}));
     }},
   }, {requireRole:async()=>{}});
   const audience = await service.snapshot('owner','event-a',{},true);
   assert.deepEqual(audience.contacts.map(x=>x.email), ['ana@example.test']);
   assert.equal(audience.excludedWithoutConsent,2);
+  assert.deepEqual(audience.registrationIdsByEmail.get('ana@example.test'), ['reservation-0','reservation-3']);
+  assert.equal(audience.registrationIdsByEmail.size,1);
   const preview = await service.preview('owner','event-a',{});
   assert.equal(preview.total,3, 'prévia ainda indica contatos encontrados antes do consentimento');
   assert.equal(preview.sendingAvailable,false);
+  assert.equal(Object.hasOwn(preview,'registrationIdsByEmail'),false);
   assert.equal(reads,2);
   await assert.rejects(service.snapshot('owner','event-a',{audience:'ALL_SCIENTIFIC_AUTHORS'},true),
     /consentimento/u);

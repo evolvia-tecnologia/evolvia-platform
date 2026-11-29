@@ -5,7 +5,7 @@ import { EventCommunicationAudienceService } from '../dist/event-communication-a
 function harness(rows=[]) {
   const queries=[];let allowed=true, categoryCount=1;
   const scope={eventId:'evt-a',organizationId:'org-a'};
-  const prisma={event:{findUnique:async()=>({id:'evt-a',organizationId:'org-a'})},eventRegistrationCategory:{count:async({where})=>{assert.equal(where.eventId,scope.eventId);assert.equal(where.organizationId,scope.organizationId);return categoryCount;},findMany:async({where})=>{assert.deepEqual(where,scope);return []; }},eventRegistrationReservation:{findMany:async(query)=>{queries.push(query);assert.deepEqual(query.where.AND[0],scope);assert.deepEqual(query.where.AND[1],{status:'CONFIRMED'});assert.deepEqual(query.select,{registrationData:true});return rows;}}};
+  const prisma={event:{findUnique:async()=>({id:'evt-a',organizationId:'org-a'})},eventRegistrationCategory:{count:async({where})=>{assert.equal(where.eventId,scope.eventId);assert.equal(where.organizationId,scope.organizationId);return categoryCount;},findMany:async({where})=>{assert.deepEqual(where,scope);return []; }},eventRegistrationReservation:{findMany:async(query)=>{queries.push(query);assert.deepEqual(query.where.AND[0],scope);assert.deepEqual(query.where.AND[1],{status:'CONFIRMED'});assert.deepEqual(query.select,{id:true,registrationData:true});return rows;}}};
   const service=new EventCommunicationAudienceService(prisma,{requireRole:async(_user,org,roles)=>{assert.equal(org,'org-a');assert.ok(!roles.includes('OPERATOR'));if(!allowed)throw Error('forbidden');}});
   return {service,queries,deny:()=>allowed=false,crossCategory:()=>categoryCount=0};
 }
