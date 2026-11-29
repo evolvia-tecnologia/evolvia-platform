@@ -45,6 +45,7 @@ jobs:
           node --test scripts/validate-gate1-human-accessibility-evidence.test.mjs
           # Guardrails do seed comercial rodam na raiz; a imagem API tem contexto ./apps/api.
           node --test scripts/seed-commercial-pilots.test.mjs
+          node --test scripts/event-communication-parser-parity.test.mjs
 
       - name: Instalar o Poppler
         run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
