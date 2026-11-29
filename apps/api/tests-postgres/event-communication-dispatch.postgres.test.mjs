@@ -101,6 +101,7 @@ test('G6.8 worker PostgreSQL — escopo, claim entre réplicas, revogação, ret
     assert.deepEqual(message.to, [mailbox]);
     assert.equal(message.text, 'Mensagem aprovada');
     assert.match(message.html, /font-size:24px/u);
+    assert.match(message.html, /color:#0b64e5/u);
     assert.doesNotMatch(message.html, /\[\[fmt/u);
     return 202;
   };

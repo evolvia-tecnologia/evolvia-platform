@@ -33,9 +33,13 @@ const FONTES = new Map<string, string>([
   ['serif', 'serif'],
 ]);
 const TAMANHOS = new Set([12, 14, 16, 18, 20, 24]);
-const CORES = new Set([
-  'navy', 'navy-soft', 'blue', 'blue-soft', 'text', 'muted', 'success', 'warning', 'danger',
+// Values copied from apps/web/app/design-tokens.css (light theme).
+const PALETA = new Map<string, string>([
+  ['navy', '#111a2f'], ['navy-soft', '#22365e'], ['blue', '#0b64e5'],
+  ['blue-soft', '#0748a4'], ['text', '#10233d'], ['muted', '#52647b'],
+  ['success', '#147449'], ['warning', '#875600'], ['danger', '#a52b2b'],
 ]);
+const CORES = new Set(PALETA.keys());
 
 const MARCADORES = /\[\[fmt\b[^\n]*?\]\]|\[\[fmt\b|\[\[\/fmt\]\]/gu;
 const ABERTURA = /^\[\[fmt ([a-z-]+) (12|14|16|18|20|24) ([a-z-]+)\]\]$/u;
@@ -136,7 +140,7 @@ export function converterCorpoDaComunicacao(corpo: unknown): ConteudoDaComunicac
     // Atributos montados a partir do conjunto fechado, nunca da entrada: a
     // fonte sai do Map, o tamanho e numero ja validado, e a cor vai como
     // `data-` nomeado, nao como valor CSS. Ver a nota sobre a paleta abaixo.
-    return `<span style="font-family:${trecho.estilo.fonte};font-size:${trecho.estilo.tamanho}px"`
+    return `<span style="font-family:${trecho.estilo.fonte};font-size:${trecho.estilo.tamanho}px;color:${PALETA.get(trecho.estilo.cor)}"`
       + ` data-evolvia-cor="${escaparHtml(trecho.estilo.cor)}">${seguro}</span>`;
   }).join('');
 

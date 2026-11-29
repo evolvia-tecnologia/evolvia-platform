@@ -22,8 +22,18 @@ export class EventCommunicationAudienceService {
   // Server-side complete audience snapshot for durable outbox preparation. Never
   // expose this full contact list through a public controller.
   async snapshot(userId: string, eventId: string, raw: unknown, consentOnly = false,
-    client: Pick<Prisma.TransactionClient, 'scientificSubmissionAuthor' | 'eventRegistrationCategory' | 'eventRegistrationReservation'> = this.prisma) {
-    const scope = await this.scope(userId, eventId);
+    transaction?: Prisma.TransactionClient) {
+    const client = transaction ?? this.prisma;
+    const scope = transaction ? await (async () => {
+      const event = await transaction.event.findUnique({ where: { id: eventId }, select: { id: true, organizationId: true } });
+      if (!event?.organizationId) throw new NotFoundException('Evento não encontrado.');
+      const member = await transaction.organizationMembership.findFirst({ where: {
+        organizationId: event.organizationId, userId, status: 'ACTIVE',
+        organization: { status: 'ACTIVE' }, role: { in: [...EVENT_EDITOR_ROLES] },
+      }, select: { id: true } });
+      if (!member) throw new NotFoundException('Evento não encontrado.');
+      return { eventId: event.id, organizationId: event.organizationId };
+    })() : await this.scope(userId, eventId);
     let input;
     try { input = communicationAudienceInput(raw); } catch (error) { throw new BadRequestException((error as Error).message); }
     if (input.audience !== 'CONFIRMED_REGISTRATIONS') {

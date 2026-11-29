@@ -111,7 +111,7 @@ export class EventCommunicationDispatchService implements OnModuleInit, OnModule
     const content = converterCorpoDaComunicacao(row.batch.body);
     if (!content.confiavel) return 'FAILED';
     const key = bulkKey(organizationId, eventId, batchId, row.id);
-    const req = new Request(config.endpoint, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
+    const makeRequest = () => new Request(config.endpoint, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + config.token, 'Idempotency-Key': key },
       body: JSON.stringify({ schema: 'evolvia.transactional-email.v1', message: {
         from: config.sender, to: [email], subject: row.batch.subject.replace(/[\r\n]/g, ' '), text: content.textoSimples, html: content.html.replace(/\n/gu, '<br>'),
@@ -121,7 +121,8 @@ export class EventCommunicationDispatchService implements OnModuleInit, OnModule
     // while these locks are held. An uncertain post must NEVER be retried.
     let invoked = false;
     try {
-      return await this.prisma.$transaction(async tx => {
+      return await this.prisma.$transaction<Outcome>(async tx => {
+        const startedAt = performance.now();
         const events = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Event"
           WHERE id = ${eventId} AND "organizationId" = ${organizationId}
             AND status = 'PUBLISHED' FOR SHARE`;
@@ -143,9 +144,13 @@ export class EventCommunicationDispatchService implements OnModuleInit, OnModule
             AND "claimToken" = ${row.claimToken}::uuid AND status = 'CLAIMED'
             AND "claimUntil" > clock_timestamp() + INTERVAL '15 seconds' FOR UPDATE`;
         if (!claims.length) return 'UNKNOWN';
+        // Do not begin a 10s request when the transaction has insufficient
+        // remaining time. Releasing a lock after a timeout is not a retry permit.
+        if (performance.now() - startedAt > 8_000) return 'PENDING';
+        const request = makeRequest();
         invoked = true;
         try {
-          const status = await post(req);
+          const status = await post(request);
           if (status >= 200 && status < 300) return 'ACCEPTED';
           if ([400, 401, 403, 404, 422].includes(status)) return 'FAILED';
           return 'UNKNOWN';

@@ -32,6 +32,7 @@ test('o estilo permitido vira atributo, com fonte do conjunto e tamanho em px', 
   assert.equal(r.confiavel, true);
   assert.match(r.html, /font-family:serif/u);
   assert.match(r.html, /font-size:24px/u);
+  assert.match(r.html, /color:#0b64e5/u);
   assert.match(r.html, /data-evolvia-cor="blue"/u);
   assert.match(r.html, />Titulo<\/span>/u);
   assert.deepEqual(r.trechos, [{ texto: 'Titulo', estilo: { fonte: 'serif', tamanho: 24, cor: 'blue' } }]);
