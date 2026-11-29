@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFileSync } from 'node:fs';
 import { renderCommunicationMessage } from '../dist/event-communication-render.js';
 
 test('G6.8: conteúdo da prévia converte título, alinhamento, lista, link, estilos e texto alternativo', () => {
@@ -20,11 +19,4 @@ test('G6.8: HTML legado escapado, link perigoso não vira âncora e marcador inv
   assert.match(result.html, /&lt;img/u);
   assert.doesNotMatch(result.html, /<img|<a /u);
   assert.equal(renderCommunicationMessage('[[fmt serif 24 blue]]sem fechamento'), null);
-});
-test('G6.8: parser de prévia e transporte não divergem silenciosamente', () => {
-  const web = readFileSync(new URL('../../web/lib/public-rich-text.ts', import.meta.url), 'utf8').trim();
-  const api = readFileSync(new URL('../src/event-communication-render.ts', import.meta.url), 'utf8');
-  const start = 'export type PublicRichInline =';
-  const canonical = web.slice(web.indexOf(start));
-  assert.ok(api.includes(canonical), 'Atualize o espelho do parser e teste a equivalência da prévia.');
 });

@@ -47,7 +47,6 @@ export class EventCommunicationBatchService {
   private async persistedSummary(scope: BatchScope, batch: BatchSummarySource,
     client: Pick<Prisma.TransactionClient, 'eventCommunicationRecipient'> = this.prisma) {
     const [summary] = await this.summaries(scope, [batch], client);
-    if (!summary) throw new NotFoundException('Lote não encontrado.');
     return summary;
   }
 
