@@ -40,6 +40,7 @@ const PALETA = new Map<string, string>([
   ['success', '#147449'], ['warning', '#875600'], ['danger', '#a52b2b'],
 ]);
 const CORES = new Set(PALETA.keys());
+export function corDaComunicacao(token: string): string { return PALETA.get(token) ?? '#10233d'; }
 
 const MARCADORES = /\[\[fmt\b[^\n]*?\]\]|\[\[fmt\b|\[\[\/fmt\]\]/gu;
 const ABERTURA = /^\[\[fmt ([a-z-]+) (12|14|16|18|20|24) ([a-z-]+)\]\]$/u;
@@ -139,7 +140,7 @@ export function converterCorpoDaComunicacao(corpo: unknown): ConteudoDaComunicac
     if (trecho.estilo === null) return seguro;
     // Atributos montados a partir do conjunto fechado, nunca da entrada: a
     // fonte sai do Map, o tamanho e numero ja validado, e a cor vai como
-    // `data-` nomeado, nao como valor CSS. Ver a nota sobre a paleta abaixo.
+    // paleta fechada do design system, nunca como CSS fornecido pelo usuário.
     return `<span style="font-family:${trecho.estilo.fonte};font-size:${trecho.estilo.tamanho}px;color:${PALETA.get(trecho.estilo.cor)}"`
       + ` data-evolvia-cor="${escaparHtml(trecho.estilo.cor)}">${seguro}</span>`;
   }).join('');

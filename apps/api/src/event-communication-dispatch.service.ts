@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { EventCommunicationAudienceService } from './event-communication-audience.service';
 import { openCommunicationRecipient } from './event-communication-batch.policy';
-import { converterCorpoDaComunicacao } from './event-communication-content';
+import { renderCommunicationMessage } from './event-communication-render';
 import { bulkDeliveryConfig, bulkKey, postBulkMessage, validBulkReceipt } from './event-communication-delivery';
 import { EVENT_EDITOR_ROLES } from './membership-policy';
 import { PrismaService } from './prisma.service';
@@ -108,13 +108,13 @@ export class EventCommunicationDispatchService implements OnModuleInit, OnModule
     if (!org) return 'CANCELLED';
     const event = await this.prisma.event.findFirst({ where: { id: eventId, organizationId, status: 'PUBLISHED' }, select: { id: true } });
     if (!event) return 'CANCELLED';
-    const content = converterCorpoDaComunicacao(row.batch.body);
-    if (!content.confiavel) return 'FAILED';
+    const content = renderCommunicationMessage(row.batch.body);
+    if (!content) return 'FAILED';
     const key = bulkKey(organizationId, eventId, batchId, row.id);
     const makeRequest = () => new Request(config.endpoint, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + config.token, 'Idempotency-Key': key },
       body: JSON.stringify({ schema: 'evolvia.transactional-email.v1', message: {
-        from: config.sender, to: [email], subject: row.batch.subject.replace(/[\r\n]/g, ' '), text: content.textoSimples, html: content.html.replace(/\n/gu, '<br>'),
+        from: config.sender, to: [email], subject: row.batch.subject.replace(/[\r\n]/g, ' '), text: content.textoSimples, html: content.html,
       }, metadata: { purpose: 'event-communication', correlationKey: key } }) });
     // Serialize the final authorization with participant revocation, event
     // suspension and the claim. The external call is bounded and made only
