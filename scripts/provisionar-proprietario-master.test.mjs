@@ -424,3 +424,12 @@ test('a decisão de "fui executado diretamente" não depende de montar URL à m�
   }
   assert.equal(chamadoDiretamente('nao-e-url', caminho), false);
 });
+
+test('marca do bloco SQL e recusada na entrada e em todo valor interpolado', () => {
+  const nota = 'Autorizado: $evolvia$';
+  assert.equal(decidirEntrada(base({ nota })).motivo, 'valor_com_marca');
+  for (const campo of ['email', 'nota', 'correlacao', 'identidadeId', 'auditoriaId']) {
+    assert.throws(() => sqlBase({ [campo]: nota }), /marca de delimitação/u, campo);
+  }
+  assert.equal(decidirEntrada(base({ nota: 'Autorizado: $outro$' })).permitido, true);
+});

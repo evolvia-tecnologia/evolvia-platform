@@ -14,6 +14,7 @@ import {
   FINALIDADES, JANELA_MAXIMA_MINUTOS, JANELA_PADRAO_MINUTOS, MINIMO_DO_SEGREDO, MOTIVOS,
   decidirEntrada, digestDaInscricao, hostDoBanco, lerArgumentos, montarSql,
 } from './recuperar-acesso-master.policy.mjs';
+import { executar } from './recuperar-acesso-master.mjs';
 import { ehAtorSistemico } from './provisionar-proprietario-master.policy.mjs';
 
 const SEGREDO = randomBytes(32).toString('base64url');
@@ -356,4 +357,22 @@ test('o ator da trilha nao pode ser o titular', () => {
   const trilha = sql.slice(sql.indexOf('INSERT INTO "PlatformAuditLog"'));
   assert.ok(trilha.includes(`'${ATOR_DA_INSCRICAO}'`));
   assert.ok(!trilha.includes('alvo_id,\n     ' + `'${ATOR_DA_INSCRICAO}'`), 'ator e alvo trocados');
+});
+
+test('CLI normaliza recuperacao antes da política e não aceita finalidade desconhecida', () => {
+  const args = ['--email=titular@evolvia-ci.local', '--identidade=' + IDENT,
+    '--nota=CH-1', '--correlacao=ch-1', '--minutos=5', '--confirmar-host=homologacao-db'];
+  for (const finalidade of ['recuperacao', 'RECOVERY']) {
+    const sql = [];
+    assert.equal(executar([...args, '--finalidade=' + finalidade, '--confirmar-recuperacao'], AMBIENTE,
+      linha => sql.push(linha), () => {}), 0);
+    assert.equal(sql.length, 1);
+    assert.ok(sql[0].includes('DELETE FROM "PlatformWebAuthnCredential"'));
+  }
+  for (const [finalidade, flag] of [['outra', '--confirmar-recuperacao'], ['recuperacao', '--confirmar-bootstrap']]) {
+    const sql = [];
+    assert.equal(executar([...args, '--finalidade=' + finalidade, flag], AMBIENTE,
+      linha => sql.push(linha), () => {}), 1);
+    assert.equal(sql.length, 0);
+  }
 });
