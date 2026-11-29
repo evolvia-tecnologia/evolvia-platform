@@ -2,8 +2,9 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { Prisma } from '@prisma/client';
 import { AuthorizationService } from './authorization.service';
 import { EVENT_EDITOR_ROLES } from './membership-policy';
+import { readRegistrationEmail } from './registration-confirmation-mail.policy';
 import { PrismaService } from './prisma.service';
-import { COMMUNICATION_SCIENTIFIC_STATUSES, communicationAudienceInput, uniqueCommunicationContacts } from './event-communication-audience.policy';
+import { COMMUNICATION_SCIENTIFIC_STATUSES, communicationAudienceInput, uniqueCommunicationContacts, hasCommunicationOptIn } from './event-communication-audience.policy';
 
 @Injectable()
 export class EventCommunicationAudienceService {
@@ -19,12 +20,26 @@ export class EventCommunicationAudienceService {
     // Includes inactive categories: existing registrations may still belong to them.
     return this.prisma.eventRegistrationCategory.findMany({ where: scope, select: { id: true, name: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }] });
   }
-  async preview(userId: string, eventId: string, raw: unknown) {
-    const scope = await this.scope(userId, eventId);
+  // Server-side complete audience snapshot for durable outbox preparation. Never
+  // expose this full contact list through a public controller.
+  async snapshot(userId: string, eventId: string, raw: unknown, consentOnly = false,
+    transaction?: Prisma.TransactionClient, lockedRegistrationIds?: readonly string[]) {
+    const client = transaction ?? this.prisma;
+    const scope = transaction ? await (async () => {
+      const event = await transaction.event.findUnique({ where: { id: eventId }, select: { id: true, organizationId: true } });
+      if (!event?.organizationId) throw new NotFoundException('Evento não encontrado.');
+      const member = await transaction.organizationMembership.findFirst({ where: {
+        organizationId: event.organizationId, userId, status: 'ACTIVE',
+        organization: { status: 'ACTIVE' }, role: { in: [...EVENT_EDITOR_ROLES] },
+      }, select: { id: true } });
+      if (!member) throw new NotFoundException('Evento não encontrado.');
+      return { eventId: event.id, organizationId: event.organizationId };
+    })() : await this.scope(userId, eventId);
     let input;
     try { input = communicationAudienceInput(raw); } catch (error) { throw new BadRequestException((error as Error).message); }
     if (input.audience !== 'CONFIRMED_REGISTRATIONS') {
-      const rows = await this.prisma.scientificSubmissionAuthor.findMany({
+      if (consentOnly) throw new BadRequestException('Autores exigem base legal e consentimento de comunicação específicos antes do envio em lote.');
+      const rows = await client.scientificSubmissionAuthor.findMany({
         where: { ...scope, ...(input.audience === 'CORRESPONDING_AUTHORS' ? { isCorresponding: true } : {}),
           submission: { is: { ...scope, submittedAt: { not: null }, status: input.submissionStatus === 'ALL' ? { in: [...COMMUNICATION_SCIENTIFIC_STATUSES] } : input.submissionStatus } },
           person: { is: { ...scope, status: 'ACTIVE' } },
@@ -34,10 +49,10 @@ export class EventCommunicationAudienceService {
       });
       if (rows.length > 5000) throw new ConflictException('Esta prévia suporta até 5000 autorias científicas. Restrinja a situação científica. Nenhuma lista parcial foi gerada.');
       const { contacts, missingEmail, duplicates } = uniqueCommunicationContacts(rows.map(row => ({ registrationData: { full_name: row.nameSnapshot ?? row.person.name, email: row.person.email } })));
-      return { eventId, audience: input.audience, filters: input, total: contacts.length, matchedAuthors: rows.length, matchedRegistrations: 0, missingEmail, duplicates, page: input.page, pageSize: 50, items: contacts.slice((input.page - 1) * 50, input.page * 50), sendingAvailable: false };
+      return { eventId, audience: input.audience, filters: input, contacts, matchedAuthors: rows.length, matchedRegistrations: 0, missingEmail, duplicates };
     }
     if (input.categoryIds.length) {
-      const categories = await this.prisma.eventRegistrationCategory.count({ where: { ...scope, id: { in: input.categoryIds } } });
+      const categories = await client.eventRegistrationCategory.count({ where: { ...scope, id: { in: input.categoryIds } } });
       if (categories !== input.categoryIds.length) throw new BadRequestException('Uma categoria selecionada não pertence a este evento.');
     }
     // Compra múltipla (#471) guarda o pagamento no pedido, não no checkout
@@ -61,12 +76,42 @@ export class EventCommunicationAudienceService {
     if (input.payment !== 'ALL') filters.push(payment);
     if (input.categoryIds.length) filters.push({ categoryId: { in: input.categoryIds } });
     const predicates = input.filterMode === 'OR' && filters.length > 1 ? [{ OR: filters }] : filters;
-    const rows = await this.prisma.eventRegistrationReservation.findMany({
-      where: { AND: [scope, { status: 'CONFIRMED' }, ...predicates] },
-      select: { registrationData: true }, orderBy: { id: 'asc' }, take: 5001,
+    const rows = await client.eventRegistrationReservation.findMany({
+      where: { AND: [scope, { status: 'CONFIRMED' }, ...predicates, ...(lockedRegistrationIds ? [{ id: { in: [...lockedRegistrationIds] } }] : [])] },
+      select: { id: true, registrationData: true }, orderBy: { id: 'asc' }, take: 5001,
     });
     if (rows.length > 5000) throw new ConflictException('Esta prévia suporta até 5000 inscrições. Selecione categorias para reduzir o público. Nenhuma lista parcial foi gerada.');
-    const { contacts, missingEmail, duplicates } = uniqueCommunicationContacts(rows);
-    return { eventId, audience: 'CONFIRMED_REGISTRATIONS', filters: input, total: contacts.length, matchedRegistrations: rows.length, missingEmail, duplicates, page: input.page, pageSize: 50, items: contacts.slice((input.page - 1) * 50, input.page * 50), sendingAvailable: false };
+    const eligible = consentOnly ? rows.filter(row => hasCommunicationOptIn(row.registrationData)) : rows;
+    const { contacts: listed, missingEmail, duplicates: initialDuplicates } = uniqueCommunicationContacts(eligible);
+    // The outbox indexes canonical lowercase addresses; deduplicate on that
+    // exact same representation before createMany, including historic mixed-case emails.
+    const seenEmails = new Set<string>();
+    const contacts: typeof listed = [];
+    let foldedDuplicates = 0;
+    for (const contact of listed) {
+      const email = contact.email.trim().toLowerCase();
+      if (seenEmails.has(email)) { foldedDuplicates++; continue; }
+      seenEmails.add(email);
+      contacts.push({ ...contact, email });
+    }
+    const registrationIdsByEmail = new Map<string, string[]>();
+    if (consentOnly) for (const row of eligible) {
+      const email = readRegistrationEmail(row.registrationData);
+      if (!email) continue;
+      const key = email.trim().toLowerCase();
+      const ids = registrationIdsByEmail.get(key) ?? [];
+      ids.push(row.id);
+      registrationIdsByEmail.set(key, ids);
+    }
+    return { eventId, audience: 'CONFIRMED_REGISTRATIONS', filters: input, contacts, registrationIdsByEmail,
+      matchedRegistrations: rows.length, missingEmail,
+      duplicates: initialDuplicates + foldedDuplicates, excludedWithoutConsent: rows.length - eligible.length };
+  }
+
+  async preview(userId: string, eventId: string, raw: unknown) {
+    const { contacts, registrationIdsByEmail: _internalIds, ...summary } = await this.snapshot(userId, eventId, raw);
+    const page = summary.filters.page;
+    return { ...summary, total: contacts.length, page, pageSize: 50,
+      items: contacts.slice((page - 1) * 50, page * 50), sendingAvailable: false };
   }
 }
