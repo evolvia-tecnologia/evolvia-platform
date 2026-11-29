@@ -1,0 +1,2970 @@
+PR #754
+HEAD 01b917a4afb65b0f8ea2d258e16a7b21ecd1d906
+BASE 1045453b4241864c0c183b97e63233258c600309
+Patches por arquivo da API GitHub, não patch aplicável automaticamente.
+
+### FILE .github/workflows/validacao-v02.yml
+@@ -45,6 +45,7 @@ jobs:
+           node --test scripts/validate-gate1-human-accessibility-evidence.test.mjs
+           # Guardrails do seed comercial rodam na raiz; a imagem API tem contexto ./apps/api.
+           node --test scripts/seed-commercial-pilots.test.mjs
++          node --test scripts/event-communication-parser-parity.test.mjs
+ 
+       - name: Instalar o Poppler
+         run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+
+### FILE apps/api/prisma/migrations/20261123180000_event_communication_outbox/migration.sql
+@@ -0,0 +1,34 @@
++-- Persist a frozen, event-scoped communication audience without enabling email send.
++CREATE TABLE "EventCommunicationBatch" (
++  "id" UUID PRIMARY KEY,
++  "organizationId" TEXT NOT NULL,
++  "eventId" TEXT NOT NULL,
++  "draftId" UUID NOT NULL,
++  "draftRevision" INTEGER NOT NULL CHECK ("draftRevision" > 0),
++  "payloadHash" CHAR(64) NOT NULL,
++  "subject" VARCHAR(180) NOT NULL,
++  "body" VARCHAR(20000) NOT NULL,
++  "audienceFilters" JSONB NOT NULL,
++  "recipientCount" INTEGER NOT NULL CHECK ("recipientCount" BETWEEN 1 AND 5000),
++  "status" VARCHAR(24) NOT NULL DEFAULT 'PREPARED' CHECK ("status" IN ('PREPARED','SENDING','ACCEPTED','RECEIVED','UNKNOWN','FAILED','CANCELLED')),
++  "requestedByUserId" TEXT NOT NULL,
++  "createdAt" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
++  CONSTRAINT "EventCommunicationBatch_event_fkey" FOREIGN KEY ("eventId","organizationId") REFERENCES "Event"("id","organizationId") ON DELETE RESTRICT,
++  CONSTRAINT "EventCommunicationBatch_draft_fkey" FOREIGN KEY ("draftId","eventId","organizationId") REFERENCES "EventCommunicationDraft"("id","eventId","organizationId") ON DELETE RESTRICT,
++  CONSTRAINT "EventCommunicationBatch_scope_key" UNIQUE ("id","eventId","organizationId")
++);
++CREATE INDEX "EventCommunicationBatch_scope_created_idx" ON "EventCommunicationBatch" ("organizationId","eventId","createdAt");
++
++CREATE TABLE "EventCommunicationRecipient" (
++  "id" UUID PRIMARY KEY DEFAULT gen_random_uuid(),
++  "batchId" UUID NOT NULL,
++  "organizationId" TEXT NOT NULL,
++  "eventId" TEXT NOT NULL,
++  "emailFingerprint" CHAR(64) NOT NULL,
++  "emailEnvelope" TEXT NOT NULL,
++  "status" VARCHAR(24) NOT NULL DEFAULT 'PENDING' CHECK ("status" IN ('PENDING','CLAIMED','ACCEPTED','RECEIVED','UNKNOWN','FAILED','CANCELLED')),
++  "createdAt" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
++  CONSTRAINT "EventCommunicationRecipient_batch_fkey" FOREIGN KEY ("batchId","eventId","organizationId") REFERENCES "EventCommunicationBatch"("id","eventId","organizationId") ON DELETE RESTRICT,
++  CONSTRAINT "EventCommunicationRecipient_batch_email_key" UNIQUE ("batchId","emailFingerprint")
++);
++CREATE INDEX "EventCommunicationRecipient_scope_status_idx" ON "EventCommunicationRecipient" ("organizationId","eventId","batchId","status");
+
+### FILE apps/api/prisma/migrations/20261124200000_event_communication_dispatch/migration.sql
+@@ -0,0 +1,13 @@
++ALTER TABLE "EventCommunicationBatch" ADD COLUMN "startedByUserId" TEXT;
++ALTER TABLE "EventCommunicationBatch" DROP CONSTRAINT "EventCommunicationBatch_status_check",
++  ADD CONSTRAINT "EventCommunicationBatch_status_check" CHECK ("status" IN
++    ('PREPARED','SENDING','ACCEPTED','RECEIVED','UNKNOWN','FAILED','CANCELLED','PARTIAL'));
++ALTER TABLE "EventCommunicationRecipient"
++  ADD COLUMN "attemptCount" INTEGER NOT NULL DEFAULT 0,
++  ADD COLUMN "claimToken" UUID,
++  ADD COLUMN "claimUntil" TIMESTAMPTZ,
++  ADD COLUMN "nextAttemptAt" TIMESTAMPTZ,
++  ADD COLUMN "receiptHash" CHAR(64);
++CREATE INDEX "EventCommunicationRecipient_dispatch_idx" ON "EventCommunicationRecipient"
++  ("organizationId","eventId","status","nextAttemptAt");
++
+
+### FILE apps/api/prisma/schema.prisma
+@@ -445,6 +445,7 @@ model OrganizationMembership {
+ 
+ model Event {
+   communicationDrafts EventCommunicationDraft[]
++  communicationBatches EventCommunicationBatch[]
+ exhibitorCompanies             EventExhibitorCompany[]
+   exhibitorCredentials           EventExhibitorCredential[]
+   exhibitorRepresentatives       EventExhibitorRepresentative[]
+@@ -2556,6 +2557,7 @@ model EventExhibitorFormVisit {
+ 
+ 
+ model EventCommunicationDraft {
++  batches        EventCommunicationBatch[]
+   id             String   @id @db.Uuid
+   organizationId String
+   eventId        String
+@@ -2569,3 +2571,50 @@ model EventCommunicationDraft {
+   @@unique([id, eventId, organizationId])
+   @@index([organizationId, eventId, updatedAt])
+ }
++
++
++// PREPARED snapshots are deliberately not sent: recipient consent and a separately
++// authorized transport must be checked before any future delivery worker is enabled.
++model EventCommunicationBatch {
++  id                  String   @id @db.Uuid
++  organizationId      String
++  eventId             String
++  event               Event    @relation(fields: [eventId, organizationId], references: [id, organizationId], onDelete: Restrict, onUpdate: NoAction, map: "EventCommunicationBatch_event_fkey")
++  draftId             String   @db.Uuid
++  draft               EventCommunicationDraft @relation(fields: [draftId, eventId, organizationId], references: [id, eventId, organizationId], onDelete: Restrict, onUpdate: NoAction, map: "EventCommunicationBatch_draft_fkey")
++  draftRevision       Int
++  payloadHash         String   @db.Char(64)
++  subject             String   @db.VarChar(180)
++  body                String   @db.VarChar(20000)
++  audienceFilters     Json
++  recipientCount      Int
++  status              String   @default("PREPARED") @db.VarChar(24)
++  requestedByUserId   String
++  startedByUserId     String?
++  createdAt           DateTime @default(now()) @db.Timestamptz(6)
++  recipients          EventCommunicationRecipient[]
++
++  @@unique([id, eventId, organizationId], map: "EventCommunicationBatch_scope_key")
++  @@index([organizationId, eventId, createdAt], map: "EventCommunicationBatch_scope_created_idx")
++}
++
++model EventCommunicationRecipient {
++  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
++  batchId             String   @db.Uuid
++  organizationId      String
++  eventId             String
++  batch               EventCommunicationBatch @relation(fields: [batchId, eventId, organizationId], references: [id, eventId, organizationId], onDelete: Restrict, onUpdate: NoAction, map: "EventCommunicationRecipient_batch_fkey")
++  emailFingerprint    String   @db.Char(64)
++  emailEnvelope       String   @db.Text
++  attemptCount        Int      @default(0)
++  claimToken          String?  @db.Uuid
++  claimUntil          DateTime? @db.Timestamptz(6)
++  nextAttemptAt       DateTime? @db.Timestamptz(6)
++  receiptHash         String?  @db.Char(64)
++  status              String   @default("PENDING") @db.VarChar(24)
++  createdAt           DateTime @default(now()) @db.Timestamptz(6)
++
++  @@unique([batchId, emailFingerprint], map: "EventCommunicationRecipient_batch_email_key")
++  @@index([organizationId, eventId, batchId, status], map: "EventCommunicationRecipient_scope_status_idx")
++  @@index([organizationId, eventId, status, nextAttemptAt], map: "EventCommunicationRecipient_dispatch_idx")
++}
+
+### FILE apps/api/src/app.module.ts
+@@ -4,6 +4,10 @@ import { EventCommunicationAudienceController } from './event-communication-audi
+ import { EventCommunicationAudienceService } from './event-communication-audience.service';
+ import { EventCommunicationController } from './event-communication.controller';
+ import { EventCommunicationService } from './event-communication.service';
++import { EventCommunicationReceiptController } from './event-communication-receipt.controller';
++import { EventCommunicationDispatchService } from './event-communication-dispatch.service';
++import { EventCommunicationBatchService } from './event-communication-batch.service';
++import { EventCommunicationBatchController } from './event-communication-batch.controller';
+ import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
+ import { JwtModule } from '@nestjs/jwt';
+ import { JWT_SIGN_OPTIONS, jwtSecret } from './access-shield';
+@@ -191,6 +195,8 @@ import { TransmissionService } from './transmission.service';
+     ExhibitorIdentityController,
+     EventCommunicationAudienceController,
+     EventCommunicationController,
++    EventCommunicationBatchController,
++    EventCommunicationReceiptController,
+     EventEvaluationOrganizerController,
+     EventEvaluationParticipantController,
+     ShowOperationsController,
+@@ -278,6 +284,8 @@ import { TransmissionService } from './transmission.service';
+     },
+     EventCommunicationAudienceService,
+     EventCommunicationService,
++    EventCommunicationBatchService,
++    EventCommunicationDispatchService,
+     EventEvaluationService,
+     ShowOperationsService,
+     TurnstileService,
+
+### FILE apps/api/src/event-communication-audience.policy.ts
+@@ -41,3 +41,10 @@ export function uniqueCommunicationContacts(rows: { registrationData: unknown }[
+   }
+   return { contacts, missingEmail, duplicates };
+ }
++
++// Explicit event-specific opt-in. Missing, false or string values never authorize
++// a bulk campaign (transactional confirmation/author notices use other policies).
++export function hasCommunicationOptIn(registrationData: unknown): boolean {
++  return Boolean(registrationData && typeof registrationData === 'object' && !Array.isArray(registrationData)
++    && (registrationData as Record<string, unknown>).event_communications_consent === true);
++}
+
+### FILE apps/api/src/event-communication-audience.service.ts
+@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
+ import { AuthorizationService } from './authorization.service';
+ import { EVENT_EDITOR_ROLES } from './membership-policy';
+ import { PrismaService } from './prisma.service';
+-import { COMMUNICATION_SCIENTIFIC_STATUSES, communicationAudienceInput, uniqueCommunicationContacts } from './event-communication-audience.policy';
++import { COMMUNICATION_SCIENTIFIC_STATUSES, communicationAudienceInput, uniqueCommunicationContacts, hasCommunicationOptIn } from './event-communication-audience.policy';
+ 
+ @Injectable()
+ export class EventCommunicationAudienceService {
+@@ -19,12 +19,26 @@ export class EventCommunicationAudienceService {
+     // Includes inactive categories: existing registrations may still belong to them.
+     return this.prisma.eventRegistrationCategory.findMany({ where: scope, select: { id: true, name: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }] });
+   }
+-  async preview(userId: string, eventId: string, raw: unknown) {
+-    const scope = await this.scope(userId, eventId);
++  // Server-side complete audience snapshot for durable outbox preparation. Never
++  // expose this full contact list through a public controller.
++  async snapshot(userId: string, eventId: string, raw: unknown, consentOnly = false,
++    transaction?: Prisma.TransactionClient) {
++    const client = transaction ?? this.prisma;
++    const scope = transaction ? await (async () => {
++      const event = await transaction.event.findUnique({ where: { id: eventId }, select: { id: true, organizationId: true } });
++      if (!event?.organizationId) throw new NotFoundException('Evento não encontrado.');
++      const member = await transaction.organizationMembership.findFirst({ where: {
++        organizationId: event.organizationId, userId, status: 'ACTIVE',
++        organization: { status: 'ACTIVE' }, role: { in: [...EVENT_EDITOR_ROLES] },
++      }, select: { id: true } });
++      if (!member) throw new NotFoundException('Evento não encontrado.');
++      return { eventId: event.id, organizationId: event.organizationId };
++    })() : await this.scope(userId, eventId);
+     let input;
+     try { input = communicationAudienceInput(raw); } catch (error) { throw new BadRequestException((error as Error).message); }
+     if (input.audience !== 'CONFIRMED_REGISTRATIONS') {
+-      const rows = await this.prisma.scientificSubmissionAuthor.findMany({
++      if (consentOnly) throw new BadRequestException('Autores exigem base legal e consentimento de comunicação específicos antes do envio em lote.');
++      const rows = await client.scientificSubmissionAuthor.findMany({
+         where: { ...scope, ...(input.audience === 'CORRESPONDING_AUTHORS' ? { isCorresponding: true } : {}),
+           submission: { is: { ...scope, submittedAt: { not: null }, status: input.submissionStatus === 'ALL' ? { in: [...COMMUNICATION_SCIENTIFIC_STATUSES] } : input.submissionStatus } },
+           person: { is: { ...scope, status: 'ACTIVE' } },
+@@ -34,10 +48,10 @@ export class EventCommunicationAudienceService {
+       });
+       if (rows.length > 5000) throw new ConflictException('Esta prévia suporta até 5000 autorias científicas. Restrinja a situação científica. Nenhuma lista parcial foi gerada.');
+       const { contacts, missingEmail, duplicates } = uniqueCommunicationContacts(rows.map(row => ({ registrationData: { full_name: row.nameSnapshot ?? row.person.name, email: row.person.email } })));
+-      return { eventId, audience: input.audience, filters: input, total: contacts.length, matchedAuthors: rows.length, matchedRegistrations: 0, missingEmail, duplicates, page: input.page, pageSize: 50, items: contacts.slice((input.page - 1) * 50, input.page * 50), sendingAvailable: false };
++      return { eventId, audience: input.audience, filters: input, contacts, matchedAuthors: rows.length, matchedRegistrations: 0, missingEmail, duplicates };
+     }
+     if (input.categoryIds.length) {
+-      const categories = await this.prisma.eventRegistrationCategory.count({ where: { ...scope, id: { in: input.categoryIds } } });
++      const categories = await client.eventRegistrationCategory.count({ where: { ...scope, id: { in: input.categoryIds } } });
+       if (categories !== input.categoryIds.length) throw new BadRequestException('Uma categoria selecionada não pertence a este evento.');
+     }
+     // Compra múltipla (#471) guarda o pagamento no pedido, não no checkout
+@@ -61,12 +75,33 @@ export class EventCommunicationAudienceService {
+     if (input.payment !== 'ALL') filters.push(payment);
+     if (input.categoryIds.length) filters.push({ categoryId: { in: input.categoryIds } });
+     const predicates = input.filterMode === 'OR' && filters.length > 1 ? [{ OR: filters }] : filters;
+-    const rows = await this.prisma.eventRegistrationReservation.findMany({
++    const rows = await client.eventRegistrationReservation.findMany({
+       where: { AND: [scope, { status: 'CONFIRMED' }, ...predicates] },
+       select: { registrationData: true }, orderBy: { id: 'asc' }, take: 5001,
+     });
+     if (rows.length > 5000) throw new ConflictException('Esta prévia suporta até 5000 inscrições. Selecione categorias para reduzir o público. Nenhuma lista parcial foi gerada.');
+-    const { contacts, missingEmail, duplicates } = uniqueCommunicationContacts(rows);
+-    return { eventId, audience: 'CONFIRMED_REGISTRATIONS', filters: input, total: contacts.length, matchedRegistrations: rows.length, missingEmail, duplicates, page: input.page, pageSize: 50, items: contacts.slice((input.page - 1) * 50, input.page * 50), sendingAvailable: false };
++    const eligible = consentOnly ? rows.filter(row => hasCommunicationOptIn(row.registrationData)) : rows;
++    const { contacts: listed, missingEmail, duplicates: initialDuplicates } = uniqueCommunicationContacts(eligible);
++    // The outbox indexes canonical lowercase addresses; deduplicate on that
++    // exact same representation before createMany, including historic mixed-case emails.
++    const seenEmails = new Set<string>();
++    const contacts: typeof listed = [];
++    let foldedDuplicates = 0;
++    for (const contact of listed) {
++      const email = contact.email.trim().toLowerCase();
++      if (seenEmails.has(email)) { foldedDuplicates++; continue; }
++      seenEmails.add(email);
++      contacts.push({ ...contact, email });
++    }
++    return { eventId, audience: 'CONFIRMED_REGISTRATIONS', filters: input, contacts,
++      matchedRegistrations: rows.length, missingEmail,
++      duplicates: initialDuplicates + foldedDuplicates, excludedWithoutConsent: rows.length - eligible.length };
++  }
++
++  async preview(userId: string, eventId: string, raw: unknown) {
++    const { contacts, ...summary } = await this.snapshot(userId, eventId, raw);
++    const page = summary.filters.page;
++    return { ...summary, total: contacts.length, page, pageSize: 50,
++      items: contacts.slice((page - 1) * 50, page * 50), sendingAvailable: false };
+   }
+ }
+
+### FILE apps/api/src/event-communication-batch.controller.ts
+@@ -0,0 +1,32 @@
++import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
++import { EventCommunicationDispatchService } from './event-communication-dispatch.service';
++import { AuthGuard, AuthenticatedRequest } from './auth.guard';
++import { EventCommunicationBatchService } from './event-communication-batch.service';
++
++@UseGuards(AuthGuard)
++@Controller('events/:eventId/communication/batches')
++export class EventCommunicationBatchController {
++  constructor(private readonly batches: EventCommunicationBatchService, private readonly dispatcher: EventCommunicationDispatchService) {}
++
++  @Get()
++  list(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string, @Query('cursor') cursor?: string) {
++    return this.batches.list(request.user!.id, eventId, cursor);
++  }
++
++  @Post(':batchId/start')
++  start(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string,
++    @Param('batchId', ParseUUIDPipe) batchId: string) {
++    return this.dispatcher.start(request.user!.id, eventId, batchId);
++  }
++
++  @Post(':batchId/cancel')
++  cancel(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string,
++    @Param('batchId', ParseUUIDPipe) batchId: string) {
++    return this.batches.cancel(request.user!.id, eventId, batchId);
++  }
++
++  @Post()
++  prepare(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string, @Body() raw: unknown) {
++    return this.batches.prepare(request.user!.id, eventId, raw);
++  }
++}
+
+### FILE apps/api/src/event-communication-batch.policy.ts
+@@ -0,0 +1,70 @@
++import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
++import { communicationAudienceInput } from './event-communication-audience.policy';
++
++const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[47][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/iu;
++
++export function normalizeCommunicationBatch(raw: unknown) {
++  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Informe os dados do lote.');
++  const row = raw as Record<string, unknown>;
++  if (Object.keys(row).some(key => !['id', 'draftId', 'draftRevision', 'filters'].includes(key))) {
++    throw new Error('Parâmetro desconhecido no lote.');
++  }
++  if (typeof row.id !== 'string' || !UUID.test(row.id) ||
++      typeof row.draftId !== 'string' || !UUID.test(row.draftId)) throw new Error('Identificador ou rascunho inválido.');
++  if (typeof row.draftRevision !== 'number' || !Number.isSafeInteger(row.draftRevision) || row.draftRevision < 1) {
++    throw new Error('Informe a revisão salva do rascunho.');
++  }
++  const filters = communicationAudienceInput(row.filters ?? {});
++  if (filters.audience !== 'CONFIRMED_REGISTRATIONS' || filters.page !== 1) {
++    throw new Error('Este lote exige inscritos confirmados e uma audiência sem paginação.');
++  }
++  return { id: row.id.toLowerCase(), draftId: row.draftId.toLowerCase(), draftRevision: row.draftRevision, filters };
++}
++
++export function communicationBatchPayloadHash(organizationId: string, eventId: string,
++  input: ReturnType<typeof normalizeCommunicationBatch>): string {
++  return createHash('sha256').update(JSON.stringify([
++    'evolvia-communication-prepared-v1', organizationId, eventId, input.draftId, input.draftRevision, input.filters,
++  ])).digest('hex');
++}
++
++export type RecipientScope = { organizationId: string; eventId: string; batchId: string };
++
++export function communicationOutboxKey(value: string | undefined): Buffer {
++  if (!value || !/^[A-Za-z0-9+/_=-]+$/u.test(value)) throw new Error('Cofre de destinatários não configurado.');
++  const raw = Buffer.from(value, 'base64');
++  if (raw.length !== 32) throw new Error('Cofre de destinatários não configurado.');
++  return raw;
++}
++
++function derivedKey(key: Buffer, purpose: string): Buffer {
++  return createHmac('sha256', key).update('evolvia-communication/' + purpose).digest();
++}
++
++function aad(scope: RecipientScope): Buffer {
++  return Buffer.from(JSON.stringify(['evolvia-communication-aad-v1', scope.organizationId, scope.eventId, scope.batchId]));
++}
++
++export function sealCommunicationRecipient(email: string, scope: RecipientScope, key: Buffer) {
++  const canonical = email.trim().toLowerCase();
++  if (!canonical || canonical.length > 254 || /[\u0000-\u001f<>]/u.test(canonical)) throw new Error('Destinatário inválido.');
++  const emailFingerprint = createHmac('sha256', derivedKey(key, 'email-index-v1'))
++    .update(JSON.stringify([scope.organizationId, scope.eventId, scope.batchId, canonical])).digest('hex');
++  const nonce = randomBytes(12);
++  const cipher = createCipheriv('aes-256-gcm', derivedKey(key, 'aes-gcm-v1'), nonce);
++  cipher.setAAD(aad(scope));
++  const encrypted = Buffer.concat([cipher.update(canonical, 'utf8'), cipher.final()]);
++  const emailEnvelope = [nonce, cipher.getAuthTag(), encrypted].map(part => part.toString('base64url')).join('.');
++  return { emailFingerprint, emailEnvelope };
++}
++
++export function openCommunicationRecipient(envelope: string, scope: RecipientScope, key: Buffer): string {
++  const parts = envelope.split('.');
++  if (parts.length !== 3) throw new Error('Envelope inválido.');
++  const [nonce, tag, payload] = parts.map(part => Buffer.from(part, 'base64url'));
++  if (nonce.length !== 12 || tag.length !== 16) throw new Error('Envelope inválido.');
++  const decipher = createDecipheriv('aes-256-gcm', derivedKey(key, 'aes-gcm-v1'), nonce);
++  decipher.setAAD(aad(scope));
++  decipher.setAuthTag(tag);
++  return Buffer.concat([decipher.update(payload), decipher.final()]).toString('utf8');
++}
+
+### FILE apps/api/src/event-communication-batch.service.ts
+@@ -0,0 +1,173 @@
++import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
++import { Prisma } from '@prisma/client';
++import { randomUUID } from 'node:crypto';
++import { bulkDeliveryConfig } from './event-communication-delivery';
++import { agruparContagens, contagemVazia, resumoDoLote } from './event-communication-progress';
++import { AuthorizationService } from './authorization.service';
++import { EVENT_EDITOR_ROLES } from './membership-policy';
++import { PrismaService } from './prisma.service';
++import { EventCommunicationAudienceService } from './event-communication-audience.service';
++import {
++  communicationBatchPayloadHash, communicationOutboxKey, normalizeCommunicationBatch, sealCommunicationRecipient,
++} from './event-communication-batch.policy';
++
++type BatchSummarySource = { id: string; draftId: string; draftRevision: number; recipientCount: number; status: string; createdAt: Date };
++type BatchScope = { organizationId: string; eventId: string };
++
++// PREPARED is an immutable recipient snapshot, never a promise of sending.
++@Injectable()
++export class EventCommunicationBatchService {
++  constructor(
++    private readonly prisma: PrismaService,
++    private readonly authorization: AuthorizationService,
++    private readonly audience: EventCommunicationAudienceService,
++  ) {}
++
++  private async scope(userId: string, eventId: string) {
++    const event = await this.prisma.event.findUnique({ where: { id: eventId },
++      select: { id: true, organizationId: true, organization: { select: { status: true } } } });
++    if (!event?.organizationId || event.organization?.status !== 'ACTIVE') {
++      throw new NotFoundException('Evento não encontrado.');
++    }
++    await this.authorization.requireRole(userId, event.organizationId, EVENT_EDITOR_ROLES);
++    return { organizationId: event.organizationId, eventId: event.id };
++  }
++
++  private async summaries(scope: BatchScope, batches: BatchSummarySource[],
++    client: Pick<Prisma.TransactionClient, 'eventCommunicationRecipient'> = this.prisma,
++    sendingAvailable = false) {
++    if (!batches.length) return [];
++    const groups = await client.eventCommunicationRecipient.groupBy({ by: ['batchId', 'status'],
++      where: { ...scope, batchId: { in: batches.map(batch => batch.id) } }, _count: { _all: true } });
++    const counts = agruparContagens(groups);
++    return batches.map(batch => resumoDoLote(batch,
++      counts.get(batch.id) ?? { contagem: contagemVazia(), total: 0, desconhecidos: [] }, sendingAvailable));
++  }
++
++  private async persistedSummary(scope: BatchScope, batch: BatchSummarySource,
++    client: Pick<Prisma.TransactionClient, 'eventCommunicationRecipient'> = this.prisma) {
++    const [summary] = await this.summaries(scope, [batch], client);
++    return summary;
++  }
++
++  async list(userId: string, eventId: string, cursor?: string) {
++    const scope = await this.scope(userId, eventId);
++    if (cursor !== undefined) {
++      if (typeof cursor !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[47][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/iu.test(cursor)) {
++        throw new BadRequestException('Cursor de histórico inválido.');
++      }
++      cursor = cursor.toLowerCase();
++      const anchor = await this.prisma.eventCommunicationBatch.findFirst({ where: { ...scope, id: cursor }, select: { id: true } });
++      if (!anchor) throw new NotFoundException('Página de histórico não encontrada.');
++    }
++    const page = await this.prisma.eventCommunicationBatch.findMany({ where: scope,
++      select: { id: true, draftId: true, draftRevision: true, recipientCount: true, status: true, createdAt: true },
++      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 101,
++      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
++    const batches = page.slice(0, 100);
++    const nextCursor = page.length > 100 ? batches[batches.length - 1].id : null;
++    const config = bulkDeliveryConfig();
++    const sendingAvailable = config?.eventId === eventId && config.organizationId === scope.organizationId;
++    return { sendingAvailable, batches: await this.summaries(scope, batches, this.prisma, sendingAvailable), nextCursor };
++  }
++
++  async cancel(userId: string, eventId: string, batchId: string) {
++    const scope = await this.scope(userId, eventId);
++    return this.prisma.$transaction(async tx => {
++      const member = await tx.organizationMembership.findFirst({ where: {
++        organizationId: scope.organizationId, organization: { status: 'ACTIVE' },
++        userId, status: 'ACTIVE', role: { in: [...EVENT_EDITOR_ROLES] },
++      }, select: { id: true } });
++      if (!member) throw new NotFoundException('Evento não encontrado.');
++
++      const where = { id: batchId, ...scope };
++      const changed = await tx.eventCommunicationBatch.updateMany({
++        where: { ...where, status: 'PREPARED' }, data: { status: 'CANCELLED' },
++      });
++      const batch = await tx.eventCommunicationBatch.findFirst({ where });
++      if (!batch) throw new NotFoundException('Lote não encontrado.');
++      if (batch.status !== 'CANCELLED') throw new ConflictException('O lote já iniciou o processamento.');
++      if (changed.count) {
++        const recipients = await tx.eventCommunicationRecipient.updateMany({
++          where: { ...scope, batchId, status: 'PENDING' }, data: { status: 'CANCELLED' },
++        });
++        if (recipients.count !== batch.recipientCount) {
++          throw new ConflictException('Há destinatários em processamento. Consulte o histórico.');
++        }
++        await tx.auditLog.create({ data: { ...scope, actorUserId: userId,
++          action: 'event.communication_batch_cancelled', entityType: 'EventCommunicationBatch',
++          entityId: batchId, metadata: { recipientCount: recipients.count },
++        } });
++      }
++      return this.persistedSummary(scope, batch, tx);
++    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
++  }
++
++  async prepare(userId: string, eventId: string, raw: unknown) {
++    const scope = await this.scope(userId, eventId);
++    let input: ReturnType<typeof normalizeCommunicationBatch>;
++    try { input = normalizeCommunicationBatch(raw); }
++    catch (error) { throw new BadRequestException((error as Error).message); }
++    const payloadHash = communicationBatchPayloadHash(scope.organizationId, scope.eventId, input);
++    const replay = async () => this.prisma.eventCommunicationBatch.findUnique({ where: { id: input.id },
++      select: { id: true, eventId: true, organizationId: true, payloadHash: true,
++        draftId: true, draftRevision: true, recipientCount: true, status: true, createdAt: true } });
++    const stored = await replay();
++    if (stored) {
++      if (stored.organizationId !== scope.organizationId || stored.eventId !== eventId || stored.payloadHash !== payloadHash) {
++        throw new ConflictException('Chave de lote já utilizada para outra preparação.');
++      }
++      return this.persistedSummary(scope, stored);
++    }
++    let key: Buffer;
++    try { key = communicationOutboxKey(process.env.EVOLVIA_COMMUNICATION_OUTBOX_KEY); }
++    catch { throw new ServiceUnavailableException('Cofre de destinatários indisponível.'); }
++    const snapshot = await this.audience.snapshot(userId, eventId, input.filters, true);
++    if (snapshot.contacts.length === 0) throw new ConflictException('Nenhum destinatário elegível com consentimento expresso.');
++    if (snapshot.contacts.length > 5000) throw new ConflictException('Restrinja a audiência para até 5000 destinatários.');
++    const encrypted = snapshot.contacts.map(contact => sealCommunicationRecipient(contact.email,
++      { ...scope, batchId: input.id }, key));
++    try {
++      return await this.prisma.$transaction(async tx => {
++        // Recheck membership inside the same transaction that freezes the snapshot.
++        const member = await tx.organizationMembership.findFirst({ where: {
++          organizationId: scope.organizationId, userId, status: 'ACTIVE', role: { in: [...EVENT_EDITOR_ROLES] },
++        }, select: { id: true } });
++        if (!member) throw new NotFoundException('Evento não encontrado.');
++        const draft = await tx.eventCommunicationDraft.findUnique({
++          where: { id_eventId_organizationId: { id: input.draftId, ...scope } },
++          select: { revision: true, subject: true, body: true },
++        });
++        if (!draft) throw new NotFoundException('Rascunho do evento não encontrado.');
++        if (draft.revision !== input.draftRevision) {
++          throw new ConflictException('O rascunho mudou. Reabra a revisão salva antes de preparar o lote.');
++        }
++        const batch = await tx.eventCommunicationBatch.create({ data: {
++          id: input.id, ...scope, draftId: input.draftId, draftRevision: draft.revision,
++          payloadHash, subject: draft.subject, body: draft.body,
++          audienceFilters: input.filters as Prisma.InputJsonValue, recipientCount: encrypted.length,
++          requestedByUserId: userId,
++        }, select: { id: true, draftId: true, draftRevision: true, recipientCount: true, status: true, createdAt: true } });
++        await tx.eventCommunicationRecipient.createMany({ data: encrypted.map(recipient => ({
++          id: randomUUID(), ...scope, batchId: input.id, ...recipient,
++        })) });
++        await tx.auditLog.create({ data: { ...scope, actorUserId: userId,
++          action: 'event.communication_batch_prepared', entityType: 'EventCommunicationBatch', entityId: input.id,
++          metadata: { recipientCount: encrypted.length, draftRevision: draft.revision, sent: false },
++        } });
++        return this.persistedSummary(scope, batch, tx);
++      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
++    } catch (error) {
++      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
++        const duplicate = await replay();
++        if (duplicate && duplicate.organizationId === scope.organizationId && duplicate.eventId === eventId &&
++          duplicate.payloadHash === payloadHash) return this.persistedSummary(scope, duplicate);
++        throw new ConflictException('Chave de lote em uso por outra preparação.');
++      }
++      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
++        throw new ConflictException('Preparação concorrente. Confirme o lote salvo antes de tentar novamente.');
++      }
++      throw error;
++    }
++  }
++}
+
+### FILE apps/api/src/event-communication-content.ts
+@@ -0,0 +1,149 @@
++/**
++ * Conversão do corpo salvo do rascunho para o que vai ao destinatário (G6.8).
++ *
++ * O DEFEITO QUE ISTO RESOLVE
++ * --------------------------
++ * `EventCommunicationDispatchService.deliver()` montava a mensagem com
++ * `text: row.batch.body`. Mas `body` é o formato SERIALIZADO do editor, não
++ * texto simples: `publication-text-style.ts` define marcadores
++ * `[[fmt <fonte> <tamanho> <cor>]]…[[/fmt]]`. Enviado cru, o destinatário
++ * recebe os marcadores no meio do texto e perde a formatação que viu na prévia.
++ *
++ * POR QUE MÓDULO PURO E SEPARADO: sem Nest, sem Prisma, sem I/O — roda em teste
++ * sem banco e sem `node_modules`, que é a única forma de provar conversão e
++ * escape neste ambiente. O service passa a chamar daqui.
++ *
++ * O QUE ESTE MÓDULO NÃO FAZ: não valida. A validação é de
++ * `assertPublicationRichTextSafe`, que roda na ENTRADA e já recusa `<`, `>`,
++ * caracteres de controle e `http://`. Aqui se assume que o corpo PODE não ter
++ * passado por lá (linha legada, gravação por outro caminho) e por isso:
++ *
++ *   1. todo texto é escapado ao virar HTML, mesmo o que a validação proibiria
++ *      — defesa em profundidade, não confiança na validação de entrada;
++ *   2. os valores de fonte/tamanho/cor NUNCA são interpolados da entrada: são
++ *      procurados nos conjuntos fechados e descartados se não constarem. É
++ *      essa a diferença entre sanitizar e esperar que a entrada seja boa;
++ *   3. corpo que não satisfaz a gramática devolve `confiavel: false`, para o
++ *      chamador RECUSAR o envio em vez de mandar lixo a um terceiro.
++ */
++
++/** Conjuntos fechados, espelhando `publication-text-style.ts`. */
++const FONTES = new Map<string, string>([
++  ['sans', 'sans-serif'],
++  ['serif', 'serif'],
++]);
++const TAMANHOS = new Set([12, 14, 16, 18, 20, 24]);
++// Values copied from apps/web/app/design-tokens.css (light theme).
++const PALETA = new Map<string, string>([
++  ['navy', '#111a2f'], ['navy-soft', '#22365e'], ['blue', '#0b64e5'],
++  ['blue-soft', '#0748a4'], ['text', '#10233d'], ['muted', '#52647b'],
++  ['success', '#147449'], ['warning', '#875600'], ['danger', '#a52b2b'],
++]);
++const CORES = new Set(PALETA.keys());
++export function corDaComunicacao(token: string): string { return PALETA.get(token) ?? '#10233d'; }
++
++const MARCADORES = /\[\[fmt\b[^\n]*?\]\]|\[\[fmt\b|\[\[\/fmt\]\]/gu;
++const ABERTURA = /^\[\[fmt ([a-z-]+) (12|14|16|18|20|24) ([a-z-]+)\]\]$/u;
++const FECHAMENTO = '[[/fmt]]';
++
++export interface EstiloDoTrecho {
++  readonly fonte: string;
++  readonly tamanho: number;
++  readonly cor: string;
++}
++
++export interface TrechoDaComunicacao {
++  readonly texto: string;
++  /** null = trecho sem formatação declarada. */
++  readonly estilo: EstiloDoTrecho | null;
++}
++
++export interface ConteudoDaComunicacao {
++  /** O que vai em `message.text`: sem nenhum marcador. */
++  readonly textoSimples: string;
++  /** Alternativa HTML, com escape e estilos só de valores permitidos. */
++  readonly html: string;
++  readonly trechos: readonly TrechoDaComunicacao[];
++  /**
++   * false = a gramática não fecha. O corpo NÃO deve ser enviado: preferir
++   * recusar a entregar marcador ou texto truncado a um terceiro.
++   */
++  readonly confiavel: boolean;
++  /** Por que `confiavel` é false, para o audit. Nunca inclui o corpo. */
++  readonly motivo: string | null;
++}
++
++function estiloDe(marcador: string): EstiloDoTrecho | null {
++  const m = ABERTURA.exec(marcador);
++  if (!m) return null;
++  const fonte = FONTES.get(m[1]);
++  const tamanho = Number(m[2]);
++  // `m[3]` é procurado no conjunto; nunca usado direto.
++  if (fonte === undefined || !TAMANHOS.has(tamanho) || !CORES.has(m[3])) return null;
++  return { fonte, tamanho, cor: m[3] };
++}
++
++/** Escapa para HTML. Os cinco, inclusive aspas, porque o resultado entra em atributo também. */
++export function escaparHtml(valor: string): string {
++  return valor
++    .replace(/&/gu, '&amp;')
++    .replace(/</gu, '&lt;')
++    .replace(/>/gu, '&gt;')
++    .replace(/"/gu, '&quot;')
++    .replace(/'/gu, '&#39;');
++}
++
++/**
++ * Separa o corpo em trechos, consumindo os marcadores em ordem.
++ *
++ * Recusa pelos mesmos motivos que a validação de entrada recusaria —
++ * aninhamento, fechamento sem abertura, abertura sem fechamento, valor fora dos
++ * conjuntos —, mas devolvendo `confiavel: false` em vez de lançar, porque aqui
++ * já é hora de ENVIO: lançar derrubaria o worker; recusar não envia e registra.
++ */
++export function converterCorpoDaComunicacao(corpo: unknown): ConteudoDaComunicacao {
++  if (typeof corpo !== 'string') {
++    return { textoSimples: '', html: '', trechos: [], confiavel: false, motivo: 'corpo_nao_e_texto' };
++  }
++  const texto = corpo.replace(/\r\n/gu, '\n');
++  const trechos: TrechoDaComunicacao[] = [];
++  let posicao = 0;
++  let aberto: EstiloDoTrecho | null = null;
++  let motivo: string | null = null;
++
++  const empurrar = (conteudo: string, estilo: EstiloDoTrecho | null) => {
++    if (conteudo !== '') trechos.push({ texto: conteudo, estilo });
++  };
++
++  for (const achado of texto.matchAll(MARCADORES)) {
++    const marcador = achado[0];
++    const inicio = achado.index ?? 0;
++    empurrar(texto.slice(posicao, inicio), aberto);
++    posicao = inicio + marcador.length;
++
++    if (marcador === FECHAMENTO) {
++      if (aberto === null) { motivo ??= 'fechamento_sem_abertura'; continue; }
++      aberto = null;
++      continue;
++    }
++    if (aberto !== null) { motivo ??= 'formatacao_aninhada'; continue; }
++    const estilo = estiloDe(marcador);
++    if (estilo === null) { motivo ??= 'formatacao_nao_permitida'; continue; }
++    aberto = estilo;
++  }
++  empurrar(texto.slice(posicao), aberto);
++  if (aberto !== null) motivo ??= 'formatacao_sem_fechamento';
++
++  const textoSimples = trechos.map((trecho) => trecho.texto).join('');
++  const html = trechos.map((trecho) => {
++    const seguro = escaparHtml(trecho.texto);
++    if (trecho.estilo === null) return seguro;
++    // Atributos montados a partir do conjunto fechado, nunca da entrada: a
++    // fonte sai do Map, o tamanho e numero ja validado, e a cor vai como
++    // paleta fechada do design system, nunca como CSS fornecido pelo usuário.
++    return `<span style="font-family:${trecho.estilo.fonte};font-size:${trecho.estilo.tamanho}px;color:${PALETA.get(trecho.estilo.cor)}"`
++      + ` data-evolvia-cor="${escaparHtml(trecho.estilo.cor)}">${seguro}</span>`;
++  }).join('');
++
++  return { textoSimples, html, trechos, confiavel: motivo === null, motivo };
++}
+
+### FILE apps/api/src/event-communication-delivery.ts
+@@ -0,0 +1,40 @@
++import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
++import { communicationOutboxKey } from './event-communication-batch.policy';
++import { readDeliveryConfig, readRegistrationEmail } from './registration-confirmation-mail.policy';
++
++export function bulkDeliveryConfig(env = process.env) {
++  const delivery = readDeliveryConfig(env);
++  const eventId = env.EVOLVIA_COMMUNICATION_EVENT_ID?.trim();
++  const organizationId = env.EVOLVIA_COMMUNICATION_ORGANIZATION_ID?.trim();
++  const mailbox = readRegistrationEmail({ email: env.EVOLVIA_COMMUNICATION_TEST_MAILBOX });
++  if (env.EVOLVIA_COMMUNICATION_DELIVERY_ENABLED !== '1' || !organizationId || !eventId || !mailbox ||
++      delivery?.publicBaseUrl !== 'https://homologacao.evolviatecnologia.com') return null;
++  try {
++    return { ...delivery, eventId, organizationId, mailbox, key: communicationOutboxKey(env.EVOLVIA_COMMUNICATION_OUTBOX_KEY) };
++  } catch { return null; }
++}
++
++export function bulkKey(organizationId: string, eventId: string, batchId: string, recipientId: string) {
++  return createHash('sha256').update(JSON.stringify(['bulk-v1', organizationId, eventId, batchId, recipientId])).digest('hex');
++}
++
++export async function postBulkMessage(request: Request): Promise<number> {
++  const response = await fetch(request);
++  try { return response.status; }
++  finally { await response.body?.cancel().catch(() => undefined); }
++}
++
++// The mailbox verifier signs these exact fields only AFTER it has located the
++// recipient-specific idempotency key in the authorized inbox. No message content
++// or mailbox address is stored in the receipt or exposed by the API.
++export function validBulkReceipt(key: string | undefined, signature: string | undefined, scope: {
++  organizationId: string; eventId: string; batchId: string; recipientId: string;
++}, evidenceHash: unknown): evidenceHash is string {
++  if (typeof key !== 'string' || !/^[a-f0-9]{64}$/i.test(key) ||
++      typeof signature !== 'string' || !/^[a-f0-9]{64}$/i.test(signature) ||
++      typeof evidenceHash !== 'string' || !/^[a-f0-9]{64}$/.test(evidenceHash)) return false;
++  const canonical = JSON.stringify(['bulk-mailbox-received-v1', scope.organizationId, scope.eventId,
++    scope.batchId, scope.recipientId, evidenceHash]);
++  const expected = createHmac('sha256', Buffer.from(key, 'hex')).update(canonical).digest();
++  return timingSafeEqual(expected, Buffer.from(signature, 'hex'));
++}
+
+### FILE apps/api/src/event-communication-dispatch.service.ts
+@@ -0,0 +1,215 @@
++import { ConflictException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
++import { Prisma } from '@prisma/client';
++import { randomUUID } from 'node:crypto';
++import { EventCommunicationAudienceService } from './event-communication-audience.service';
++import { openCommunicationRecipient } from './event-communication-batch.policy';
++import { renderCommunicationMessage } from './event-communication-render';
++import { bulkDeliveryConfig, bulkKey, postBulkMessage, validBulkReceipt } from './event-communication-delivery';
++import { EVENT_EDITOR_ROLES } from './membership-policy';
++import { PrismaService } from './prisma.service';
++
++type Scope = { organizationId: string; eventId: string };
++type Config = NonNullable<ReturnType<typeof bulkDeliveryConfig>>;
++type Outcome = 'ACCEPTED' | 'FAILED' | 'UNKNOWN' | 'CANCELLED' | 'PENDING';
++type Post = (request: Request) => Promise<number>;
++
++@Injectable()
++export class EventCommunicationDispatchService implements OnModuleInit, OnModuleDestroy {
++  private timer?: NodeJS.Timeout;
++  private running = false;
++  private readonly logger = new Logger(EventCommunicationDispatchService.name);
++  constructor(private readonly prisma: PrismaService, private readonly audience: EventCommunicationAudienceService) {}
++
++  onModuleInit() {
++    if (!bulkDeliveryConfig()) return;
++    const poll = () => { void this.drain().catch(() => this.logger.warn('communication_dispatch_poll_failed')); };
++    this.timer = setInterval(poll, 15_000);
++    this.timer.unref();
++    poll();
++  }
++  onModuleDestroy() { if (this.timer) clearInterval(this.timer); }
++
++  async start(userId: string, eventId: string, batchId: string) {
++    const config = bulkDeliveryConfig();
++    if (!config || eventId !== config.eventId) throw new ServiceUnavailableException('Envio controlado indisponível.');
++    const where = { id: batchId, eventId, organizationId: config.organizationId };
++    return this.prisma.$transaction(async tx => {
++      const authorized = await tx.organizationMembership.findFirst({ where: {
++        organizationId: config.organizationId, organization: { status: 'ACTIVE' }, userId,
++        status: 'ACTIVE', role: { in: [...EVENT_EDITOR_ROLES] },
++      }, select: { id: true } });
++      if (!authorized) throw new NotFoundException('Lote não encontrado.');
++      const event = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Event"
++        WHERE id = ${eventId} AND "organizationId" = ${config.organizationId}
++          AND status = 'PUBLISHED' FOR SHARE`;
++      if (!event.length) throw new ConflictException('O evento precisa estar publicado para autorizar o envio.');
++      const changed = await tx.eventCommunicationBatch.updateMany({ where: { ...where, status: 'PREPARED' },
++        data: { status: 'SENDING', startedByUserId: userId } });
++      const batch = await tx.eventCommunicationBatch.findFirst({ where, select: {
++        id: true, draftId: true, draftRevision: true, recipientCount: true, status: true, createdAt: true, startedByUserId: true,
++      } });
++      if (!batch) throw new NotFoundException('Lote não encontrado.');
++      if (!batch.startedByUserId) throw new ConflictException('O lote já foi cancelado.');
++      if (changed.count) await tx.auditLog.create({ data: { eventId, organizationId: config.organizationId,
++        actorUserId: userId, action: 'event.communication_batch_started', entityId: batchId, entityType: 'EventCommunicationBatch' } });
++      const { startedByUserId: _actor, ...summary } = batch;
++      return summary;
++    });
++  }
++
++  private async refresh(tx: Prisma.TransactionClient, scope: Scope, batchId: string) {
++    // Serialize aggregation across replica completions, including mailbox reconciliation.
++    await tx.$queryRaw`SELECT id FROM "EventCommunicationBatch" WHERE id = ${batchId}::uuid
++      AND "eventId" = ${scope.eventId} AND "organizationId" = ${scope.organizationId} FOR UPDATE`;
++    const rows = await tx.eventCommunicationRecipient.groupBy({ by: ['status'],
++      where: { eventId: scope.eventId, organizationId: scope.organizationId, batchId } });
++    const states = new Set(rows.map(row => row.status));
++    const status = states.has('CLAIMED') || states.has('PENDING') ? 'SENDING' :
++      states.size === 1 ? rows[0].status : 'PARTIAL';
++    await tx.eventCommunicationBatch.updateMany({ where: { id: batchId, eventId: scope.eventId, organizationId: scope.organizationId },
++      data: { status } });
++  }
++
++  private async claim(config: Config) {
++    const scope = { eventId: config.eventId, organizationId: config.organizationId };
++    const claimToken = randomUUID();
++    return this.prisma.$transaction(async tx => {
++      // A dead process might have handed a message to the gateway before it died.
++      // Never reclaim an expired attempt for automatic transport.
++      const expired = await tx.$queryRaw<{ batchId: string }[]>`UPDATE "EventCommunicationRecipient"
++        SET status = 'UNKNOWN', "claimToken" = NULL, "claimUntil" = NULL
++        WHERE "eventId" = ${scope.eventId} AND "organizationId" = ${scope.organizationId}
++          AND status = 'CLAIMED' AND "claimUntil" <= CURRENT_TIMESTAMP RETURNING "batchId"`;
++      for (const id of [...new Set(expired.map(row => row.batchId))].sort()) await this.refresh(tx, scope, id);
++      const acquired = await tx.$queryRaw<{ id: string }[]>`WITH candidate AS (
++        SELECT r.id FROM "EventCommunicationRecipient" r JOIN "EventCommunicationBatch" b
++        ON b.id = r."batchId" AND b."organizationId" = r."organizationId" AND b."eventId" = r."eventId"
++        WHERE r."organizationId" = ${scope.organizationId} AND r."eventId" = ${scope.eventId}
++          AND b.status = 'SENDING' AND b."startedByUserId" IS NOT NULL AND r.status = 'PENDING'
++          AND (r."nextAttemptAt" IS NULL OR r."nextAttemptAt" <= CURRENT_TIMESTAMP)
++        ORDER BY b."createdAt", r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED
++      ) UPDATE "EventCommunicationRecipient" r SET status = 'CLAIMED', "claimToken" = ${claimToken}::uuid,
++        "claimUntil" = CURRENT_TIMESTAMP + INTERVAL '2 minutes', "attemptCount" = "attemptCount" + 1
++        FROM candidate WHERE r.id = candidate.id RETURNING r.id`;
++      if (!acquired.length) return null;
++      return tx.eventCommunicationRecipient.findFirstOrThrow({ where: { ...scope, id: acquired[0].id, claimToken },
++        include: { batch: { select: { startedByUserId: true, audienceFilters: true, subject: true, body: true } } } });
++    });
++  }
++
++  private async deliver(row: NonNullable<Awaited<ReturnType<EventCommunicationDispatchService['claim']>>>,
++    config: Config, post: Post): Promise<Outcome> {
++    const { eventId, organizationId, batchId } = row;
++    const email = openCommunicationRecipient(row.emailEnvelope, { eventId, organizationId, batchId }, config.key);
++    if (email !== config.mailbox || !row.batch.startedByUserId) return 'CANCELLED';
++    const eligible = await this.audience.snapshot(row.batch.startedByUserId, eventId, row.batch.audienceFilters, true);
++    if (!eligible.contacts.some(contact => contact.email === email)) return 'CANCELLED';
++    const org = await this.prisma.organization.findFirst({ where: { id: organizationId, status: 'ACTIVE' }, select: { id: true } });
++    if (!org) return 'CANCELLED';
++    const event = await this.prisma.event.findFirst({ where: { id: eventId, organizationId, status: 'PUBLISHED' }, select: { id: true } });
++    if (!event) return 'CANCELLED';
++    const content = renderCommunicationMessage(row.batch.body);
++    if (!content) return 'FAILED';
++    const key = bulkKey(organizationId, eventId, batchId, row.id);
++    const makeRequest = () => new Request(config.endpoint, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
++      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + config.token, 'Idempotency-Key': key },
++      body: JSON.stringify({ schema: 'evolvia.transactional-email.v1', message: {
++        from: config.sender, to: [email], subject: row.batch.subject.replace(/[\r\n]/g, ' '), text: content.textoSimples, html: content.html,
++      }, metadata: { purpose: 'event-communication', correlationKey: key } }) });
++    // Serialize the final authorization with participant revocation, event
++    // suspension and the claim. The external call is bounded and made only
++    // while these locks are held. An uncertain post must NEVER be retried.
++    let invoked = false;
++    try {
++      return await this.prisma.$transaction<Outcome>(async tx => {
++        const startedAt = performance.now();
++        const events = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Event"
++          WHERE id = ${eventId} AND "organizationId" = ${organizationId}
++            AND status = 'PUBLISHED' FOR SHARE`;
++        if (!events.length) return 'CANCELLED';
++        const organizations = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Organization"
++          WHERE id = ${organizationId} AND status = 'ACTIVE' FOR SHARE`;
++        if (!organizations.length) return 'CANCELLED';
++        const registrations = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "EventRegistrationReservation"
++          WHERE "eventId" = ${eventId} AND "organizationId" = ${organizationId}
++            AND lower(btrim("registrationData"->>'email')) = ${email}
++          ORDER BY id FOR UPDATE`;
++        if (!registrations.length) return 'CANCELLED';
++        // Same transaction/connection as the locks, with the existing audience
++        // filters and strict boolean opt-in; no stale snapshot is authoritative.
++        const finalAudience = await this.audience.snapshot(row.batch.startedByUserId!, eventId, row.batch.audienceFilters, true, tx);
++        if (!finalAudience.contacts.some(contact => contact.email === email)) return 'CANCELLED';
++        const claims = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "EventCommunicationRecipient"
++          WHERE id = ${row.id}::uuid AND "eventId" = ${eventId} AND "organizationId" = ${organizationId}
++            AND "claimToken" = ${row.claimToken}::uuid AND status = 'CLAIMED'
++            AND "claimUntil" > clock_timestamp() + INTERVAL '15 seconds' FOR UPDATE`;
++        if (!claims.length) return 'UNKNOWN';
++        // Do not begin a 10s request when the transaction has insufficient
++        // remaining time. Releasing a lock after a timeout is not a retry permit.
++        if (performance.now() - startedAt > 8_000) return 'PENDING';
++        const request = makeRequest();
++        invoked = true;
++        try {
++          const status = await post(request);
++          if (status >= 200 && status < 300) return 'ACCEPTED';
++          if ([400, 401, 403, 404, 422].includes(status)) return 'FAILED';
++          return 'UNKNOWN';
++        } catch { return 'UNKNOWN'; }
++      }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 20_000, maxWait: 5_000 });
++    } catch (error) {
++      // A commit/connection failure after the transport began is ambiguous.
++      if (invoked) return 'UNKNOWN';
++      throw error;
++    }
++  }
++
++  async drain(post: Post = postBulkMessage) {
++    const config = bulkDeliveryConfig();
++    if (!config || this.running) return 0;
++    this.running = true;
++    let count = 0;
++    try {
++      for (; count < 25; count++) {
++        const row = await this.claim(config);
++        if (!row) break;
++        let status: Outcome;
++        try { status = await this.deliver(row, config, post); }
++        catch { status = row.attemptCount < 3 ? 'PENDING' : 'FAILED'; } // pre-transport failures only
++        await this.prisma.$transaction(async tx => {
++          const result = await tx.eventCommunicationRecipient.updateMany({ where: { id: row.id,
++            organizationId: config.organizationId, eventId: config.eventId, claimToken: row.claimToken, status: 'CLAIMED' },
++            data: { status, claimToken: null, claimUntil: null,
++              nextAttemptAt: status === 'PENDING' ? new Date(Date.now() + row.attemptCount * 60_000) : null } });
++          if (!result.count) return;
++          await tx.auditLog.create({ data: { eventId: row.eventId, organizationId: row.organizationId,
++            entityType: 'EventCommunicationRecipient', entityId: row.id, action: 'event.communication_recipient_attempt',
++            metadata: { batchId: row.batchId, attempt: row.attemptCount, status } } });
++          await this.refresh(tx, config, row.batchId);
++        });
++      }
++      return count;
++    } finally { this.running = false; }
++  }
++
++  async reconcile(eventId: string, batchId: string, recipientId: string, evidenceHash: unknown, signature?: string) {
++    const config = bulkDeliveryConfig();
++    if (!config || config.eventId !== eventId || !validBulkReceipt(process.env.EVOLVIA_COMMUNICATION_RECEIPT_KEY,
++      signature, { eventId, organizationId: config.organizationId, batchId, recipientId }, evidenceHash)) {
++      throw new NotFoundException('Comprovante não encontrado.');
++    }
++    const where = { eventId, organizationId: config.organizationId, batchId, id: recipientId };
++    return this.prisma.$transaction(async tx => {
++      const changed = await tx.eventCommunicationRecipient.updateMany({ where: { ...where, status: { in: ['ACCEPTED','UNKNOWN'] } },
++        data: { status: 'RECEIVED', receiptHash: evidenceHash } });
++      if (!changed.count) {
++        const stored = await tx.eventCommunicationRecipient.findFirst({ where: { ...where, status: 'RECEIVED', receiptHash: evidenceHash } });
++        if (!stored) throw new ConflictException('A entrega ainda não pode ser conciliada.');
++      } else {
++        await tx.auditLog.create({ data: { eventId, organizationId: config.organizationId, entityType: 'EventCommunicationRecipient',
++          entityId: recipientId, action: 'event.communication_mailbox_received', metadata: { batchId, evidenceHash } } });
++        await this.refresh(tx, config, batchId);
++      }
++      return { status: 'RECEIVED' };
++    });
++  }
++}
+
+### FILE apps/api/src/event-communication-progress.ts
+@@ -0,0 +1,223 @@
++/**
++ * Contadores e paginação do histórico de lotes (G6.8).
++ *
++ * DOIS DEFEITOS, UMA CAUSA COMUM
++ * ------------------------------
++ * Fio r4713752585 — `EventCommunicationBatchService.summary()` devolvia
++ * `receivedCount: 0` FIXO, e omitia os outros seis contadores que `list()`
++ * acrescenta por fora. Então o mesmo lote tinha DUAS formas de resposta: o
++ * `GET` trazia os sete contadores reais, e um `prepare()` replayado — ou um
++ * `cancel()` — trazia um único `receivedCount: 0`. Depois de `reconcile()`
++ * marcar RECEIVED, o replay afirmava zero recebidos enquanto o GET mostrava a
++ * contagem certa. Zero apresentado como resultado confirmado é pior que
++ * ausência: quem lê não tem como saber que não foi medido.
++ *
++ * Fio r4713752619 — `list()` fazia `take: 100` sem cursor e sem rota
++ * individual. Do 101º lote em diante, PREPARED à espera de cancelamento e
++ * UNKNOWN à espera de conciliação saíam do alcance da interface. Limite de
++ * leitura não pode tornar registro operável inacessível.
++ *
++ * A causa comum é a mesma: a FORMA da resposta estava decidida em dois lugares.
++ * Este módulo passa a ser o único, e é puro para poder ser provado sem banco.
++ *
++ * NÃO IMPORTA NADA, de propósito: roda sob `node --experimental-strip-types`
++ * sem `node_modules`. Há teste de arquitetura que reprova se ganhar um import.
++ */
++
++/** Estados de `EventCommunicationRecipient`, como o CHECK da migration permite. */
++export const ESTADOS_DO_DESTINATARIO = [
++  'PENDING', 'CLAIMED', 'ACCEPTED', 'RECEIVED', 'UNKNOWN', 'FAILED', 'CANCELLED',
++] as const;
++export type EstadoDoDestinatario = (typeof ESTADOS_DO_DESTINATARIO)[number];
++
++/** Um campo por estado, SEMPRE os sete. A forma não varia por caminho. */
++export type ContagemPorEstado = Record<`${Lowercase<EstadoDoDestinatario>}Count`, number>;
++
++export interface LinhaAgrupada {
++  readonly batchId: string;
++  readonly status: string;
++  readonly _count: { readonly _all: number };
++}
++
++export interface ContagemDoLote {
++  readonly contagem: ContagemPorEstado;
++  /** Soma dos sete. Confrontar com `recipientCount` detecta linha perdida. */
++  readonly total: number;
++  /**
++   * Estados devolvidos pelo banco que NÃO estão em `ESTADOS_DO_DESTINATARIO`.
++   * Vazio é o normal. Não vazio significa que a migration ganhou um estado e
++   * este módulo não acompanhou — e os registros desse estado estariam
++   * invisíveis na soma se fossem simplesmente descartados.
++   */
++  readonly desconhecidos: readonly string[];
++}
++
++export function contagemVazia(): ContagemPorEstado {
++  const vazia = {} as Record<string, number>;
++  for (const estado of ESTADOS_DO_DESTINATARIO) vazia[`${estado.toLowerCase()}Count`] = 0;
++  return vazia as ContagemPorEstado;
++}
++
++function ehEstadoConhecido(valor: string): valor is EstadoDoDestinatario {
++  return (ESTADOS_DO_DESTINATARIO as readonly string[]).includes(valor);
++}
++
++/**
++ * Agrupa as linhas de `groupBy(['batchId','status'])` por lote.
++ *
++ * Lote sem nenhuma linha NÃO aparece no mapa: cabe ao chamador usar
++ * `contagemVazia()` para ele. A distinção importa — ausência de linha e
++ * contagem zero são a mesma coisa aqui, mas ausência do LOTE no mapa não
++ * autoriza inventar contagem para um lote que o chamador não pediu.
++ */
++export function agruparContagens(linhas: readonly LinhaAgrupada[]): Map<string, ContagemDoLote> {
++  const porLote = new Map<string, { contagem: Record<string, number>; total: number; desconhecidos: string[] }>();
++  for (const linha of linhas) {
++    if (!linha || typeof linha.batchId !== 'string' || linha.batchId === '') continue;
++    const quantos = Number(linha._count?._all ?? 0);
++    if (!Number.isFinite(quantos) || quantos < 0) continue;
++    const atual = porLote.get(linha.batchId)
++      ?? { contagem: contagemVazia() as unknown as Record<string, number>, total: 0, desconhecidos: [] };
++    if (ehEstadoConhecido(linha.status)) {
++      atual.contagem[`${linha.status.toLowerCase()}Count`] += quantos;
++    } else if (!atual.desconhecidos.includes(linha.status)) {
++      atual.desconhecidos.push(linha.status);
++    }
++    // O total soma TUDO, inclusive estado desconhecido: a soma existe para ser
++    // confrontada com `recipientCount`, e esconder linha desconhecida dela
++    // transformaria uma divergencia detectavel em silencio.
++    atual.total += quantos;
++    porLote.set(linha.batchId, atual);
++  }
++  const resultado = new Map<string, ContagemDoLote>();
++  for (const [batchId, valor] of porLote) {
++    resultado.set(batchId, {
++      contagem: valor.contagem as unknown as ContagemPorEstado,
++      total: valor.total,
++      desconhecidos: [...valor.desconhecidos].sort(),
++    });
++  }
++  return resultado;
++}
++
++export interface LoteParaResumo {
++  readonly id: string;
++  readonly draftId: string;
++  readonly draftRevision: number;
++  readonly recipientCount: number;
++  readonly status: string;
++  readonly createdAt: Date;
++}
++
++export interface ResumoDoLote extends ContagemPorEstado {
++  readonly id: string;
++  readonly draftId: string;
++  readonly draftRevision: number;
++  readonly recipientCount: number;
++  readonly status: string;
++  readonly createdAt: Date;
++  readonly sendingAvailable: boolean;
++  /** false = a soma dos contadores não fecha com `recipientCount`. */
++  readonly contagemConfere: boolean;
++}
++
++/**
++ * Monta o resumo de UM lote. A contagem é PARÂMETRO OBRIGATÓRIO, e é esse o
++ * conserto do fio r4713752585: não há como devolver resumo sem ter medido.
++ * Quem não tem linhas passa `contagemVazia()` explicitamente, e isso aparece no
++ * código de quem chama em vez de virar um zero escondido aqui dentro.
++ */
++export function resumoDoLote(
++  lote: LoteParaResumo,
++  medicao: ContagemDoLote,
++  sendingAvailable: boolean,
++): ResumoDoLote {
++  return {
++    id: lote.id,
++    draftId: lote.draftId,
++    draftRevision: lote.draftRevision,
++    recipientCount: lote.recipientCount,
++    status: lote.status,
++    createdAt: lote.createdAt,
++    sendingAvailable,
++    contagemConfere: medicao.total === lote.recipientCount && medicao.desconhecidos.length === 0,
++    ...medicao.contagem,
++  };
++}
++
++/* ------------------------------------------------------------------ *
++ * Paginação do histórico (fio r4713752619)
++ * ------------------------------------------------------------------ */
++
++export const TAMANHO_DA_PAGINA = 50;
++export const TAMANHO_MAXIMO_DA_PAGINA = 100;
++
++export interface Cursor {
++  readonly createdAt: Date;
++  readonly id: string;
++}
++
++const CURSOR = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\|([0-9a-fA-F-]{36})$/u;
++
++/**
++ * Cursor de KEYSET, `(createdAt, id)`, e não deslocamento.
++ *
++ * Offset erra quando um lote novo é preparado entre duas páginas: a página 2
++ * repetiria um registro e pularia outro. Com keyset, a segunda página pede
++ * "anterior a este instante e, no empate, a este id" — e `id` desempata porque
++ * `createdAt` não é único: dois lotes do mesmo segundo são possíveis.
++ */
++export function codificarCursor(cursor: Cursor): string {
++  return `${cursor.createdAt.toISOString()}|${cursor.id}`;
++}
++
++export function decodificarCursor(bruto: unknown): Cursor | null {
++  if (typeof bruto !== 'string') return null;
++  const achado = CURSOR.exec(bruto.trim());
++  if (!achado) return null;
++  const createdAt = new Date(achado[1]);
++  if (Number.isNaN(createdAt.getTime())) return null;
++  return { createdAt, id: achado[2].toLowerCase() };
++}
++
++/**
++ * Limite pedido, saneado. Fora da faixa cai no padrão, nunca em "tudo".
++ *
++ * ESTRITO de propósito, sem `parseInt` solto: `parseInt('1.5')` devolve 1, e o
++ * cliente que pediu 1.5 receberia uma página de UM item sem saber por que.
++ * `registration-operations.service.ts` já trata parâmetro numérico assim nesta
++ * API — casa um padrão de dígitos e recusa o resto, em vez de coagir. Aqui a
++ * recusa cai no padrão em vez de lançar, porque limite malformado não deve
++ * impedir de ler o histórico; o que não pode é virar outro número em silêncio.
++ */
++export function tamanhoDaPagina(bruto: unknown): number {
++  if (bruto === undefined || bruto === null || bruto === '') return TAMANHO_DA_PAGINA;
++  const pedido = typeof bruto === 'number'
++    ? bruto
++    : typeof bruto === 'string' && /^[0-9]+$/u.test(bruto.trim()) ? Number(bruto.trim()) : Number.NaN;
++  if (!Number.isInteger(pedido) || pedido < 1) return TAMANHO_DA_PAGINA;
++  return Math.min(pedido, TAMANHO_MAXIMO_DA_PAGINA);
++}
++
++export interface PaginaDeLotes<T extends { id: string; createdAt: Date }> {
++  readonly itens: readonly T[];
++  /** null = última página. Não omitir o campo: ausência seria ambígua. */
++  readonly proximoCursor: string | null;
++}
++
++/**
++ * Recebe `tamanho + 1` linhas e devolve a página com o cursor seguinte.
++ *
++ * Pedir uma linha a mais é o que permite dizer se HÁ próxima página sem um
++ * `count` separado — e sem mentir "última página" quando ainda há registro.
++ */
++export function montarPagina<T extends { id: string; createdAt: Date }>(
++  lidas: readonly T[],
++  tamanho: number,
++): PaginaDeLotes<T> {
++  const limite = Math.max(1, tamanho);
++  if (lidas.length <= limite) return { itens: [...lidas], proximoCursor: null };
++  const itens = lidas.slice(0, limite);
++  const ultimo = itens[itens.length - 1];
++  return { itens, proximoCursor: codificarCursor({ createdAt: ultimo.createdAt, id: ultimo.id }) };
++}
+
+### FILE apps/api/src/event-communication-receipt.controller.ts
+@@ -0,0 +1,15 @@
++import { Body, Controller, Headers, Param, ParseUUIDPipe, Post } from '@nestjs/common';
++import { EventCommunicationDispatchService } from './event-communication-dispatch.service';
++
++@Controller('events/:eventId/communication/batches')
++export class EventCommunicationReceiptController {
++  constructor(private readonly dispatcher: EventCommunicationDispatchService) {}
++
++  // Service-to-service receipt, authenticated by a separate mailbox-verifier signature.
++  @Post(':batchId/recipients/:recipientId/mailbox-receipt')
++  receive(@Param('eventId') eventId: string, @Param('batchId', ParseUUIDPipe) batchId: string,
++    @Param('recipientId', ParseUUIDPipe) recipientId: string, @Body('evidenceHash') evidenceHash: unknown,
++    @Headers('x-evolvia-mailbox-signature') signature?: string) {
++    return this.dispatcher.reconcile(eventId, batchId, recipientId, evidenceHash, signature);
++  }
++}
+
+### FILE apps/api/src/event-communication-render.ts
+@@ -0,0 +1,236 @@
++// Parser espelhado de apps/web/lib/public-rich-text.ts; paridade verificada em teste.
++import { converterCorpoDaComunicacao, escaparHtml, corDaComunicacao } from './event-communication-content';
++type RichTextAlign = 'left' | 'center' | 'right';
++type RichTextFont = 'sans' | 'serif';
++type RichTextSize = 12 | 14 | 16 | 18 | 20 | 24;
++type RichTextColor = 'navy' | 'navy-soft' | 'blue' | 'blue-soft' | 'text' | 'muted' | 'success' | 'warning' | 'danger';
++function parseRichTextAlign(line: string): { align: RichTextAlign; content: string } {
++  const match = /^@(left|center|right) /u.exec(line);
++  return match ? { align: match[1] as RichTextAlign, content: line.slice(match[0].length) } : { align: 'left', content: line };
++}
++
++export type PublicRichInline =
++  | { type: 'text'; value: string }
++  | { type: 'strong'; value: string }
++  | { type: 'em'; value: string }
++  | { type: 'link'; label: string; href: string }
++  | {
++    type: 'styled';
++    font: RichTextFont;
++    size: RichTextSize;
++    color: RichTextColor;
++    inlines: PublicRichInline[];
++  };
++
++export type PublicRichBlock =
++  | { type: 'heading'; inlines: PublicRichInline[] }
++  | { type: 'paragraph'; align: RichTextAlign; lines: PublicRichInline[][] }
++  | { type: 'list'; ordered: boolean; items: PublicRichInline[][] };
++
++const FMT_OPEN = /^\[\[fmt (sans|serif) (12|14|16|18|20|24) (navy|navy-soft|blue|blue-soft|text|muted|success|warning|danger)\]\]/u;
++const FMT_CLOSE = '[[/fmt]]';
++
++const INLINE = /\[([^\]\n]{1,180})\]\((https:\/\/[^)\s]{1,500})\)|\*\*([^*\n]{1,400})\*\*|\*([^*\n]{1,400})\*/gu;
++
++function safeHttps(raw: string): string | null {
++  try {
++    const url = new URL(raw);
++    if (url.protocol !== 'https:') return null;
++    if (url.username || url.password) return null;
++    const host = url.hostname.toLowerCase();
++    if (!host.includes('.') || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return null;
++    return url.toString();
++  } catch {
++    return null;
++  }
++}
++
++function parseStyledSegment(input: string, start: number): { inline: PublicRichInline; next: number } | null {
++  const header = FMT_OPEN.exec(input.slice(start));
++  if (!header) return null;
++  const openLength = header[0].length;
++  const contentStart = start + openLength;
++  const closeAt = input.indexOf(FMT_CLOSE, contentStart);
++  if (closeAt < 0) return null;
++  const inner = input.slice(contentStart, closeAt);
++  return {
++    inline: {
++      type: 'styled',
++      font: header[1] as RichTextFont,
++      size: Number(header[2]) as RichTextSize,
++      color: header[3] as RichTextColor,
++      inlines: parsePublicRichInlines(inner),
++    },
++    next: closeAt + FMT_CLOSE.length,
++  };
++}
++
++export function parsePublicRichInlines(input: string): PublicRichInline[] {
++  const result: PublicRichInline[] = [];
++  let index = 0;
++  while (index < input.length) {
++    const styled = parseStyledSegment(input, index);
++    if (styled) {
++      result.push(styled.inline);
++      index = styled.next;
++      continue;
++    }
++    const slice = input.slice(index);
++    INLINE.lastIndex = 0;
++    const match = INLINE.exec(slice);
++    const nextStyle = slice.indexOf('[[fmt ', 1);
++    if (nextStyle > 0 && (!match || nextStyle <= match.index)) {
++      result.push({ type: 'text', value: slice.slice(0, nextStyle) });
++      index += nextStyle;
++      continue;
++    }
++    if (!match || match.index == null) {
++      result.push({ type: 'text', value: input.slice(index) });
++      break;
++    }
++    const absolute = index + match.index;
++    if (absolute > index) result.push({ type: 'text', value: input.slice(index, absolute) });
++    if (match[1] && match[2]) {
++      const href = safeHttps(match[2]);
++      if (href) result.push({ type: 'link', label: match[1], href });
++      else result.push({ type: 'text', value: match[0] });
++    } else if (match[3]) {
++      result.push({ type: 'strong', value: match[3] });
++    } else if (match[4]) {
++      result.push({ type: 'em', value: match[4] });
++    }
++    index = absolute + match[0].length;
++    INLINE.lastIndex = 0;
++  }
++  return result.filter((part) => part.type !== 'text' || part.value.length > 0);
++}
++
++function isBullet(line: string): boolean {
++  return /^[-*] /u.test(line.trim());
++}
++
++function isOrdered(line: string): boolean {
++  return /^\d{1,3}\. /u.test(line.trim());
++}
++
++function parseChunk(chunk: string): PublicRichBlock[] {
++  const lines = chunk.split('\n');
++  const blocks: PublicRichBlock[] = [];
++  let paragraph: string[] = [];
++
++  let paragraphAlign: RichTextAlign = 'left';
++
++  const flushParagraph = () => {
++    const content = paragraph.filter((line) => line.trim().length > 0);
++    paragraph = [];
++    if (content.length === 0) {
++      paragraphAlign = 'left';
++      return;
++    }
++    blocks.push({
++      type: 'paragraph',
++      align: paragraphAlign,
++      lines: content.map((line) => {
++        const parsed = parseRichTextAlign(line);
++        return parsePublicRichInlines(parsed.content);
++      }),
++    });
++    paragraphAlign = 'left';
++  };
++
++  let index = 0;
++  while (index < lines.length) {
++    const trimmed = lines[index].trim();
++    if (!trimmed) {
++      index += 1;
++      continue;
++    }
++    const heading = /^(#{1,3}) (.+)$/u.exec(trimmed);
++    if (heading?.[2]?.trim()) {
++      flushParagraph();
++      blocks.push({ type: 'heading', inlines: parsePublicRichInlines(heading[2].trim()) });
++      index += 1;
++      continue;
++    }
++    if (isBullet(trimmed)) {
++      flushParagraph();
++      const items: PublicRichInline[][] = [];
++      while (index < lines.length && isBullet(lines[index].trim())) {
++        items.push(parsePublicRichInlines(lines[index].trim().replace(/^[-*] /u, '')));
++        index += 1;
++      }
++      blocks.push({ type: 'list', ordered: false, items });
++      continue;
++    }
++    if (isOrdered(trimmed)) {
++      flushParagraph();
++      const items: PublicRichInline[][] = [];
++      while (index < lines.length && isOrdered(lines[index].trim())) {
++        items.push(parsePublicRichInlines(lines[index].trim().replace(/^\d{1,3}\. /u, '')));
++        index += 1;
++      }
++      blocks.push({ type: 'list', ordered: true, items });
++      continue;
++    }
++    const nextAlign = parseRichTextAlign(lines[index]).align;
++    if (paragraph.length > 0 && nextAlign !== paragraphAlign) flushParagraph();
++    if (paragraph.length === 0) paragraphAlign = nextAlign;
++    paragraph.push(lines[index]);
++    index += 1;
++  }
++  flushParagraph();
++  return blocks;
++}
++
++export function parsePublicRichText(source: string): PublicRichBlock[] {
++  return source
++    .replace(/\u0000/gu, '')
++    .replace(/\r\n/gu, '\n')
++    // The editor can persist a single span across several lines. Close and
++    // reopen it before block parsing so each line keeps the original style.
++    .replace(
++      /(\[\[fmt (?:sans|serif) (?:12|14|16|18|20|24) (?:navy|navy-soft|blue|blue-soft|text|muted|success|warning|danger)\]\])([\s\S]*?)\[\[\/fmt\]\]/gu,
++      (_span, open: string, content: string) => content.split('\n')
++        .map((line) => {
++          if (!line) return '';
++          // Block markers must remain outside inline styling for the parser.
++          const prefix = /^(?:@(?:left|center|right) )?(?:#{1,3} |[-*] |\d{1,3}\. )?/u.exec(line)![0];
++          return `${prefix}${open}${line.slice(prefix.length)}[[/fmt]]`;
++        })
++        .join('\n'),
++    )
++    .split(/\n{2,}/u)
++    .flatMap((chunk) => parseChunk(chunk));
++}
++
++
++
++function textInlines(parts: PublicRichInline[]): string {
++  return parts.map(part => part.type === 'styled' ? textInlines(part.inlines)
++    : part.type === 'link' ? part.label + ' (' + part.href + ')' : part.value).join('');
++}
++function htmlInlines(parts: PublicRichInline[]): string {
++  return parts.map(part => {
++    if (part.type === 'styled') {
++      const font = part.font === 'serif' ? 'Georgia,serif' : 'sans-serif';
++      return '<span style="font-family:' + font + ';font-size:' + part.size + 'px;color:' + corDaComunicacao(part.color) + '">' + htmlInlines(part.inlines) + '</span>';
++    }
++    if (part.type === 'link') return '<a href="' + escaparHtml(part.href) + '" rel="noopener noreferrer">' + escaparHtml(part.label) + '</a>';
++    const text = escaparHtml(part.value);
++    return part.type === 'strong' ? '<strong>' + text + '</strong>' : part.type === 'em' ? '<em>' + text + '</em>' : text;
++  }).join('');
++}
++export function renderCommunicationMessage(body: string): { textoSimples: string; html: string } | null {
++  if (!converterCorpoDaComunicacao(body).confiavel) return null;
++  const blocks = parsePublicRichText(body);
++  const textoSimples = blocks.map(block => block.type === 'heading' ? textInlines(block.inlines)
++    : block.type === 'paragraph' ? block.lines.map(textInlines).join('\n')
++    : block.items.map((item, index) => (block.ordered ? (index + 1) + '. ' : '- ') + textInlines(item)).join('\n')).join('\n\n');
++  const html = blocks.map(block => {
++    if (block.type === 'heading') return '<h3>' + htmlInlines(block.inlines) + '</h3>';
++    if (block.type === 'paragraph') return '<p style="text-align:' + block.align + '">' + block.lines.map(htmlInlines).join('<br>') + '</p>';
++    const tag = block.ordered ? 'ol' : 'ul';
++    return '<' + tag + '>' + block.items.map(item => '<li>' + htmlInlines(item) + '</li>').join('') + '</' + tag + '>';
++  }).join('');
++  return { textoSimples, html };
++}
+
+### FILE apps/api/src/participant-area.controller.ts
+@@ -72,6 +72,18 @@ export class ParticipantAreaController {
+     return this.participantArea.updateEditableRegistration(slug, authorization, idempotencyKey, input);
+   }
+ 
++  @Get('communication-consent')
++  communicationConsent(@Param('slug') slug: string, @Headers('authorization') authorization?: string) {
++    return this.participantArea.eventCommunicationConsent(slug, authorization);
++  }
++
++  // Revocation is intentionally one-way: consent cannot be granted by replaying
++  // a GET/PATCH from this endpoint; explicit new consent requires its own flow.
++  @Delete('communication-consent')
++  revokeCommunicationConsent(@Param('slug') slug: string, @Headers('authorization') authorization?: string) {
++    return this.participantArea.revokeEventCommunicationConsent(slug, authorization);
++  }
++
+   @Delete('sessions/current')
+   revoke(@Param('slug') slug: string, @Headers('authorization') authorization?: string) {
+     return this.participantArea.revoke(slug, authorization);
+
+### FILE apps/api/src/participant-area.service.ts
+@@ -175,6 +175,58 @@ export class ParticipantAreaService {
+     return { revoked: true };
+   }
+ 
++  async eventCommunicationConsent(slugValue: string, authorization?: string) {
++    const session = await this.requireSession(slugValue, authorization);
++    const scope = { id: session.reservationId, eventId: session.eventId, organizationId: session.organizationId };
++    const row = await this.prisma.eventRegistrationReservation.findUnique({
++      where: { id_eventId_organizationId: scope }, select: { registrationData: true },
++    });
++    if (!row) throw new UnauthorizedException('Sessão inválida ou expirada.');
++    const data = row.registrationData;
++    return { eventId: scope.eventId, consented: Boolean(data && typeof data === 'object'
++      && !Array.isArray(data) && data.event_communications_consent === true) };
++  }
++
++  async revokeEventCommunicationConsent(slugValue: string, authorization?: string) {
++    const session = await this.requireSession(slugValue, authorization);
++    const scope = { id: session.reservationId, eventId: session.eventId, organizationId: session.organizationId };
++    return this.prisma.$transaction(async tx => {
++      const active = await tx.participantAccessSession.findFirst({
++        where: { id: session.id, revokedAt: null, expiresAt: { gt: new Date() },
++          reservationId: scope.id, eventId: scope.eventId, organizationId: scope.organizationId },
++        select: { id: true },
++      });
++      if (!active) throw new UnauthorizedException('Sessão inválida ou expirada.');
++      // Serialize with changes to this registration. The outbox is currently
++      // PREPARED only; its eventual sender must recheck live consent before POST.
++      const locked = await tx.$queryRaw<Array<{ id: string }>>`
++        SELECT id FROM "EventRegistrationReservation"
++        WHERE id = ${scope.id} AND "eventId" = ${scope.eventId}
++          AND "organizationId" = ${scope.organizationId} FOR UPDATE`;
++      if (!locked.length) throw new UnauthorizedException('Sessão inválida ou expirada.');
++      const row = await tx.eventRegistrationReservation.findUniqueOrThrow({
++        where: { id_eventId_organizationId: scope }, select: { registrationData: true },
++      });
++      const data = row.registrationData && typeof row.registrationData === 'object'
++        && !Array.isArray(row.registrationData) ? row.registrationData : {};
++      if (data.event_communications_consent !== true) {
++        return { eventId: scope.eventId, consented: false, revoked: false };
++      }
++      await tx.eventRegistrationReservation.update({
++        where: { id_eventId_organizationId: scope },
++        data: { registrationData: { ...data, event_communications_consent: false } as Prisma.InputJsonObject,
++          registrationRevision: { increment: 1 } },
++      });
++      await tx.auditLog.create({ data: {
++        organizationId: scope.organizationId, eventId: scope.eventId,
++        action: 'participant.event_communications_consent_revoked',
++        entityType: 'EventRegistrationReservation', entityId: scope.id,
++        metadata: { consentCode: 'event_communications_consent' },
++      } });
++      return { eventId: scope.eventId, consented: false, revoked: true };
++    });
++  }
++
+   async getEditableRegistration(slugValue: string, authorization?: string) {
+     const scope = await this.requireEditableScope(slugValue, authorization);
+     const reservation = await this.prisma.eventRegistrationReservation.findUnique({
+
+### FILE apps/api/src/registration-category-fields.ts
+@@ -17,6 +17,11 @@ const ESSENTIAL_FIELDS: PublicRegistrationField[] = [
+   { code: 'email', label: 'E-mail', type: 'EMAIL', required: true },
+   { code: 'phone', label: 'Celular / WhatsApp', type: 'PHONE', required: true },
+   { code: 'terms_acceptance', label: 'Aceito os termos de inscrição e a Política de Privacidade', type: 'CONSENT', required: true },
++  // Separate, freely given permission: accepting registration terms does NOT
++  // authorize promotional/event e-mails. The checkbox defaults to unchecked
++  // in the public registration UI and is preserved in registrationData.
++  { code: 'event_communications_consent', label: 'Autorizo receber comunicações deste evento por e-mail (opcional)', type: 'CONSENT', required: false,
++    help: 'O aceite é opcional, separado dos termos de inscrição e pode ser revogado.' },
+ ];
+ const ESSENTIAL_BY_CODE = new Map(ESSENTIAL_FIELDS.map((field) => [field.code, field]));
+ 
+@@ -35,7 +40,7 @@ export function publicRegistrationFields(value: unknown, categoryId?: string): P
+     if (essential) {
+       fields.set(field.code, {
+         ...essential,
+-        ...(typeof field.help === 'string' ? { help: field.help } : {}),
++        ...(essential.code !== 'event_communications_consent' && typeof field.help === 'string' ? { help: field.help } : {}),
+       });
+       continue;
+     }
+@@ -68,6 +73,12 @@ export function validateCategoryAnswers(
+       throw new RegistrationCategoryValidationError(`Preencha o campo obrigatório: ${field.label}.`);
+     }
+   }
++  // Consent must be a real boolean. Strings such as "true", "yes" or "on"
++  // are never evidence of freely given opt-in in the communication outbox.
++  if (allowed.has('event_communications_consent') && answers.event_communications_consent !== undefined
++      && typeof answers.event_communications_consent !== 'boolean') {
++    throw new RegistrationCategoryValidationError('O consentimento de comunicação deve ser verdadeiro ou falso.');
++  }
+   if (answers.registration_type !== undefined && answers.registration_type !== categoryId) {
+     throw new RegistrationCategoryValidationError('A categoria informada na ficha não corresponde à inscrição.');
+   }
+
+### FILE apps/api/tests-postgres/event-communication-batch.postgres.test.mjs
+@@ -0,0 +1,124 @@
++import assert from 'node:assert/strict';
++import test, { after } from 'node:test';
++import { randomBytes, randomUUID } from 'node:crypto';
++import { PrismaClient } from '@prisma/client';
++import { AuthorizationService } from '../dist/authorization.service.js';
++import { EventCommunicationBatchService } from '../dist/event-communication-batch.service.js';
++
++const prisma = new PrismaClient();
++after(() => prisma.$disconnect());
++
++test('G6.8 PG: lote PREPARED durável, criptografado e idempotente sem envio nem vazamento entre tenants', async t => {
++  const nonce = randomUUID();
++  const owner = await prisma.user.create({ data: {
++    name: 'Operador de teste', email: 'bulk-' + nonce + '@example.test', passwordHash: 'fixture',
++  } });
++  const org = await prisma.organization.create({ data: {
++    name: 'G6.8 fixture', slug: 'g68-' + nonce, createdById: owner.id,
++  } });
++  await prisma.organizationMembership.create({ data: { organizationId: org.id, userId: owner.id, role: 'OWNER' } });
++  const event = await prisma.event.create({ data: {
++    ownerId: owner.id, organizationId: org.id, name: 'G6.8', slug: 'g68-event-' + nonce,
++    eventType: 'Congresso', format: 'IN_PERSON', registrationMode: 'FREE', status: 'PUBLISHED',
++  } });
++  const draftId = randomUUID(), batchId = randomUUID();
++  await prisma.eventCommunicationDraft.create({ data: {
++    id: draftId, organizationId: org.id, eventId: event.id, subject: 'Aviso de teste',
++    body: 'Mensagem aprovada', revision: 1,
++  } });
++  t.after(async () => {
++    await prisma.eventCommunicationRecipient.deleteMany({ where: { eventId: event.id } });
++    await prisma.eventCommunicationBatch.deleteMany({ where: { eventId: event.id } });
++    await prisma.auditLog.deleteMany({ where: { eventId: event.id } });
++    await prisma.eventCommunicationDraft.deleteMany({ where: { eventId: event.id } });
++    await prisma.event.delete({ where: { id: event.id } });
++    await prisma.organizationMembership.deleteMany({ where: { organizationId: org.id } });
++    await prisma.organization.delete({ where: { id: org.id } });
++    await prisma.user.delete({ where: { id: owner.id } });
++  });
++  const key = process.env.EVOLVIA_COMMUNICATION_OUTBOX_KEY;
++  process.env.EVOLVIA_COMMUNICATION_OUTBOX_KEY = randomBytes(32).toString('base64');
++  t.after(() => { if (key === undefined) delete process.env.EVOLVIA_COMMUNICATION_OUTBOX_KEY;
++    else process.env.EVOLVIA_COMMUNICATION_OUTBOX_KEY = key; });
++  let snapshots = 0;
++  const audience = { snapshot: async (userId, eventId, filters, consentOnly) => {
++    snapshots++;
++    assert.equal(userId, owner.id);
++    assert.equal(eventId, event.id);
++    assert.equal(consentOnly, true);
++    assert.equal(filters.audience, 'CONFIRMED_REGISTRATIONS');
++    return { contacts: [{ name: 'Ana', email: 'ANA@example.test' }, { name: 'Bia', email: 'bia@example.test' }] };
++  } };
++  const service = new EventCommunicationBatchService(prisma, new AuthorizationService(prisma), audience);
++  const payload = { id: batchId, draftId, draftRevision: 1, filters: { audience: 'CONFIRMED_REGISTRATIONS' } };
++  const first = await service.prepare(owner.id, event.id, payload);
++  assert.equal(first.status, 'PREPARED');
++  assert.equal(first.recipientCount, 2);
++  assert.equal(first.sendingAvailable, false);
++  assert.equal(first.receivedCount, 0);
++  assert.deepEqual(await service.prepare(owner.id, event.id, payload), first);
++  assert.equal(snapshots, 1, 'replay não refaz o público nem envia');
++  assert.equal((await service.list(owner.id, event.id)).batches.length, 1);
++  assert.equal(await prisma.eventCommunicationBatch.count({ where: { eventId: event.id } }), 1);
++  const recipients = await prisma.eventCommunicationRecipient.findMany({ where: { batchId } });
++  assert.equal(recipients.length, 2);
++  assert.deepEqual(recipients.map(x => x.status), ['PENDING', 'PENDING']);
++  assert.doesNotMatch(JSON.stringify(recipients), /ana@example.test|bia@example.test|Aviso de teste/u);
++  assert.equal(new Set(recipients.map(x => x.emailFingerprint)).size, 2);
++  const audit = await prisma.auditLog.findMany({ where: { eventId: event.id, action: 'event.communication_batch_prepared' } });
++  assert.equal(audit.length, 1);
++  assert.equal(audit[0].metadata.sent, false);
++  assert.doesNotMatch(JSON.stringify(audit), /ana@example|bia@example|Mensagem aprovada/u);
++  await assert.rejects(service.prepare(owner.id, event.id, { ...payload, draftRevision: 2 }),
++    error => error.getStatus?.() === 409);
++  await assert.rejects(service.prepare('unknown-user', event.id, payload));
++  await assert.rejects(prisma.eventCommunicationRecipient.create({ data: {
++    batchId, eventId: event.id, organizationId: 'other-organization', emailFingerprint: 'f'.repeat(64),
++    emailEnvelope: 'not-a-real-email',
++  } }));
++  assert.equal(await prisma.eventCommunicationRecipient.count({ where: { batchId } }), 2);
++  await assert.rejects(service.cancel('unknown-user', event.id, batchId));
++  await assert.rejects(service.cancel(owner.id, event.id, randomUUID()), err => err.getStatus?.() === 404);
++  await prisma.eventCommunicationRecipient.update({ where: { id: recipients[0].id }, data: { status: 'UNKNOWN' } });
++  await assert.rejects(service.cancel(owner.id, event.id, batchId), err => err.getStatus?.() === 409);
++  assert.equal((await service.list(owner.id, event.id)).batches[0].status, 'PREPARED');
++  assert.equal(await prisma.eventCommunicationRecipient.count({ where: { batchId, status: 'PENDING' } }), 1);
++  await prisma.eventCommunicationRecipient.update({ where: { id: recipients[0].id }, data: { status: 'PENDING' } });
++  const cancelled = await Promise.all([service.cancel(owner.id, event.id, batchId),
++    service.cancel(owner.id, event.id, batchId)]);
++  assert.ok(cancelled.every(batch => batch.status === 'CANCELLED'));
++  assert.equal(await prisma.eventCommunicationRecipient.count({ where: { batchId, status: 'CANCELLED' } }), 2);
++  assert.equal(await prisma.auditLog.count({ where: { eventId: event.id, entityId: batchId,
++    action: 'event.communication_batch_cancelled' } }), 1);
++  const replayCancelled = await service.prepare(owner.id, event.id, payload);
++  assert.equal(replayCancelled.status, 'CANCELLED');
++  assert.equal(replayCancelled.cancelledCount, 2);
++  assert.equal(replayCancelled.pendingCount, 0);
++  const replacementId = randomUUID();
++  const replacement = await service.prepare(owner.id, event.id, { ...payload, id: replacementId });
++  assert.equal(replacement.status, 'PREPARED');
++  assert.equal(replacement.pendingCount, 2);
++  assert.equal(await prisma.eventCommunicationBatch.count({ where: { eventId: event.id } }), 2);
++  assert.equal(await prisma.eventCommunicationRecipient.count({ where: { batchId: replacementId, status: 'PENDING' } }), 2);
++  assert.equal(await prisma.eventCommunicationRecipient.count({ where: { batchId, status: 'CANCELLED' } }), 2);
++  const template = await prisma.eventCommunicationBatch.findUniqueOrThrow({ where: { id: replacementId } });
++  const ids = Array.from({ length: 101 }, () => randomUUID());
++  // Tie timestamps deliberately: the UUID is the stable secondary ordering key.
++  await prisma.eventCommunicationBatch.createMany({ data: ids.map(id => ({
++    ...template, id, createdAt: new Date('2026-01-01T00:00:00Z'), recipientCount: 1,
++  })) });
++  await prisma.eventCommunicationRecipient.createMany({ data: ids.map(batchId => ({
++    batchId, organizationId: org.id, eventId: event.id, emailFingerprint: 'f'.repeat(64),
++    emailEnvelope: 'fixture-not-used-for-delivery', status: 'PENDING',
++  })) });
++  const firstPage = await service.list(owner.id, event.id);
++  assert.equal(firstPage.batches.length, 100);
++  assert.ok(firstPage.nextCursor);
++  const secondPage = await service.list(owner.id, event.id, firstPage.nextCursor);
++  assert.equal(secondPage.batches.length, 3);
++  assert.equal(secondPage.nextCursor, null);
++  assert.equal(new Set([...firstPage.batches, ...secondPage.batches].map(row => row.id)).size, 103);
++  await assert.rejects(service.list(owner.id, event.id, randomUUID()), error => error.getStatus?.() === 404);
++  await assert.rejects(service.list(owner.id, event.id, 'invalid'), error => error.getStatus?.() === 400);
++  await assert.rejects(service.list('unknown-user', event.id, firstPage.nextCursor));
++});
+
+### FILE apps/api/tests-postgres/event-communication-consent-revocation.postgres.test.mjs
+@@ -0,0 +1,84 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { randomBytes, randomUUID } from 'node:crypto';
++import { PrismaClient } from '@prisma/client';
++import { ParticipantAreaService } from '../dist/participant-area.service.js';
++
++const prisma = new PrismaClient();
++test.after(() => prisma.$disconnect());
++
++test('G6.8 PG: participante revoga aceite por sessão, preserva termos e não afeta outra inscrição', async t => {
++  const suffix = randomUUID();
++  const owner = await prisma.user.create({ data: {
++    name: 'Consent tester', email: 'consent-' + suffix + '@example.test', passwordHash: 'fixture',
++  } });
++  const org = await prisma.organization.create({ data: {
++    name: 'Consent ' + suffix, slug: 'consent-' + suffix, createdById: owner.id,
++  } });
++  await prisma.organizationMembership.create({ data: { organizationId: org.id, userId: owner.id, role: 'OWNER' } });
++  const event = await prisma.event.create({ data: {
++    ownerId: owner.id, organizationId: org.id, name: 'Consent', slug: 'consent-event-' + suffix,
++    eventType: 'Congresso', format: 'IN_PERSON', registrationMode: 'FREE', status: 'PUBLISHED',
++  } });
++  const catalog = await prisma.eventRegistrationCatalog.create({ data: {
++    organizationId: org.id, eventId: event.id,
++  } });
++  const category = await prisma.eventRegistrationCategory.create({ data: {
++    organizationId: org.id, eventId: event.id, catalogId: catalog.id, code: 'GERAL', name: 'Geral',
++  } });
++  const lot = await prisma.eventRegistrationLot.create({ data: {
++    organizationId: org.id, eventId: event.id, categoryId: category.id, code: 'LOTE', name: 'Lote',
++    startsAt: new Date(Date.now() - 3600000), endsAt: new Date(Date.now() + 86400000), priceCents: 0,
++  } });
++  t.after(async () => {
++    await prisma.participantAccessSession.deleteMany({ where: { eventId: event.id } });
++    await prisma.auditLog.deleteMany({ where: { eventId: event.id } });
++    await prisma.eventRegistrationReservation.deleteMany({ where: { eventId: event.id } });
++    await prisma.eventRegistrationLot.deleteMany({ where: { eventId: event.id } });
++    await prisma.eventRegistrationCategory.deleteMany({ where: { eventId: event.id } });
++    await prisma.eventRegistrationCatalog.deleteMany({ where: { eventId: event.id } });
++    await prisma.event.delete({ where: { id: event.id } });
++    await prisma.organizationMembership.deleteMany({ where: { organizationId: org.id } });
++    await prisma.organization.delete({ where: { id: org.id } });
++    await prisma.user.delete({ where: { id: owner.id } });
++  });
++  const makeRegistration = async (email) => prisma.eventRegistrationReservation.create({ data: {
++    organizationId: org.id, eventId: event.id, categoryId: category.id, lotId: lot.id,
++    protocol: 'EVO-' + randomBytes(8).toString('hex').toUpperCase(),
++    idempotencyKeyHash: randomBytes(32).toString('hex'), payloadHash: randomBytes(32).toString('hex'),
++    identityHash: randomBytes(32).toString('hex'), emailHash: randomBytes(32).toString('hex'),
++    registrationData: { full_name: 'Pessoa teste', email, terms_acceptance: true,
++      event_communications_consent: true, future_communications_consent: true },
++    basePriceCents: 0, finalPriceCents: 0, status: 'CONFIRMED', confirmedAt: new Date(),
++  } });
++  const first = await makeRegistration('first@example.test');
++  const second = await makeRegistration('second@example.test');
++  const area = new ParticipantAreaService(prisma, {}, {}, {});
++  const { accessToken: firstToken } = await area.createSessionForReservation(event.id, org.id, first.id);
++  const { accessToken: secondToken } = await area.createSessionForReservation(event.id, org.id, second.id);
++  const auth = 'Bearer ' + firstToken;
++  assert.deepEqual(await area.eventCommunicationConsent(event.slug, auth), { eventId: event.id, consented: true });
++  await assert.rejects(area.revokeEventCommunicationConsent(event.slug, 'Bearer invalid'),
++    error => error.getStatus?.() === 401);
++  await assert.rejects(area.revokeEventCommunicationConsent('wrong-slug', auth),
++    error => error.getStatus?.() === 401);
++  const results = await Promise.all([area.revokeEventCommunicationConsent(event.slug, auth),
++    area.revokeEventCommunicationConsent(event.slug, auth)]);
++  assert.deepEqual(results.map(x => x.revoked).sort(), [false, true]);
++  assert.equal((await area.eventCommunicationConsent(event.slug, auth)).consented, false);
++  const updated = await prisma.eventRegistrationReservation.findUniqueOrThrow({ where: { id: first.id } });
++  assert.equal(updated.registrationData.event_communications_consent, false);
++  assert.equal(updated.registrationData.terms_acceptance, true);
++  assert.equal(updated.registrationData.future_communications_consent, true);
++  // O registro nasce com revision=1; apenas a primeira revogação a incrementa.
++  assert.equal(updated.registrationRevision, 2);
++  assert.equal((await area.eventCommunicationConsent(event.slug, 'Bearer ' + secondToken)).consented, true);
++  assert.equal((await prisma.auditLog.count({ where: {
++    eventId: event.id, entityId: first.id,
++    action: 'participant.event_communications_consent_revoked',
++  } })), 1);
++  await prisma.participantAccessSession.updateMany({ where: { reservationId: first.id },
++    data: { revokedAt: new Date() } });
++  await assert.rejects(area.eventCommunicationConsent(event.slug, auth),
++    error => error.getStatus?.() === 401);
++});
+
+### FILE apps/api/tests-postgres/event-communication-dispatch.postgres.test.mjs
+@@ -0,0 +1,206 @@
++import assert from 'node:assert/strict';
++import test, { after } from 'node:test';
++import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
++import { PrismaClient } from '@prisma/client';
++import { AuthorizationService } from '../dist/authorization.service.js';
++import { EventCommunicationBatchService } from '../dist/event-communication-batch.service.js';
++import { EventCommunicationDispatchService } from '../dist/event-communication-dispatch.service.js';
++import { EventCommunicationAudienceService } from '../dist/event-communication-audience.service.js';
++import { ParticipantAreaService } from '../dist/participant-area.service.js';
++
++const prisma = new PrismaClient();
++after(() => prisma.$disconnect());
++
++test('G6.8 worker PostgreSQL — escopo, claim entre réplicas, revogação, retry local e conciliação assinada', async t => {
++  const nonce = randomUUID();
++  const owner = await prisma.user.create({ data: {
++    name: 'Operador de teste', email: 'bulk-' + nonce + '@example.test', passwordHash: 'fixture',
++  } });
++  const org = await prisma.organization.create({ data: {
++    name: 'G6.8 fixture', slug: 'g68-' + nonce, createdById: owner.id,
++  } });
++  await prisma.organizationMembership.create({ data: { organizationId: org.id, userId: owner.id, role: 'OWNER' } });
++  const event = await prisma.event.create({ data: {
++    ownerId: owner.id, organizationId: org.id, name: 'G6.8', slug: 'g68-event-' + nonce,
++    eventType: 'Congresso', format: 'IN_PERSON', registrationMode: 'FREE', status: 'PUBLISHED',
++  } });
++  const draftId = randomUUID();
++  await prisma.eventCommunicationDraft.create({ data: {
++    id: draftId, organizationId: org.id, eventId: event.id, subject: 'Aviso de teste',
++    body: '[[fmt serif 24 blue]]Mensagem aprovada[[/fmt]]', revision: 1,
++  } });
++  const catalog = await prisma.eventRegistrationCatalog.create({ data: { organizationId: org.id, eventId: event.id } });
++  const category = await prisma.eventRegistrationCategory.create({ data: { organizationId: org.id, eventId: event.id, catalogId: catalog.id, code: 'GERAL', name: 'Geral' } });
++  const lot = await prisma.eventRegistrationLot.create({ data: { organizationId: org.id, eventId: event.id, categoryId: category.id, code: 'LOTE', name: 'Lote',
++    startsAt: new Date(Date.now() - 3600000), endsAt: new Date(Date.now() + 86400000), priceCents: 0 } });
++  const makeRegistration = email => prisma.eventRegistrationReservation.create({ data: {
++    organizationId: org.id, eventId: event.id, categoryId: category.id, lotId: lot.id,
++    protocol: 'EVO-' + randomBytes(8).toString('hex').toUpperCase(),
++    idempotencyKeyHash: randomBytes(32).toString('hex'), payloadHash: randomBytes(32).toString('hex'),
++    identityHash: randomBytes(32).toString('hex'), emailHash: randomBytes(32).toString('hex'),
++    registrationData: { full_name: 'Pessoa teste', email, terms_acceptance: true, event_communications_consent: true },
++    basePriceCents: 0, finalPriceCents: 0, status: 'CONFIRMED', confirmedAt: new Date(),
++  } });
++  const registration = await makeRegistration('authorized@example.test');
++  await makeRegistration('other@example.test');
++  t.after(async () => {
++    await prisma.participantAccessSession.deleteMany({ where: { eventId: event.id } });
++    await prisma.eventCommunicationRecipient.deleteMany({ where: { eventId: event.id } });
++    await prisma.eventCommunicationBatch.deleteMany({ where: { eventId: event.id } });
++    await prisma.auditLog.deleteMany({ where: { eventId: event.id } });
++    await prisma.eventCommunicationDraft.deleteMany({ where: { eventId: event.id } });
++    await prisma.eventRegistrationReservation.deleteMany({ where: { eventId: event.id } });
++    await prisma.eventRegistrationLot.deleteMany({ where: { eventId: event.id } });
++    await prisma.eventRegistrationCategory.deleteMany({ where: { eventId: event.id } });
++    await prisma.eventRegistrationCatalog.deleteMany({ where: { eventId: event.id } });
++    await prisma.event.delete({ where: { id: event.id } });
++    await prisma.organizationMembership.deleteMany({ where: { organizationId: org.id } });
++    await prisma.organization.delete({ where: { id: org.id } });
++    await prisma.user.delete({ where: { id: owner.id } });
++  });
++  const mailbox = 'authorized@example.test';
++  const receiptKey = randomBytes(32).toString('hex');
++  const env = {
++    EVOLVIA_EMAIL_DELIVERY_ENDPOINT: 'https://mail.example.test/send', EVOLVIA_EMAIL_FROM: 'sender@example.test',
++    EVOLVIA_EMAIL_DELIVERY_TOKEN: 'test-only', EVOLVIA_PUBLIC_BASE_URL: 'https://homologacao.evolviatecnologia.com',
++    EVOLVIA_COMMUNICATION_OUTBOX_KEY: randomBytes(32).toString('base64'), EVOLVIA_COMMUNICATION_DELIVERY_ENABLED: '1',
++    EVOLVIA_COMMUNICATION_ORGANIZATION_ID: org.id, EVOLVIA_COMMUNICATION_EVENT_ID: event.id,
++    EVOLVIA_COMMUNICATION_TEST_MAILBOX: mailbox, EVOLVIA_COMMUNICATION_RECEIPT_KEY: receiptKey,
++  };
++  for (const [key, value] of Object.entries(env)) {
++    const old = process.env[key];
++    process.env[key] = value;
++    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
++  }
++  let eligible = true, preflightFails = false, revokeAfterSnapshot = false;
++  const authorization = new AuthorizationService(prisma);
++  const realAudience = new EventCommunicationAudienceService(prisma, authorization);
++  const area = new ParticipantAreaService(prisma, {}, {}, {});
++  const { accessToken } = await area.createSessionForReservation(event.id, org.id, registration.id);
++  const audience = { snapshot: async (user, eventId, filters, consentOnly, tx) => {
++    if (preflightFails) throw new Error('banco indisponível antes de chamar o transporte');
++    const result = await realAudience.snapshot(user, eventId, filters, consentOnly, tx);
++    if (revokeAfterSnapshot && !tx) {
++      revokeAfterSnapshot = false;
++      await area.revokeEventCommunicationConsent(event.slug, 'Bearer ' + accessToken);
++    }
++    return eligible ? result : { ...result, contacts: [] };
++  } };
++  const service = new EventCommunicationBatchService(prisma, new AuthorizationService(prisma), audience);
++  const a = new EventCommunicationDispatchService(prisma, audience);
++  const b = new EventCommunicationDispatchService(prisma, audience);
++  const prepare = async () => (await service.prepare(owner.id, event.id,
++    { id: randomUUID(), draftId, draftRevision: 1, filters: {} })).id;
++  const list = async id => (await service.list(owner.id, event.id)).batches.find(x => x.id === id);
++  const postKeys = new Set();
++  const post = async request => {
++    const key = request.headers.get('Idempotency-Key');
++    assert.equal(postKeys.has(key), false);
++    postKeys.add(key);
++    const { message } = await request.json();
++    assert.deepEqual(message.to, [mailbox]);
++    assert.equal(message.text, 'Mensagem aprovada');
++    assert.match(message.html, /font-size:24px/u);
++    assert.match(message.html, /color:#0b64e5/u);
++    assert.doesNotMatch(message.html, /\[\[fmt/u);
++    return 202;
++  };
++  const id = await prepare();
++  assert.equal(await a.drain(post), 0);
++  await assert.rejects(a.start('other-user', event.id, id), e => e.getStatus() === 404);
++  await assert.rejects(a.start(owner.id, 'other-event', id), e => e.getStatus() === 503);
++  process.env.EVOLVIA_PUBLIC_BASE_URL = 'https://production.example.test';
++  await assert.rejects(a.start(owner.id, event.id, id), e => e.getStatus() === 503);
++  process.env.EVOLVIA_PUBLIC_BASE_URL = env.EVOLVIA_PUBLIC_BASE_URL;
++  await Promise.all([a.start(owner.id, event.id, id), b.start(owner.id, event.id, id)]);
++  assert.equal(await prisma.auditLog.count({ where: { entityId: id, action: 'event.communication_batch_started' } }), 1);
++  await Promise.all([a.drain(post), b.drain(post)]);
++  const accepted = await prisma.eventCommunicationRecipient.findFirstOrThrow({ where: { batchId: id, status: 'ACCEPTED' } });
++  assert.equal(postKeys.size, 1);
++  let summary = await list(id);
++  assert.equal(summary.acceptedCount, 1);
++  assert.equal(summary.cancelledCount, 1);
++  assert.equal(summary.receivedCount, 0);
++  const evidence = createHash('sha256').update('fixture-mailbox-observation').digest('hex');
++  const canonical = JSON.stringify(['bulk-mailbox-received-v1', org.id, event.id, id, accepted.id, evidence]);
++  const sig = createHmac('sha256', Buffer.from(receiptKey, 'hex')).update(canonical).digest('hex');
++  await assert.rejects(a.reconcile(event.id, id, accepted.id, evidence, '0'.repeat(64)), e => e.getStatus() === 404);
++  await assert.rejects(a.reconcile('wrong', id, accepted.id, evidence, sig), e => e.getStatus() === 404);
++  await Promise.all([a.reconcile(event.id, id, accepted.id, evidence, sig), b.reconcile(event.id, id, accepted.id, evidence, sig)]);
++  assert.equal((await list(id)).receivedCount, 1);
++  // A new service instance must read the persisted outcome, not a fresh zero.
++  const restarted = new EventCommunicationBatchService(prisma, new AuthorizationService(prisma), {
++    snapshot: async () => { throw new Error('Replay não pode recalcular a audiência'); },
++  });
++  const replay = await restarted.prepare(owner.id, event.id, { id, draftId, draftRevision: 1, filters: {} });
++  const persisted = await list(id);
++  for (const field of ['acceptedCount', 'receivedCount', 'pendingCount', 'claimedCount',
++    'unknownCount', 'failedCount', 'cancelledCount']) {
++    assert.equal(replay[field], persisted[field], 'Replay divergente: ' + field);
++  }
++  assert.equal(replay.receivedCount, 1);
++  assert.equal(replay.cancelledCount, 1);
++  assert.equal(await prisma.eventCommunicationBatch.count({ where: { eventId: event.id, id } }), 1);
++  assert.equal(await prisma.eventCommunicationRecipient.count({ where: { eventId: event.id, batchId: id } }), 2);
++  assert.equal(postKeys.size, 1, 'Replay não pode causar novo transporte');
++  assert.equal(await prisma.auditLog.count({ where: { entityId: accepted.id, action: 'event.communication_mailbox_received' } }), 1);
++
++  const revoked = await prepare();
++  await a.start(owner.id, event.id, revoked);
++  eligible = false;
++  await a.drain(post);
++  assert.equal((await list(revoked)).cancelledCount, 2);
++  assert.equal(postKeys.size, 1);
++  eligible = true;
++
++  const uncertain = await prepare();
++  await a.start(owner.id, event.id, uncertain);
++  let calls = 0;
++  const timeout = async () => { calls++; throw new Error('timeout after write'); };
++  await a.drain(timeout);
++  await b.drain(timeout);
++  assert.equal(calls, 1);
++  assert.equal((await list(uncertain)).unknownCount, 1);
++
++  const retry = await prepare();
++  await a.start(owner.id, event.id, retry);
++  preflightFails = true;
++  await a.drain(post);
++  assert.equal((await list(retry)).pendingCount, 1);
++  assert.equal(await b.drain(post), 0);
++  preflightFails = false;
++  await prisma.eventCommunicationRecipient.updateMany({ where: { batchId: retry, status: 'PENDING' }, data: { nextAttemptAt: new Date(0) } });
++  await b.drain(post);
++  assert.equal((await list(retry)).acceptedCount, 1);
++
++  const stale = await prepare();
++  await a.start(owner.id, event.id, stale);
++  await prisma.eventCommunicationRecipient.updateMany({ where: { batchId: stale },
++    data: { status: 'CLAIMED', claimToken: randomUUID(), claimUntil: new Date(0) } });
++  await b.drain(post);
++  summary = await list(stale);
++  assert.equal(summary.unknownCount, 2);
++  assert.equal(summary.status, 'UNKNOWN');
++  assert.equal(postKeys.size, 2);
++  const blocked = await prepare();
++  for (const status of ['SUSPENDED', 'CANCELLED']) {
++    await prisma.event.update({ where: { id: event.id }, data: { status } });
++    await assert.rejects(a.start(owner.id, event.id, blocked), e => e.getStatus() === 409);
++    assert.equal((await list(blocked)).status, 'PREPARED');
++    assert.equal(await prisma.auditLog.count({ where: { entityId: blocked, action: 'event.communication_batch_started' } }), 0);
++  }
++  await prisma.event.update({ where: { id: event.id }, data: { status: 'PUBLISHED' } });
++  await a.start(owner.id, event.id, blocked);
++  await prisma.event.update({ where: { id: event.id }, data: { status: 'SUSPENDED' } });
++  await b.drain(post);
++  assert.equal((await list(blocked)).cancelledCount, 2);
++  assert.equal(postKeys.size, 2, 'Evento suspenso não pode iniciar transporte');
++  await prisma.event.update({ where: { id: event.id }, data: { status: 'PUBLISHED' } });
++  const raced = await prepare();
++  await a.start(owner.id, event.id, raced);
++  revokeAfterSnapshot = true;
++  await a.drain(post);
++  assert.equal((await list(raced)).cancelledCount, 2);
++  assert.equal(postKeys.size, 2, 'Revogação concluída após snapshot deve bloquear transporte');
++  assert.equal((await area.eventCommunicationConsent(event.slug, 'Bearer ' + accessToken)).consented, false);
++});
+
+### FILE apps/api/tests/event-communication-batch.test.mjs
+@@ -0,0 +1,89 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { randomBytes, randomUUID } from 'node:crypto';
++import { EventCommunicationAudienceService } from '../dist/event-communication-audience.service.js';
++import { hasCommunicationOptIn } from '../dist/event-communication-audience.policy.js';
++import {
++  communicationBatchPayloadHash, communicationOutboxKey, normalizeCommunicationBatch,
++  sealCommunicationRecipient, openCommunicationRecipient,
++} from '../dist/event-communication-batch.policy.js';
++
++const batchId = randomUUID();
++const draftId = randomUUID();
++const input = () => ({ id: batchId, draftId, draftRevision: 1,
++  filters: { audience: 'CONFIRMED_REGISTRATIONS', payment: 'ALL' } });
++
++test('G6.8 só prepara lote com UUID, versão e filtro permitidos; nenhum campo externo de destinatário', () => {
++  const normalized = normalizeCommunicationBatch(input());
++  assert.equal(normalized.filters.page, 1);
++  assert.equal(normalized.filters.audience, 'CONFIRMED_REGISTRATIONS');
++  assert.equal(communicationBatchPayloadHash('org-a','event-a',normalized).length,64);
++  assert.notEqual(communicationBatchPayloadHash('org-a','event-a',normalized),
++    communicationBatchPayloadHash('org-b','event-a',normalized));
++  for (const patch of [
++    { id: 'not-id' }, { draftId: '../other' }, { draftRevision: -1 },
++    { draftRevision: 1.5 }, { filters: { audience: 'ALL_SCIENTIFIC_AUTHORS' } },
++    { filters: { page: 2 } }, { emails: ['outside@example.test'] },
++    { organizationId: 'other' }, { send: true }, { body: 'unsafe' },
++  ]) assert.throws(() => normalizeCommunicationBatch({ ...input(), ...patch }));
++});
++
++test('G6.8 criptografa destinatários com envelope autenticado, sem email em texto ou HMAC reversível', () => {
++  const key = communicationOutboxKey(randomBytes(32).toString('base64'));
++  const scope = { organizationId: 'org-a', eventId: 'event-a', batchId };
++  const email = 'Pessoa.Exemplo@example.test';
++  const first = sealCommunicationRecipient(email, scope, key);
++  const second = sealCommunicationRecipient(email, scope, key);
++  assert.equal(first.emailFingerprint, second.emailFingerprint, 'dedup estável no mesmo lote');
++  assert.notEqual(first.emailEnvelope, second.emailEnvelope, 'cada mensagem deve usar nonce aleatório');
++  assert.doesNotMatch(JSON.stringify(first), /Pessoa|Exemplo|@example.test/u);
++  assert.equal(openCommunicationRecipient(first.emailEnvelope, scope, key), email.toLowerCase());
++  assert.throws(() => openCommunicationRecipient(first.emailEnvelope,
++    { ...scope, organizationId: 'org-b' }, key), 'vínculo por tenant é obrigatório');
++  assert.throws(() => openCommunicationRecipient(first.emailEnvelope, scope, randomBytes(32)));
++  assert.throws(() => communicationOutboxKey('not-a-real-key'));
++});
++
++test('G6.8 opt-in é estritamente boolean true: ausente, string e recusado nunca autorizam lote', () => {
++  for (const input of [null,undefined,[],{}, {event_communications_consent:false},
++    {event_communications_consent:'true'}, {event_communications_consent:1}]) {
++    assert.equal(hasCommunicationOptIn(input),false);
++  }
++  assert.equal(hasCommunicationOptIn({ email:'one@example.test', event_communications_consent:true }), true);
++});
++
++test('G6.8 snapshot completo conserva prévia, mas lote só usa inscrições consentidas no evento', async () => {
++  const rows = [
++    { registrationData: { full_name:'Ana', email:'ana@example.test', event_communications_consent:true } },
++    { registrationData: { full_name:'Sem aceite', email:'nao@example.test' } },
++    { registrationData: { full_name:'Recusou', email:'recusou@example.test', event_communications_consent:false } },
++    { registrationData: { full_name:'Duplicada', email:'ANA@example.test', event_communications_consent:true } },
++  ];
++  let reads=0;
++  const service = new EventCommunicationAudienceService({
++    event: { findUnique:async()=>({id:'event-a',organizationId:'org-a'}) },
++    eventRegistrationReservation: {findMany:async({where,select,take})=>{
++      assert.deepEqual(where.AND.slice(0,2),[{eventId:'event-a',organizationId:'org-a'},{status:'CONFIRMED'}]);
++      assert.deepEqual(select,{registrationData:true});assert.equal(take,5001);reads++;return rows;
++    }},
++  }, {requireRole:async()=>{}});
++  const audience = await service.snapshot('owner','event-a',{},true);
++  assert.deepEqual(audience.contacts.map(x=>x.email), ['ana@example.test']);
++  assert.equal(audience.excludedWithoutConsent,2);
++  const preview = await service.preview('owner','event-a',{});
++  assert.equal(preview.total,3, 'prévia ainda indica contatos encontrados antes do consentimento');
++  assert.equal(preview.sendingAvailable,false);
++  assert.equal(reads,2);
++  await assert.rejects(service.snapshot('owner','event-a',{audience:'ALL_SCIENTIFIC_AUTHORS'},true),
++    /consentimento/u);
++});
++
++
++test('G6.8 accepts canonical UUIDv4/v7 while normalizing case for idempotency', () => {
++  const lower = input();
++  const upper = { ...lower, id: lower.id.toUpperCase(), draftId: lower.draftId.toUpperCase() };
++  assert.deepEqual(normalizeCommunicationBatch(lower), normalizeCommunicationBatch(upper));
++  const next = { ...lower, id: lower.id.replace(/^([0-9a-f]{8}-[0-9a-f]{4}-)4/u,'$17') };
++  // Version 7 identifiers should remain valid if generated by a future client.
++  assert.equal(normalizeCommunicationBatch(next).id, next.id);
++});
+
+### FILE apps/api/tests/event-communication-content-architecture.test.mjs
+@@ -0,0 +1,58 @@
++/**
++ * G6.8 — o conversor de conteúdo tem de continuar SEM dependência.
++ *
++ * POR QUE ISTO É TESTE, e não comentário: `event-communication-content.ts` só
++ * pode ser exercitado neste repositório porque não importa nada — nem Nest,
++ * nem Prisma, nem irmão. É isso que o torna executável por
++ * `node --experimental-strip-types` sem `node_modules`, e é onde a conversão e
++ * o escape ficam provados de fato.
++ *
++ * No dia em que alguém acrescentar um `import` ali — por conveniência, para
++ * reaproveitar uma constante do service, por exemplo —, o módulo deixa de rodar
++ * nesse modo e os treze casos de `event-communication-content.test.mjs` param
++ * de ser executáveis sem banco. A perda seria silenciosa: o arquivo continuaria
++ * compilando e o CI continuaria verde pelo resto da suíte.
++ *
++ * Lê o arquivo como TEXTO, de propósito: importar o módulo não revelaria um
++ * import que o bundler resolvesse.
++ */
++import assert from 'node:assert/strict';
++import { readFileSync } from 'node:fs';
++import test from 'node:test';
++
++const ler = (nome) => readFileSync(new URL(`../src/${nome}`, import.meta.url), 'utf8');
++const fonte = ler('event-communication-content.ts');
++const PUROS = ['event-communication-content.ts', 'event-communication-progress.ts'];
++
++test('os modulos puros de G6.8 nao importam nada, e por isso rodam sem node_modules', () => {
++  for (const nome of PUROS) {
++    const texto = ler(nome);
++    const imports = [...texto.matchAll(/^\s*import\b[^\n]*/gmu)].map((m) => m[0].trim());
++    assert.deepEqual(imports, [], `${nome} passou a importar: ${imports.join(' | ')}`);
++    assert.doesNotMatch(texto, /\brequire\s*\(/u, `require() em ${nome} tornaria o modulo nao-puro`);
++    assert.doesNotMatch(texto, /\bfrom\s+['"]/u, `reexport em ${nome} tambem cria dependencia`);
++  }
++});
++
++test('os conjuntos fechados seguem espelhando publication-text-style.ts', () => {
++  // Se a politica de entrada ganhar uma fonte, tamanho ou cor e este espelho
++  // nao acompanhar, corpo VALIDO passa a ser recusado no envio -- falha que
++  // aparece como "nao confiavel" sem ninguem entender por que.
++  for (const esperado of ['sans', 'serif']) assert.match(fonte, new RegExp(`'${esperado}'`, 'u'));
++  for (const tamanho of [12, 14, 16, 18, 20, 24]) assert.match(fonte, new RegExp(`\\b${tamanho}\\b`, 'u'));
++  for (const cor of ['navy', 'navy-soft', 'blue', 'blue-soft', 'text', 'muted', 'success', 'warning', 'danger']) {
++    assert.match(fonte, new RegExp(`'${cor}'`, 'u'), `cor ausente do espelho: ${cor}`);
++  }
++});
++
++test('nenhum valor da entrada e interpolado em atributo de estilo', () => {
++  // A assercao de seguranca em forma estatica: o `style` so pode interpolar
++  // `trecho.estilo.*`, que saiu dos conjuntos fechados. Interpolar a captura
++  // bruta do marcador (`m[1]`, `m[3]`, `marcador`) dentro do style seria a
++  // injecao que os mutantes cobrem -- aqui ela tambem nao passa por leitura.
++  const styleAttr = /style="[^"]*"/gu;
++  for (const trecho of fonte.match(styleAttr) ?? []) {
++    assert.doesNotMatch(trecho, /\$\{\s*(?:m\[|marcador|corpo|texto)\b/u,
++      `valor cru da entrada interpolado no style: ${trecho}`);
++  }
++});
+
+### FILE apps/api/tests/event-communication-content.test.mjs
+@@ -0,0 +1,133 @@
++/**
++ * G6.8 — conversão do corpo do rascunho para o que chega ao destinatário.
++ *
++ * O QUE ESTES CASOS IMPEDEM DE VOLTAR
++ * -----------------------------------
++ * `deliver()` enviava `text: row.batch.body`, e `body` é o formato serializado
++ * do editor. O destinatário recebia `[[fmt serif 24 blue]]` literalmente no
++ * meio da mensagem. O primeiro caso é exatamente esse.
++ *
++ * Os casos de segurança são o resto: valor de fonte, tamanho ou cor que não
++ * esteja nos conjuntos fechados NÃO pode virar atributo, e nenhum texto pode
++ * chegar ao HTML sem escape. Um conversor que interpolasse a cor direto no
++ * `style` passaria no primeiro caso e falharia nestes — é essa a diferença que
++ * eles prendem.
++ */
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { converterCorpoDaComunicacao, escaparHtml } from '../src/event-communication-content.ts';
++
++test('O CASO DO BUG: marcador do editor nao chega ao destinatario', () => {
++  const corpo = '[[fmt serif 24 blue]]Bem-vindo ao congresso[[/fmt]]\nAte sabado.';
++  const r = converterCorpoDaComunicacao(corpo);
++  assert.equal(r.textoSimples, 'Bem-vindo ao congresso\nAte sabado.');
++  assert.equal(r.confiavel, true);
++  assert.equal(r.motivo, null);
++  assert.doesNotMatch(r.textoSimples, /\[\[/u, 'marcador vazou para o texto simples');
++  assert.doesNotMatch(r.html, /\[\[/u, 'marcador vazou para o HTML');
++});
++
++test('o estilo permitido vira atributo, com fonte do conjunto e tamanho em px', () => {
++  const r = converterCorpoDaComunicacao('[[fmt serif 24 blue]]Titulo[[/fmt]]');
++  assert.equal(r.confiavel, true);
++  assert.match(r.html, /font-family:serif/u);
++  assert.match(r.html, /font-size:24px/u);
++  assert.match(r.html, /color:#0b64e5/u);
++  assert.match(r.html, /data-evolvia-cor="blue"/u);
++  assert.match(r.html, />Titulo<\/span>/u);
++  assert.deepEqual(r.trechos, [{ texto: 'Titulo', estilo: { fonte: 'serif', tamanho: 24, cor: 'blue' } }]);
++});
++
++test('sans vira sans-serif, e nao o literal da entrada', () => {
++  const r = converterCorpoDaComunicacao('[[fmt sans 12 muted]]x[[/fmt]]');
++  assert.match(r.html, /font-family:sans-serif/u);
++  assert.doesNotMatch(r.html, /font-family:sans;/u);
++});
++
++test('SEGURANCA: cor fora do conjunto nao vira atributo e o corpo fica nao confiavel', () => {
++  const r = converterCorpoDaComunicacao('[[fmt sans 12 vermelho-inventado]]x[[/fmt]]');
++  assert.equal(r.confiavel, false);
++  assert.equal(r.motivo, 'formatacao_nao_permitida');
++  assert.doesNotMatch(r.html, /vermelho-inventado/u, 'valor da entrada vazou para o HTML');
++  assert.doesNotMatch(r.html, /<span/u, 'emitiu estilo para formatacao nao permitida');
++  assert.equal(r.textoSimples, 'x');
++});
++
++test('SEGURANCA: tentativa de escapar do atributo nao casa a gramatica e nao emite estilo', () => {
++  for (const corpo of [
++    '[[fmt sans 12 blue" onload="alert(1)]]x[[/fmt]]',
++    '[[fmt sans 12 blue;background:url(javascript:1)]]x[[/fmt]]',
++    "[[fmt sans 12 blue' onmouseover='x]]y[[/fmt]]",
++    '[[fmt sans 999 blue]]x[[/fmt]]',
++    '[[fmt Sans 12 blue]]x[[/fmt]]',
++  ]) {
++    const r = converterCorpoDaComunicacao(corpo);
++    assert.equal(r.confiavel, false, corpo);
++    assert.doesNotMatch(r.html, /<span/u, `emitiu estilo para: ${corpo}`);
++    assert.doesNotMatch(r.html, /onload|onmouseover|javascript:/u, `payload vazou: ${corpo}`);
++  }
++});
++
++test('SEGURANCA: todo texto e escapado no HTML, inclusive o que a validacao de entrada proibiria', () => {
++  const r = converterCorpoDaComunicacao('a < b & c > d "cita" \'simples\'');
++  assert.equal(r.html, 'a &lt; b &amp; c &gt; d &quot;cita&quot; &#39;simples&#39;');
++  // o texto simples NAO e escapado: ele vai em message.text, nao em HTML
++  assert.equal(r.textoSimples, 'a < b & c > d "cita" \'simples\'');
++});
++
++test('escaparHtml cobre os cinco, e o & primeiro para nao escapar duas vezes', () => {
++  assert.equal(escaparHtml('&<>"\''), '&amp;&lt;&gt;&quot;&#39;');
++  assert.equal(escaparHtml('&amp;'), '&amp;amp;');
++});
++
++test('gramatica quebrada devolve motivo proprio e nao lanca — o worker nao pode cair', () => {
++  const casos = [
++    ['[[fmt sans 12 blue]]a', 'formatacao_sem_fechamento'],
++    ['a[[/fmt]]', 'fechamento_sem_abertura'],
++    ['[[fmt sans 12 blue]]a[[fmt serif 14 navy]]b[[/fmt]]', 'formatacao_aninhada'],
++  ];
++  for (const [corpo, esperado] of casos) {
++    const r = converterCorpoDaComunicacao(corpo);
++    assert.equal(r.confiavel, false, corpo);
++    assert.equal(r.motivo, esperado, corpo);
++  }
++});
++
++test('o motivo nunca carrega o corpo — audit sem dado de mensagem', () => {
++  const r = converterCorpoDaComunicacao('[[fmt sans 12 blue]]SEGREDO DO PARTICIPANTE');
++  assert.equal(r.confiavel, false);
++  assert.doesNotMatch(r.motivo, /SEGREDO/u);
++});
++
++test('entrada que nao e texto nao confia, e nao lanca', () => {
++  for (const corpo of [null, undefined, 42, {}, [], true]) {
++    const r = converterCorpoDaComunicacao(corpo);
++    assert.equal(r.confiavel, false);
++    assert.equal(r.motivo, 'corpo_nao_e_texto');
++    assert.equal(r.textoSimples, '');
++    assert.equal(r.html, '');
++  }
++});
++
++test('varios trechos preservam a ordem e o texto fora de formatacao', () => {
++  const r = converterCorpoDaComunicacao('Ola [[fmt serif 18 navy]]nome[[/fmt]], tudo bem? [[fmt sans 14 muted]]rodape[[/fmt]]');
++  assert.equal(r.confiavel, true);
++  assert.equal(r.textoSimples, 'Ola nome, tudo bem? rodape');
++  assert.deepEqual(r.trechos.map((t) => [t.texto, t.estilo?.cor ?? null]), [
++    ['Ola ', null], ['nome', 'navy'], [', tudo bem? ', null], ['rodape', 'muted'],
++  ]);
++});
++
++test('CRLF e normalizado para LF, como na entrada', () => {
++  const r = converterCorpoDaComunicacao('linha1\r\nlinha2');
++  assert.equal(r.textoSimples, 'linha1\nlinha2');
++  assert.equal(r.confiavel, true);
++});
++
++test('corpo vazio e confiavel e nao inventa conteudo', () => {
++  const r = converterCorpoDaComunicacao('');
++  assert.equal(r.confiavel, true);
++  assert.equal(r.textoSimples, '');
++  assert.equal(r.html, '');
++  assert.deepEqual(r.trechos, []);
++});
+
+### FILE apps/api/tests/event-communication-progress.test.mjs
+@@ -0,0 +1,156 @@
++/**
++ * G6.8 — contadores do histórico (r4713752585) e paginação (r4713752619).
++ *
++ * O QUE ESTES CASOS IMPEDEM DE VOLTAR
++ * -----------------------------------
++ * `summary()` devolvia `receivedCount: 0` FIXO e omitia os outros seis
++ * contadores que `list()` acrescentava por fora. O mesmo lote tinha duas formas
++ * de resposta, e depois de `reconcile()` marcar RECEIVED o replay afirmava zero
++ * recebidos enquanto o `GET` mostrava a contagem real.
++ *
++ * O caso `a forma nao varia por caminho` é o que prende isso: ele compara os
++ * CONJUNTOS DE CHAVES das duas respostas. Um conserto que apenas trocasse o
++ * zero por um número certo no replay passaria nos casos de contagem e falharia
++ * neste — porque o problema não era só o valor, era a forma.
++ *
++ * Na paginação, o caso que prende a escolha de keyset é `cursor sai do ultimo
++ * item DA PAGINA`: com deslocamento, um lote preparado entre duas páginas faz a
++ * página 2 repetir um registro e pular outro.
++ */
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import {
++  agruparContagens, codificarCursor, contagemVazia, decodificarCursor, ESTADOS_DO_DESTINATARIO,
++  montarPagina, resumoDoLote, TAMANHO_DA_PAGINA, TAMANHO_MAXIMO_DA_PAGINA, tamanhoDaPagina,
++} from '../src/event-communication-progress.ts';
++
++const linha = (batchId, status, quantos) => ({ batchId, status, _count: { _all: quantos } });
++const lote = (recipientCount) => ({
++  id: 'lote-1', draftId: 'rascunho-1', draftRevision: 3, recipientCount,
++  status: 'PARTIAL', createdAt: new Date('2026-11-28T12:00:00.000Z'),
++});
++
++test('contagemVazia tem os SETE campos, todos zero — nenhum estado esquecido', () => {
++  const vazia = contagemVazia();
++  assert.equal(Object.keys(vazia).length, 7);
++  assert.equal(ESTADOS_DO_DESTINATARIO.length, 7);
++  for (const estado of ESTADOS_DO_DESTINATARIO) {
++    assert.equal(vazia[`${estado.toLowerCase()}Count`], 0, estado);
++  }
++});
++
++test('O CASO DO BUG: RECEIVED conciliado aparece no resumo, nao como zero', () => {
++  const medicao = agruparContagens([
++    linha('lote-1', 'RECEIVED', 4), linha('lote-1', 'ACCEPTED', 1),
++  ]).get('lote-1');
++  const resumo = resumoDoLote(lote(5), medicao, false);
++  assert.equal(resumo.receivedCount, 4, 'voltou a afirmar zero recebidos');
++  assert.equal(resumo.acceptedCount, 1);
++  assert.equal(resumo.contagemConfere, true);
++});
++
++test('a forma NAO varia por caminho: GET e replay tem o mesmo conjunto de chaves', () => {
++  const comLinhas = resumoDoLote(lote(2), agruparContagens([linha('lote-1', 'PENDING', 2)]).get('lote-1'), true);
++  // o caminho de replay/cancel, que antes devolvia so `receivedCount: 0`
++  const semLinhas = resumoDoLote(lote(0), { contagem: contagemVazia(), total: 0, desconhecidos: [] }, false);
++  assert.deepEqual(Object.keys(comLinhas).sort(), Object.keys(semLinhas).sort());
++  for (const estado of ESTADOS_DO_DESTINATARIO) {
++    const chave = `${estado.toLowerCase()}Count`;
++    assert.ok(chave in comLinhas, chave);
++    assert.ok(chave in semLinhas, chave);
++  }
++});
++
++test('soma que nao fecha com recipientCount e DECLARADA, nao escondida', () => {
++  const medicao = agruparContagens([linha('lote-1', 'PENDING', 3)]).get('lote-1');
++  assert.equal(resumoDoLote(lote(5), medicao, false).contagemConfere, false, 'faltou linha e passou batido');
++  assert.equal(resumoDoLote(lote(3), medicao, false).contagemConfere, true);
++});
++
++test('estado desconhecido do banco entra no total e reprova a conferencia', () => {
++  // Se a migration ganhar um estado e este modulo nao acompanhar, os registros
++  // dele nao podem desaparecer da soma em silencio.
++  const medicao = agruparContagens([linha('lote-1', 'PENDING', 1), linha('lote-1', 'ENVIADO_NOVO', 2)]).get('lote-1');
++  assert.deepEqual(medicao.desconhecidos, ['ENVIADO_NOVO']);
++  assert.equal(medicao.total, 3, 'estado desconhecido sumiu do total');
++  assert.equal(medicao.contagem.pendingCount, 1);
++  assert.equal(resumoDoLote(lote(3), medicao, false).contagemConfere, false);
++});
++
++test('lote sem linha nenhuma nao aparece no mapa — nao se inventa contagem', () => {
++  const mapa = agruparContagens([linha('lote-2', 'PENDING', 1)]);
++  assert.equal(mapa.has('lote-1'), false);
++  assert.equal(mapa.get('lote-2').contagem.pendingCount, 1);
++});
++
++test('linhas tortas do banco sao ignoradas sem lancar', () => {
++  const mapa = agruparContagens([
++    linha('', 'PENDING', 1), linha('lote-1', 'PENDING', -2), linha('lote-1', 'PENDING', Number.NaN),
++    { batchId: 'lote-1', status: 'ACCEPTED', _count: {} }, linha('lote-1', 'ACCEPTED', 2),
++  ]);
++  assert.equal(mapa.get('lote-1').contagem.acceptedCount, 2);
++  assert.equal(mapa.get('lote-1').contagem.pendingCount, 0);
++  assert.equal(mapa.has(''), false);
++});
++
++test('varios lotes nao misturam contagem', () => {
++  const mapa = agruparContagens([
++    linha('a', 'RECEIVED', 2), linha('b', 'RECEIVED', 7), linha('a', 'FAILED', 1),
++  ]);
++  assert.equal(mapa.get('a').contagem.receivedCount, 2);
++  assert.equal(mapa.get('a').contagem.failedCount, 1);
++  assert.equal(mapa.get('b').contagem.receivedCount, 7);
++  assert.equal(mapa.get('b').contagem.failedCount, 0);
++});
++
++test('cursor vai e volta sem perder instante nem id', () => {
++  const cursor = { createdAt: new Date('2026-11-28T12:34:56.789Z'), id: 'f47ac10b-58cc-4372-a567-0e02b2c3d479' };
++  const volta = decodificarCursor(codificarCursor(cursor));
++  assert.equal(volta.createdAt.toISOString(), cursor.createdAt.toISOString());
++  assert.equal(volta.id, cursor.id);
++});
++
++test('cursor invalido devolve null, e nao uma data silenciosamente errada', () => {
++  for (const bruto of [
++    null, undefined, 42, {}, '', 'qualquer-coisa', '2026-11-28T12:00:00.000Z',
++    '2026-11-28T12:00:00.000Z|nao-e-uuid', 'ontem|f47ac10b-58cc-4372-a567-0e02b2c3d479',
++    '2026-13-45T99:99:99.999Z|f47ac10b-58cc-4372-a567-0e02b2c3d479',
++  ]) {
++    assert.equal(decodificarCursor(bruto), null, String(bruto));
++  }
++});
++
++test('tamanho de pagina e saneado: padrao, teto, e nunca "tudo"', () => {
++  assert.equal(tamanhoDaPagina(undefined), TAMANHO_DA_PAGINA);
++  assert.equal(tamanhoDaPagina(''), TAMANHO_DA_PAGINA);
++  assert.equal(tamanhoDaPagina('25'), 25);
++  assert.equal(tamanhoDaPagina(10), 10);
++  assert.equal(tamanhoDaPagina(99999), TAMANHO_MAXIMO_DA_PAGINA, 'deixou pedir pagina ilimitada');
++  for (const torto of ['0', '-5', 'abc', '1.5', {}, true]) {
++    assert.equal(tamanhoDaPagina(torto), TAMANHO_DA_PAGINA, String(torto));
++  }
++});
++
++test('ultima pagina diz que e a ultima', () => {
++  const linhas = [1, 2, 3].map((n) => ({ id: `id-${n}`, createdAt: new Date(2026, 0, n) }));
++  const pagina = montarPagina(linhas, 3);
++  assert.equal(pagina.itens.length, 3);
++  assert.equal(pagina.proximoCursor, null);
++});
++
++test('cursor sai do ultimo item DA PAGINA, nunca da linha extra lida', () => {
++  // Esta e a escolha de keyset: a linha extra existe so para saber que ha mais.
++  // Tirar o cursor dela puliria exatamente aquele registro na pagina seguinte.
++  const linhas = [1, 2, 3, 4].map((n) => ({ id: `id-${n}`, createdAt: new Date(Date.UTC(2026, 0, n)) }));
++  const pagina = montarPagina(linhas, 3);
++  assert.equal(pagina.itens.length, 3);
++  assert.equal(pagina.itens.at(-1).id, 'id-3');
++  assert.match(pagina.proximoCursor, /\|id-3$/u, 'cursor saiu da linha extra e pularia um lote');
++  assert.doesNotMatch(pagina.proximoCursor, /id-4/u);
++});
++
++test('pagina vazia nao inventa cursor', () => {
++  const pagina = montarPagina([], 50);
++  assert.deepEqual(pagina.itens, []);
++  assert.equal(pagina.proximoCursor, null);
++});
+
+### FILE apps/api/tests/event-communication-render.test.mjs
+@@ -0,0 +1,22 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { renderCommunicationMessage } from '../dist/event-communication-render.js';
++
++test('G6.8: conteúdo da prévia converte título, alinhamento, lista, link, estilos e texto alternativo', () => {
++  const body = '## Título\n\n@center [[fmt serif 24 blue]]**Aviso**[[/fmt]]\n\n- *Item*\n- [Site](https://example.test/info)';
++  const result = renderCommunicationMessage(body);
++  assert.equal(result.textoSimples, 'Título\n\nAviso\n\n- Item\n- Site (https://example.test/info)');
++  assert.match(result.html, /<h3>Título<\/h3>/u);
++  assert.match(result.html, /text-align:center/u);
++  assert.match(result.html, /font-size:24px;color:#0b64e5/u);
++  assert.match(result.html, /<strong>Aviso<\/strong>/u);
++  assert.match(result.html, /<ul><li><em>Item<\/em><\/li>/u);
++  assert.match(result.html, /href="https:\/\/example.test\/info"/u);
++  assert.doesNotMatch(result.html, /\[\[fmt|@center/u);
++});
++test('G6.8: HTML legado escapado, link perigoso não vira âncora e marcador inválido bloqueia entrega', () => {
++  const result = renderCommunicationMessage('<img src=x onerror=alert(1)> [X](javascript:alert(1))');
++  assert.match(result.html, /&lt;img/u);
++  assert.doesNotMatch(result.html, /<img|<a /u);
++  assert.equal(renderCommunicationMessage('[[fmt serif 24 blue]]sem fechamento'), null);
++});
+
+### FILE apps/api/tests/registration-category-fields.test.mjs
+@@ -73,3 +73,25 @@ test('respostas nulas ou estruturais não lançam exceção de tipo', () => {
+     assert.throws(() => validateCategoryAnswers(answers, fields, categoryB), /inválidas/);
+   }
+ });
++
++test('G6.8: consentimento de e-mail é opcional, não pré-selecionado e impossível de impor pelo organizador', () => {
++  for (const id of [categoryA, categoryB]) {
++    const fields = publicRegistrationFields([
++      { code: 'event_communications_consent', label: 'Aceite obrigatório e genérico',
++        type: 'TEXT', required: true, enabled: true, appliesToCategoryIds: [categoryA] },
++    ], id);
++    const consent = fields.find(field => field.code === 'event_communications_consent');
++    assert.ok(consent);
++    assert.equal(consent.type, 'CONSENT');
++    assert.equal(consent.required, false);
++    assert.equal(consent.appliesToCategoryIds, undefined);
++    assert.notEqual(consent.label, 'Aceite obrigatório e genérico');
++    assert.doesNotThrow(() => validateCategoryAnswers(base, fields, id));
++    assert.doesNotThrow(() => validateCategoryAnswers({ ...base, event_communications_consent: false }, fields, id));
++    assert.doesNotThrow(() => validateCategoryAnswers({ ...base, event_communications_consent: true }, fields, id));
++    for (const invalid of ['true', 'yes', 'on', 1, null, { consent: true }, []]) {
++      assert.throws(() => validateCategoryAnswers({ ...base, event_communications_consent: invalid }, fields, id), /verdadeiro ou falso/);
++    }
++    assert.throws(() => validateCategoryAnswers({ ...base, terms_acceptance: false, event_communications_consent: true }, fields, id), /obrigatório/);
++  }
++});
+
+### FILE apps/web/components/event-communication-audience.tsx
+@@ -3,10 +3,11 @@ import { useEffect, useRef, useState } from 'react';
+ import { api } from '../lib/api';
+ import styles from './event-communication.module.css';
+ type Preview = { audience?: string; matchedAuthors?: number; total: number; matchedRegistrations: number; missingEmail: number; duplicates: number; page: number; pageSize: number; items: {name:string;email:string}[]; sendingAvailable?: boolean };
+-export default function EventCommunicationAudience({eventId}:{eventId:string}) {
+-  return <ScopedAudience key={eventId} eventId={eventId} />;
++type AudienceProps = { eventId: string; renderBatches?: (filters: {categoryIds: string[]; payment: string; filterMode: 'AND' | 'OR'} | null) => import('react').ReactNode };
++export default function EventCommunicationAudience({eventId, renderBatches}: AudienceProps) {
++  return <ScopedAudience key={eventId} eventId={eventId} renderBatches={renderBatches} />;
+ }
+-function ScopedAudience({eventId}:{eventId:string}) {
++function ScopedAudience({eventId, renderBatches}: AudienceProps) {
+   const [categories,setCategories]=useState<{id:string;name:string}[]>([]);
+   const [selected,setSelected]=useState<string[]>([]);
+   const [payment,setPayment]=useState('ALL');
+@@ -46,5 +47,6 @@ function ScopedAudience({eventId}:{eventId:string}) {
+     <button type="button" disabled={!ready||busy} onClick={()=>void show()}>{busy?'Conferindo…':'Conferir público'}</button>
+     {message&&<p role="status">{message}</p>}
+     {preview&&<div role="region" aria-label="Prévia dos destinatários"><p role="status">{preview.total} e-mails únicos em {preview.audience === 'ALL_SCIENTIFIC_AUTHORS' ? `${preview.matchedAuthors ?? 0} autorias científicas` : preview.audience === 'CORRESPONDING_AUTHORS' ? `${preview.matchedAuthors ?? 0} autorias correspondentes` : `${preview.matchedRegistrations} inscrições`}; {preview.missingEmail} sem e-mail válido; {preview.duplicates} contatos repetidos agrupados.</p><p>Esta lista não é autorização nem confirmação de envio. A seleção será conferida novamente antes de um futuro disparo.</p>{preview.sendingAvailable === true ? <p role="status">A API sinalizou transporte disponível nesta prévia; aceite do gateway ainda não é e-mail recebido.</p> : <p>Envio em lote permanece indisponível nesta prévia (`sendingAvailable=false`).</p>}<ul className={styles.list}>{preview.items.map(item=><li key={item.email}><strong>{item.name}</strong><span>{item.email}</span></li>)}</ul><div className={styles.actions}><button type="button" disabled={busy||preview.page<=1} onClick={()=>void show(preview.page-1)}>Anterior</button><span>Página {preview.page}</span><button type="button" disabled={busy||preview.page*preview.pageSize>=preview.total} onClick={()=>void show(preview.page+1)}>Próxima</button></div></div>}
++    {renderBatches?.(preview && !scientificAudience && !busy && preview.total > 0 ? {categoryIds: selected, payment, filterMode} : null)}
+   </section>;
+ }
+
+### FILE apps/web/components/event-communication-batches.tsx
+@@ -0,0 +1,134 @@
++'use client';
++
++import { useEffect, useRef, useState } from 'react';
++import { api } from '../lib/api';
++import { communicationDraftId } from '../lib/event-communication-draft';
++import styles from './event-communication.module.css';
++
++type Batch = { id: string; draftId: string; draftRevision: number; recipientCount: number;
++  status: string; createdAt: string; acceptedCount?: number; receivedCount: number; unknownCount?: number; failedCount?: number; cancelledCount?: number };
++type Listing = { batches: Batch[]; sendingAvailable: boolean; nextCursor?: string | null };
++export type BatchRequestKey = { body: string; id: string } | null;
++type Props = { eventId: string; draft: { id: string; revision: number; subject: string } | null;
++  filters: { categoryIds: string[]; payment: string; filterMode: string } | null; history?: boolean; sharedRequestKey?: { current: BatchRequestKey } };
++const statusLabels: Record<string, string> = {
++  PREPARED: 'Preparado', SENDING: 'Em processamento', ACCEPTED: 'Aceito pelo transporte',
++  RECEIVED: 'Recebido', UNKNOWN: 'A conciliar', PARTIAL: 'Resultados distintos', FAILED: 'Falhou', CANCELLED: 'Cancelado',
++};
++
++export default function EventCommunicationBatches({ eventId, draft, filters, history = false, sharedRequestKey }: Props) {
++  const endpoint = `/events/${encodeURIComponent(eventId)}/communication/batches`;
++  const [listing, setListing] = useState<Listing | null>(null);
++  const [busy, setBusy] = useState(false);
++  const [message, setMessage] = useState('');
++  const lock = useRef(false);
++  const live = useRef(false);
++  const sequence = useRef(0);
++  const localRequestKey = useRef<BatchRequestKey>(null);
++  const requestKey = sharedRequestKey ?? localRequestKey;
++  const cursor = useRef<string | null>(null);
++  const [pageCursor, setPageCursor] = useState<string | null>(null);
++
++  async function reload(next = cursor.current) {
++    const ticket = ++sequence.current;
++    try {
++      const result = await api<Listing>(next ? endpoint + '?cursor=' + encodeURIComponent(next) : endpoint);
++      if (live.current && ticket === sequence.current) {
++        cursor.current = next;
++        setPageCursor(next);
++        setListing(result);
++      }
++    } catch {
++      if (live.current && ticket === sequence.current) {
++        setListing(null);
++        setMessage('Histórico indisponível. Atualize antes de continuar.');
++      }
++    }
++  }
++
++  useEffect(() => {
++    live.current = true;
++    void reload();
++    return () => { live.current = false; sequence.current++; };
++    // The parent remounts this panel for every event.
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [endpoint]);
++
++  async function command(action: 'prepare' | 'cancel' | 'start', batch?: Batch) {
++    if (lock.current || !listing) return;
++    if (action === 'prepare' && (!draft || !filters)) return;
++    if (action !== 'prepare' && batch?.status !== 'PREPARED') return;
++    if (action === 'start' && !listing.sendingAvailable) return;
++    if (action === 'start' && !window.confirm(`Autorizar o envio para até ${batch!.recipientCount} destinatários deste lote?`)) return;
++    if (action === 'cancel' && !window.confirm('Cancelar este lote preparado?')) return;
++    lock.current = true;
++    sequence.current++;
++    setBusy(true);
++    setMessage('');
++    try {
++      let resultMessage: string;
++      if (action === 'prepare' && draft && filters) {
++        const payload = { draftId: draft.id, draftRevision: draft.revision,
++          filters: { audience: 'CONFIRMED_REGISTRATIONS', categoryIds: [...filters.categoryIds].sort(), payment: filters.payment, filterMode: filters.filterMode } };
++        const body = JSON.stringify(payload);
++        if (requestKey.current?.body !== body) requestKey.current = { body, id: communicationDraftId() };
++        const result = await api<Batch>(endpoint, { method: 'POST', body: JSON.stringify({ ...payload, id: requestKey.current.id }) });
++        if (result.status === 'CANCELLED') {
++          if (requestKey.current?.id === result.id) requestKey.current = null;
++          resultMessage = 'Este lote foi cancelado. Prepare um novo lote para continuar.';
++        } else if (result.status === 'PREPARED') {
++          resultMessage = 'Lote preparado. Confira os destinatários elegíveis no histórico.';
++        } else {
++          resultMessage = 'Lote existente: ' + (statusLabels[result.status] ?? 'A conferir') + '. Consulte o histórico.';
++        }
++      } else if (batch) {
++        const result = await api<Batch>(`${endpoint}/${encodeURIComponent(batch.id)}/${action}`, { method: 'POST' });
++        if (action === 'cancel' && result?.status === 'CANCELLED') {
++          if (requestKey.current?.id === batch.id) requestKey.current = null;
++          resultMessage = 'Lote cancelado.';
++        } else if (action === 'cancel') {
++          resultMessage = 'Cancelamento não confirmado. Consulte o histórico.';
++        } else {
++          resultMessage = 'Início autorizado. Acompanhe a entrega no histórico.';
++        }
++      } else return;
++      if (live.current) setMessage(resultMessage);
++    } catch (error) {
++      if (live.current) setMessage(error instanceof Error ? error.message : 'Resultado não confirmado. Consulte o histórico.');
++    } finally {
++      if (live.current) await reload();
++      lock.current = false;
++      if (live.current) setBusy(false);
++    }
++  }
++
++  return <section className={styles.card} aria-label={history ? "Histórico de envios" : "Preparar lote"}>
++    <h3>{history ? "Histórico de lotes" : "Preparar lote"}</h3>
++    {!history && <>
++    <p>{draft ? `Mensagem: ${draft.subject} · versão ${draft.revision}.` : 'Abra ou salve uma mensagem antes de preparar um lote.'}</p>
++    <p>Confira o público de inscrições confirmadas. A preparação inclui apenas contatos com consentimento.</p>
++    </>}
++    <div className={styles.actions}>
++      {!history && <button type="button" disabled={busy || !listing || !filters || !draft} onClick={() => void command('prepare')}>Preparar lote</button>}
++      <button type="button" disabled={busy} onClick={() => { setMessage(''); void reload(); }}>Atualizar histórico</button>
++    </div>
++    {message && <p role="status">{message}</p>}
++    {history && listing && !listing.batches.length && <p>Nenhum lote nesta página do histórico.</p>}
++    {history && listing && <div className={styles.actions} aria-label="Paginação do histórico">
++      {pageCursor && <button type="button" disabled={busy} onClick={() => void reload(null)}>Primeira página</button>}
++      {listing.nextCursor && <button type="button" disabled={busy} onClick={() => void reload(listing.nextCursor)}>Próxima página</button>}
++    </div>}
++    {history && <ul className={styles.list}>{listing?.batches.map(batch => <li key={batch.id}>
++      <strong>{statusLabels[batch.status] ?? 'A conferir'} · {batch.recipientCount} destinatários</strong>
++      <span>{new Date(batch.createdAt).toLocaleString('pt-BR')} · Revisão {batch.draftRevision}</span>
++      <span>Recebidos: {batch.receivedCount}{batch.acceptedCount !== undefined && ` · Aceitos pelo transporte: ${batch.acceptedCount}`}
++        {Boolean(batch.failedCount) && ` · Falhas: ${batch.failedCount}`}
++        {Boolean(batch.cancelledCount) && ` · Cancelados: ${batch.cancelledCount}`}
++        {Boolean(batch.unknownCount) && ` · A conciliar: ${batch.unknownCount}`}</span>
++      {batch.status === 'PREPARED' && <div className={styles.actions}>
++        {listing.sendingAvailable && <button type="button" disabled={busy} onClick={() => void command('start', batch)}>Autorizar envio</button>}
++        <button type="button" disabled={busy} onClick={() => void command('cancel', batch)}>Cancelar lote</button>
++      </div>}
++    </li>)}</ul>}
++  </section>;
++}
+
+### FILE apps/web/components/event-communication.tsx
+@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
+ import { api, getToken } from '../lib/api';
+ import { communicationDraftId } from '../lib/event-communication-draft';
+ import EventCommunicationAudience from './event-communication-audience';
++import EventCommunicationBatches, { type BatchRequestKey } from './event-communication-batches';
+ import PublicationRichTextField from './publication-rich-text-field';
+ import styles from './event-communication.module.css';
+ 
+@@ -24,10 +25,10 @@ function ScopedCommunication({ eventId }: { eventId: string }) {
+   const [busy, setBusy] = useState(false);
+   const [dirty, setDirty] = useState(false);
+   const [message, setMessage] = useState('');
+-  const [sendingAvailable, setSendingAvailable] = useState(false);
+   const [tab, setTab] = useState<Tab>('write');
+   const current = useRef(false);
+   const operation = useRef(false);
++  const batchRequestKey = useRef<BatchRequestKey>(null);
+   const endpoint = `/events/${eventId}/communication/drafts`;
+ 
+   useEffect(() => {
+@@ -37,7 +38,7 @@ function ScopedCommunication({ eventId }: { eventId: string }) {
+     api<Listing>(endpoint).then((result) => {
+       if (!active) return;
+       setDrafts(result.drafts);
+-      setSendingAvailable(result.sendingAvailable === true);
++
+       setReady(true);
+       try { setDraft(newDraft()); }
+       catch (error) { setMessage(error instanceof Error ? error.message : 'Não foi possível criar um rascunho seguro. Abra um existente.'); }
+@@ -101,9 +102,7 @@ function ScopedCommunication({ eventId }: { eventId: string }) {
+   const showAudience = tab === 'write' || tab === 'preview';
+   return <main className={styles.page}>
+     <header><p className={styles.eyebrow}>COMUNICAÇÃO</p><h1>Mensagens do evento</h1><p>Escreva e confira destinatários. Salvar rascunho não envia e-mail; aceite do servidor não é entrega na caixa.</p></header>
+-    <p className={styles.notice}>{sendingAvailable
+-      ? 'O transporte de envio está sinalizado para este evento. Mesmo assim, aceite do gateway não significa e-mail recebido.'
+-      : 'Envio em lote ainda indisponível na API. Você pode escrever, salvar rascunhos e conferir destinatários. Salvar ou conferir não envia e-mail.'}</p>
++    <p className={styles.notice}>Prepare uma versão salva para o público conferido. A autorização de envio fica no histórico do lote.</p>
+     <nav className={styles.actions} aria-label="Seções de comunicação">
+       <button type="button" aria-pressed={tab === 'write'} onClick={() => setTab('write')}>Escrever</button>
+       <button type="button" aria-pressed={tab === 'drafts'} onClick={() => setTab('drafts')}>Rascunhos ({drafts.length})</button>
+@@ -129,12 +128,9 @@ function ScopedCommunication({ eventId }: { eventId: string }) {
+     </section>}
+     {/* Mantém a prévia montada ao trocar de aba para não perder filtros/seleção. */}
+     <div hidden={!showAudience}>
+-      <EventCommunicationAudience eventId={eventId} />
++      <EventCommunicationAudience eventId={eventId} renderBatches={filters => <EventCommunicationBatches eventId={eventId}
++        draft={ready && !busy && !dirty && draft?.revision ? draft : null} filters={filters} sharedRequestKey={batchRequestKey} />} />
+     </div>
+-    {tab === 'history' && <section className={styles.card} aria-label="Histórico de envios">
+-      <h2>Histórico de envios</h2>
+-      <p>A API ainda não publica histórico de disparos. Esta tela não consulta envios e não afirma “enviado” ou “entregue”.</p>
+-      <p>Prévia de destinatários e rascunho salvo não contam como mensagem enviada. Quando o transporte e o histórico existirem, falhas, retentativas e resultados reais aparecerão aqui.</p>
+-    </section>}
++    {tab === 'history' && <EventCommunicationBatches eventId={eventId} draft={null} filters={null} history sharedRequestKey={batchRequestKey} />}
+   </main>;
+ }
+
+### FILE apps/web/tests/event-communication-batches.test.mjs
+@@ -0,0 +1,160 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { readFileSync } from 'node:fs';
++import { createRequire, Module } from 'node:module';
++import { fileURLToPath } from 'node:url';
++import React from 'react';
++import renderer, { act } from 'react-test-renderer';
++import ts from 'typescript';
++
++const require = createRequire(import.meta.url);
++function loadPanel(api) {
++  const filename = fileURLToPath(new URL('../components/event-communication-batches.tsx', import.meta.url));
++  const source = ts.transpileModule(readFileSync(filename, 'utf8'), { compilerOptions: {
++    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX,
++  } }).outputText;
++  const compiled = new Module(filename);
++  compiled.require = name => {
++    if (name === '../lib/api') return { api };
++    if (name === '../lib/event-communication-draft') return { communicationDraftId: () => crypto.randomUUID() };
++    if (name.endsWith('.css')) return { default: {} };
++    return require(name);
++  };
++  compiled._compile(source, filename);
++  return compiled.exports.default;
++}
++
++test('prepara só a versão conferida e reutiliza a chave após resposta perdida', async t => {
++  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
++  const requests = [];
++  const Component = loadPanel(async (path, options) => {
++    if (!options) return { batches: [], sendingAvailable: false };
++    requests.push({ path, body: JSON.parse(options.body) });
++    if (requests.length === 1) throw Error('Resposta indisponível');
++    return { id: requests[0].body.id, status: 'PREPARED' };
++  });
++  const props = { eventId: 'evento-A', draft: { id: 'draft', revision: 3, subject: 'Aviso' },
++    filters: { categoryIds: ['b','a'], payment: 'PAID', filterMode: 'OR' } };
++  let tree;
++  await act(async () => { tree = renderer.create(React.createElement(Component, props)); });
++  t.after(() => act(async () => tree.unmount()));
++  const prepare = () => tree.root.findAllByType('button').find(b => b.children.includes('Preparar lote'));
++  await act(async () => prepare().props.onClick());
++  await act(async () => prepare().props.onClick());
++  assert.equal(requests.length, 2);
++  assert.deepEqual(requests[0], requests[1]);
++  assert.equal(requests[0].path, '/events/evento-A/communication/batches');
++  assert.deepEqual(requests[0].body.filters, { categoryIds: ['a','b'], payment: 'PAID',
++    audience: 'CONFIRMED_REGISTRATIONS', filterMode: 'OR' });
++  assert.equal(requests[0].body.draftRevision, 3);
++  await act(async () => tree.update(React.createElement(Component, { ...props, draft: null })));
++  assert.equal(prepare().props.disabled, true);
++});
++
++test('histórico só oferece autorização se o backend habilitar e o lote estiver preparado', async t => {
++  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
++  const requests = [];
++  const batch = { id: 'lote', draftId: 'd', draftRevision: 4, status: 'PREPARED', recipientCount: 2,
++    receivedCount: 0, createdAt: '2026-11-24T00:00:00Z' };
++  let enabled = false;
++  const Component = loadPanel(async (path, options) => {
++    if (!options) return { batches: [batch], sendingAvailable: enabled };
++    requests.push(path);
++    batch.status = 'SENDING';
++  });
++  const prior = globalThis.window;
++  globalThis.window = { confirm: () => false };
++  t.after(() => { if (prior === undefined) delete globalThis.window; else globalThis.window = prior; });
++  let tree;
++  await act(async () => { tree = renderer.create(React.createElement(Component, { eventId: 'evento-B', history: true })); });
++  t.after(() => act(async () => tree.unmount()));
++  const button = name => tree.root.findAllByType('button').find(b => b.children.includes(name));
++  assert.ok(button('Cancelar lote'));
++  assert.equal(button('Autorizar envio'), undefined);
++  enabled = true;
++  await act(async () => button('Atualizar histórico').props.onClick());
++  await act(async () => button('Autorizar envio').props.onClick());
++  assert.equal(requests.length, 0);
++  globalThis.window.confirm = () => true;
++  await act(async () => button('Autorizar envio').props.onClick());
++  assert.deepEqual(requests, ['/events/evento-B/communication/batches/lote/start']);
++  assert.equal(button('Autorizar envio'), undefined);
++  assert.equal(button('Cancelar lote'), undefined);
++});
++
++test('histórico detalha resultados distintos sem oferecer novo envio', async t => {
++  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
++  const batch = { id: 'lote-misto', draftRevision: 1, recipientCount: 4, status: 'PARTIAL',
++    receivedCount: 1, failedCount: 1, cancelledCount: 2, createdAt: '2026-11-24T13:00:00Z' };
++  const Component = loadPanel(async () => ({ batches: [batch], sendingAvailable: true }));
++  let tree;
++  await act(async () => {
++    tree = renderer.create(React.createElement(Component, { eventId: 'evento-A', history: true }));
++  });
++  t.after(() => act(async () => tree.unmount()));
++  const item = tree.root.findByType('li');
++  assert.match(item.findByType('strong').children.join(''), /Resultados distintos/);
++  const details = item.findAllByType('span').map(span => span.children.join('')).join(' ');
++  assert.match(details, /Recebidos: 1/);
++  assert.match(details, /Falhas: 1/);
++  assert.match(details, /Cancelados: 2/);
++  assert.equal(item.findAllByType('button').length, 0);
++});
++
++test('cancelamento confirmado libera nova chave compartilhada; resultado incerto preserva a chave', async t => {
++  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
++  const previous = globalThis.window;
++  globalThis.window = { confirm: () => true };
++  t.after(() => { if (previous === undefined) delete globalThis.window; else globalThis.window = previous; });
++  const requests = [];
++  const sharedRequestKey = { current: null };
++  let batch = null, loseCancel = true;
++  const Component = loadPanel(async (path, options) => {
++    if (!options) return { batches: batch ? [batch] : [], sendingAvailable: false };
++    if (path.endsWith('/cancel')) {
++      if (loseCancel) throw Error('Resposta perdida');
++      batch = { ...batch, status: 'CANCELLED' };
++      return batch;
++    }
++    const payload = JSON.parse(options.body);
++    requests.push(payload.id);
++    batch = { ...payload, recipientCount: 1, receivedCount: 0, status: 'PREPARED', createdAt: '2026-11-24T00:00:00Z' };
++    return batch;
++  });
++  const props = { eventId: 'evento-A', draft: { id: 'draft', revision: 1, subject: 'Aviso' },
++    filters: { categoryIds: [], payment: 'ALL', filterMode: 'AND' }, sharedRequestKey };
++  let prepare, history;
++  await act(async () => { prepare = renderer.create(React.createElement(Component, props)); });
++  await act(async () => prepare.root.findAllByType('button').find(b => b.children.includes('Preparar lote')).props.onClick());
++  await act(async () => { history = renderer.create(React.createElement(Component, { ...props, history: true })); });
++  t.after(() => act(async () => { prepare.unmount(); history.unmount(); }));
++  const cancel = () => history.root.findAllByType('button').find(b => b.children.includes('Cancelar lote'));
++  await act(async () => cancel().props.onClick());
++  assert.equal(sharedRequestKey.current.id, requests[0]);
++  loseCancel = false;
++  await act(async () => cancel().props.onClick());
++  assert.equal(sharedRequestKey.current, null);
++  await act(async () => prepare.root.findAllByType('button').find(b => b.children.includes('Preparar lote')).props.onClick());
++  assert.equal(requests.length, 2);
++  assert.notEqual(requests[0], requests[1]);
++});
++
++test('histórico navega para lotes antigos e retorna à primeira página', async t => {
++  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
++  const calls = [];
++  const first = { id: 'novo', draftRevision: 1, recipientCount: 1, receivedCount: 0, status: 'PREPARED', createdAt: '2026-11-24T00:00:00Z' };
++  const Component = loadPanel(async path => {
++    calls.push(path);
++    return path.includes('?cursor=') ? { batches: [{ ...first, id: 'antigo', recipientCount: 7 }], sendingAvailable: false, nextCursor: null }
++      : { batches: [first], sendingAvailable: false, nextCursor: 'novo' };
++  });
++  let tree;
++  await act(async () => { tree = renderer.create(React.createElement(Component, { eventId: 'evento-A', history: true })); });
++  t.after(() => act(async () => tree.unmount()));
++  const button = name => tree.root.findAllByType('button').find(b => b.children.includes(name));
++  await act(async () => button('Próxima página').props.onClick());
++  assert.match(tree.root.findByType('strong').children.join(''), /7 destinatários/);
++  await act(async () => button('Primeira página').props.onClick());
++  assert.match(tree.root.findByType('strong').children.join(''), /1 destinatários/);
++  assert.deepEqual(calls, ['/events/evento-A/communication/batches', '/events/evento-A/communication/batches?cursor=novo', '/events/evento-A/communication/batches']);
++});
+
+### FILE apps/web/tests/event-communication-journey.test.mjs
+@@ -16,7 +16,7 @@ const compile = (path) => ts.transpileModule(
+   readFileSync(new URL(path, import.meta.url), 'utf8'),
+   { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } },
+ ).outputText;
+-const jsxRuntime = data('export const jsx=(type,props)=>({type,props});export const jsxs=jsx;');
++const jsxRuntime = data('export const jsx=(type,props)=>({type,props});export const jsxs=jsx;export const Fragment="fragment";');
+ const css = data('export default new Proxy({},{get:(_,k)=>k})');
+ 
+ const audienceSource = compile('../components/event-communication-audience.tsx').replace(
+@@ -39,6 +39,17 @@ const modules = {
+   './event-communication.module.css': css,
+ };
+ 
++// Use the actual batch component, not an inert replacement of its controls.
++modules['./event-communication-batches'] = data(
++  compile('../components/event-communication-batches.tsx').replace(
++    /from ['"]([^'"]+)['"]/g,
++    (_, key) => {
++      assert.ok(Object.hasOwn(modules, key), `Unknown batch import: ${key}`);
++      return `from ${JSON.stringify(modules[key])}`;
++    },
++  ),
++);
++
+ const parentSource = compile('../components/event-communication.tsx').replace(
+   /from ['"]([^'"]+)['"]/g,
+   (_, key) => `from ${JSON.stringify(modules[key])}`,
+@@ -82,6 +93,9 @@ async function boot() {
+   const categories = api.calls.find((call) => /audience\/categories$/.test(call.path));
+   assert.ok(categories, 'deve carregar categorias da prévia');
+   categories.resolve([{ id: 'cat-a', name: 'Categoria A' }]);
++  const batches = api.calls.filter(call => /communication\/batches$/.test(call.path));
++  assert.equal(batches.length, 1);
++  batches[0].resolve({ batches: [], sendingAvailable: false });
+   await tick();
+   return render();
+ }
+@@ -93,11 +107,22 @@ test('abas Escrever/Rascunhos/Prévia/Histórico sem falso enviado e role=status
+     assert.ok(button(tree, 'Rascunhos (0)'));
+     assert.ok(button(tree, 'Prévia do público'));
+     assert.ok(button(tree, 'Histórico'));
+-    assert.match(text(tree), /Envio em lote ainda indisponível/);
++    assert.match(text(tree), /Salvar rascunho não envia e-mail/);
++    assert.equal(button(tree, 'Preparar lote').props.disabled, true);
++    assert.equal(button(tree, 'Autorizar envio'), undefined);
+ 
+     button(tree, 'Histórico').props.onClick();
+     tree = render();
+-    assert.match(text(tree), /A API ainda não publica histórico de disparos/);
++    hooks.run();
++    const requests = api.calls.filter(call => /communication\/batches$/.test(call.path));
++    assert.equal(requests.length, 2);
++    requests[1].resolve({ batches: [{ id: 'batch-a', draftId: 'draft-a', draftRevision: 1, recipientCount: 2, status: 'PREPARED', createdAt: '2026-11-24T12:00:00Z', receivedCount: 0 }], sendingAvailable: false });
++    await tick();
++    tree = render();
++    assert.match(text(tree), /Preparado · 2 destinatários/);
++    assert.match(text(tree), /Recebidos: 0/);
++    assert.equal(button(tree, 'Autorizar envio'), undefined);
++    assert.ok(button(tree, 'Cancelar lote'));
+     assert.doesNotMatch(text(tree), /E-mail enviado com sucesso|Mensagem enviada|Nenhum envio registrado neste evento/);
+     const historyCard = nodes(tree).find((n) => n.type === 'section' && n.props['aria-label'] === 'Histórico de envios');
+     assert.ok(historyCard);
+
+### FILE docs/governance/EVOLVIA_MASTER_CODEX.md
+@@ -566,3 +566,12 @@ testes, rollback, PRs, commits, CI e ambiente.
+ ## Patrimônio de decisão — checkpoint 14/11/2026, 19h BRT (proposta)
+ 
+ Área Master: o proprietário da **plataforma** administra eventos de qualquer organização mediante autenticação forte, suporte auditável, suspensão reversível com status anterior persistido, reativação e exclusão lógica com preservação de provas/obrigações legais. Ações financeiras e comunicações reais exigem autorização separada. Papel OWNER organizacional não implica papel Master; concessões de equipe por escopo/ação/prazo, sem autoelevação. Relatórios reutilizam o escopo autorizado pelo guard e filtros apenas restringem. #675 ainda não fornece UI operacional e está bloqueado por CI/PR contra main. #676 exige correção de isolamento. Nenhuma dessas decisões representa implementação aceita ou deploy. Evidências e risco detalhados em [CLOSING_2026-11-14_19H.md](./CLOSING_2026-11-14_19H.md); manter decisões aprovadas no registro DECISIONS mediante revisão específica.
++
++
++### 24/11/2026 — Comunicação em lote e prontidão humana
++
++A #714 permite cancelar um lote preparado somente quando todos os destinatários ainda estão pendentes. Lote, destinatários e registro de auditoria mudam na mesma transação. Uma nova solicitação devolve o estado já salvo. O teste PostgreSQL cobre dois cancelamentos concorrentes e rollback quando existe destinatário em estado desconhecido. O aceite de entrega exige conciliação independente do transporte. A coordenação de etiquetas P0 e as evidências de integração ficam na #571.
++
++### 28/11/2026 — Composição G6.8 (#754)
++
++Composição de #714 e #753: contadores persistidos, paginação com cursor por escopo, nova chave após cancelamento confirmado, estado publicado, decisão de consentimento sob bloqueios PostgreSQL, conversão de conteúdo com parser da prévia e escape HTML. Transporte somente no escopo controlado de homologação; falhas incertas não são repetidas. Candidato, sem crédito EVO-018 até CI e revisão independente e integração. Prova de recebimento externo separada.
+
+### FILE scripts/event-communication-parser-parity.test.mjs
+@@ -0,0 +1,13 @@
++// Cross-app contract: run in the monorepo, not the isolated API image.
++import assert from 'node:assert/strict';
++import { readFileSync } from 'node:fs';
++import test from 'node:test';
++
++test('G6.8: parser de prévia e transporte não divergem silenciosamente', () => {
++  const web = readFileSync(new URL('../apps/web/lib/public-rich-text.ts', import.meta.url), 'utf8').trim();
++  const api = readFileSync(new URL('../apps/api/src/event-communication-render.ts', import.meta.url), 'utf8');
++  const start = 'export type PublicRichInline =';
++  assert.ok(web.includes(start), 'Parser canônico não encontrado.');
++  const canonical = web.slice(web.indexOf(start));
++  assert.ok(api.includes(canonical), 'Atualize o espelho do parser e teste a equivalência da prévia.');
++});

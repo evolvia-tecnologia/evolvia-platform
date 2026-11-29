@@ -1,0 +1,224 @@
+PR #755
+HEAD 90ab3ad7fbd3702d29818343b118ed91eaac546b
+BASE 1045453b4241864c0c183b97e63233258c600309
+Patches por arquivo da API GitHub, não patch aplicável automaticamente.
+
+### FILE apps/api/src/event-publication/event-publication-eva-guidance.ts
+@@ -63,8 +63,14 @@ const EVENT_FOUNDATION_CODES = new Set([
+ function plural(count: number, singular: string, pluralForm: string): string {
+   return count === 1 ? singular : pluralForm;
+ }
++const LIFECYCLE_EDIT_STATUSES: readonly EventStatus[] = [
++  EventStatus.PUBLISHED, EventStatus.SUSPENDED, EventStatus.FINISHED, EventStatus.CANCELLED,
++];
++
+ function editExplanation(status: EventStatus, canEdit: boolean): string {
+   if (canEdit) {
++    if (status === EventStatus.PUBLISHED) return 'Seu acesso permite atualizar a Divulgação publicada sem retirar o evento do ar.';
++    if (LIFECYCLE_EDIT_STATUSES.includes(status)) return 'Seu acesso permite atualizar a Divulgação sem mudar o estado do evento.';
+     return 'Seu acesso atual permite editar a Divulgação. Salve as mudanças antes de usar o Gate.';
+   }
+   if (status === EventStatus.HOMOLOGATION) {
+@@ -73,11 +79,8 @@ function editExplanation(status: EventStatus, canEdit: boolean): string {
+   if (status === EventStatus.READY_TO_PUBLISH) {
+     return 'O conteúdo está congelado porque a homologação já foi aprovada. Correções exigem retorno explícito para ajustes.';
+   }
+-  if (status === EventStatus.PUBLISHED) {
+-    return 'A página já está publicada e este Gate não permite alterações silenciosas no conteúdo aprovado.';
+-  }
+-  if (status === EventStatus.CANCELLED) {
+-    return 'O evento está cancelado e a Divulgação não pode ser alterada neste estado.';
++  if (LIFECYCLE_EDIT_STATUSES.includes(status)) {
++    return 'Seu acesso atual não permite editar a Divulgação. Solicite apoio a uma pessoa autorizada da organização.';
+   }
+   return 'Seu acesso atual ou o estado do evento não permite editar a Divulgação.';
+ }
+
+### FILE apps/api/src/event-publication/event-publication.policy.ts
+@@ -37,6 +37,10 @@ const APPROVER_ROLES = new Set<MembershipRole>([
+ const EDITABLE_EVENT_STATUSES = new Set<EventStatus>([
+   EventStatus.DRAFT,
+   EventStatus.SETUP,
++  EventStatus.PUBLISHED,
++  EventStatus.SUSPENDED,
++  EventStatus.FINISHED,
++  EventStatus.CANCELLED,
+ ]);
+ 
+ const PREVIEWABLE_EVENT_STATUSES = new Set<EventStatus>([
+@@ -54,12 +58,12 @@ const PREVIEWABLE_EVENT_STATUSES = new Set<EventStatus>([
+  *
+  * Regras importantes:
+  * - VIEWER e OPERATOR não recebem mutação editorial por inferência de papel;
+- * - somente DRAFT e SETUP são editáveis neste Gate;
++ * - organizadores autorizados editam a Divulgação antes, durante e após o evento;
+  * - HOMOLOGATION congela o conteúdo para revisão e READY_TO_PUBLISH congela o
+  *   conteúdo aprovado; correções exigem regressão explícita de estado pelo fluxo
+  *   administrativo, evitando alteração silenciosa depois do Gate;
+- * - eventos publicados, suspensos, finalizados ou cancelados não podem ter o
+- *   conteúdo editorial alterado por este Lote 2;
++ * - editar conteúdo não muda o estado, não republica evento cancelado e não
++ *   modifica registros financeiros, inscrições ou documentos já emitidos;
+  * - preview é leitura derivada e pode ser preparado em estados não editáveis,
+  *   mas nunca em evento cancelado;
+  * - autorização de tenant/evento continua obrigatória antes desta policy;
+
+### FILE apps/api/tests/event-publication-eva-guidance.test.mjs
+@@ -130,3 +130,9 @@ test('orientação não inclui identidade, tenant, contato ou papel nominal', ()
+   }
+   assert.equal(result.nextStep.code, 'VIEW_PUBLISHED_PAGE');
+ });
++
++test('EVA explica edição pós-publicação sem sugerir retirada do ar', () => {
++  const result = buildPublicationEvaGuidance({ status: 'PUBLISHED', checklist: completeChecklist,
++    permissions: { ...ownerPermissions, canSubmitForHomologation: false } });
++  assert.match(result.editExplanation, /sem retirar o evento do ar/u);
++});
+
+### FILE apps/api/tests/event-publication-policy.test.mjs
+@@ -8,14 +8,13 @@ import {
+ 
+ const mutatingRoles = ['OWNER', 'ADMIN', 'MANAGER'];
+ const nonMutatingRoles = ['OPERATOR', 'VIEWER'];
+-const editableStatuses = ['DRAFT', 'SETUP'];
++const editableStatuses = ['DRAFT', 'SETUP', 'PUBLISHED', 'SUSPENDED', 'FINISHED', 'CANCELLED'];
+ const frozenStatuses = ['HOMOLOGATION', 'READY_TO_PUBLISH'];
+-const lockedStatuses = ['PUBLISHED', 'SUSPENDED', 'FINISHED', 'CANCELLED'];
+ const editorialMutations = ['UPDATE_EDITORIAL', 'UPDATE_SECTIONS', 'UPDATE_THEME'];
+ 
+ test('nega por padrão papéis sem permissão editorial', () => {
+   for (const role of nonMutatingRoles) {
+-    for (const eventStatus of [...editableStatuses, ...frozenStatuses, ...lockedStatuses]) {
++    for (const eventStatus of [...editableStatuses, ...frozenStatuses]) {
+       for (const mutation of [...editorialMutations, 'PREPARE_PREVIEW']) {
+         assert.equal(
+           canMutateEventPublication({ role, eventStatus, mutation }),
+@@ -27,7 +26,7 @@ test('nega por padrão papéis sem permissão editorial', () => {
+   }
+ });
+ 
+-test('OWNER, ADMIN e MANAGER editam somente DRAFT e SETUP', () => {
++test('OWNER, ADMIN e MANAGER editam Divulgação inclusive após o evento', () => {
+   for (const role of mutatingRoles) {
+     for (const eventStatus of editableStatuses) {
+       for (const mutation of editorialMutations) {
+@@ -39,7 +38,7 @@ test('OWNER, ADMIN e MANAGER editam somente DRAFT e SETUP', () => {
+       }
+     }
+ 
+-    for (const eventStatus of [...frozenStatuses, ...lockedStatuses]) {
++    for (const eventStatus of [...frozenStatuses]) {
+       for (const mutation of editorialMutations) {
+         assert.equal(
+           canMutateEventPublication({ role, eventStatus, mutation }),
+@@ -144,3 +143,7 @@ test('repetição idempotente preserva a mesma ACL do destino', () => {
+   assert.equal(canRepeatEventPublicationTransition({ role: 'VIEWER', status: 'SETUP' }), false);
+   assert.equal(canRepeatEventPublicationTransition({ role: 'OWNER', status: 'CANCELLED' }), false);
+ });
++
++test('estado desconhecido não concede edição editorial', () => {
++  for (const mutation of editorialMutations) assert.equal(canMutateEventPublication({ role: 'OWNER', eventStatus: 'UNKNOWN', mutation }), false);
++});
+
+### FILE apps/api/tests/event-publication-sections.test.mjs
+@@ -386,3 +386,13 @@ test('HOMOLOGATION congela mutação das seções antes da transação', async (
+   );
+   assert.equal(transactionCalled, false);
+ });
++
++for (const status of ['PUBLISHED', 'SUSPENDED', 'FINISHED', 'CANCELLED']) {
++  test(`organizador cria seção editorial em ${status}`, async () => {
++    const prisma = makePrisma({ event: { findUnique: async () => ({ ...event, status }) } });
++    const service = new EventPublicationSectionsService(prisma, makeAuthorization(), makeRepository({ lockEventScope: async () => ({ status }) }));
++    const result = await service.create('user_1', event.id, { kind: 'TEXT', enabled: true, sortOrder: 0, content: { text: 'Atualização' } });
++    assert.equal(result.kind, 'TEXT');
++    assert.deepEqual(result.content, { text: 'Atualização' });
++  });
++}
+
+### FILE apps/api/tests/event-publication-service.test.mjs
+@@ -360,16 +360,38 @@ test('themeConfig rejeita valores fora dos presets controlados', async () => {
+   );
+ });
+ 
+-test('evento PUBLISHED fica congelado para edição mas mantém preparação de preview para OWNER', async () => {
+-  const authorization = {
+-    requireMembership: async () => ({ role: 'OWNER' }),
+-  };
+-  const prisma = makePrisma({ event: { findUnique: async () => ({ ...event, status: 'PUBLISHED' }) } });
+-  const service = new EventPublicationService(prisma, authorization, makeRepository());
+-
+-  const payload = await service.getAdmin('user_1', event.id);
+-
+-  assert.equal(payload.permissions.canEdit, false);
+-  assert.equal(payload.permissions.canEditSections, false);
+-  assert.equal(payload.permissions.canPreparePreview, true);
+-});
++for (const status of ['PUBLISHED', 'SUSPENDED', 'FINISHED', 'CANCELLED']) {
++  test(`OWNER altera e relê apresentação completa em ${status}, sem mudar estado`, async () => {
++    let current = makePublication({ fullDescription: 'Versão anterior' });
++    let audit;
++    const prisma = makePrisma({
++      event: { findUnique: async () => ({ ...event, status }) },
++      tx: { auditLog: { create: async ({ data }) => { audit = data; return {}; } } },
++    });
++    const repository = makeRepository({
++      lockEventScope: async () => ({ status }),
++      findByScope: async () => current,
++      updateIfRevision: async (_tx, previous, revision, editable) => {
++        assert.equal(previous.revision, revision);
++        current = { ...previous, ...editable, revision: revision + 1 };
++        return current;
++      },
++    });
++    const service = new EventPublicationService(prisma,
++      { requireMembership: async () => ({ role: 'OWNER' }) }, repository);
++    const before = await service.getAdmin('user_1', event.id);
++    assert.equal(before.permissions.canEdit, true);
++    assert.equal(before.permissions.canEditSections, true);
++    assert.equal(before.permissions.canPreparePreview, status !== 'CANCELLED');
++    const saved = await service.updateAdmin('user_1', event.id, { revision: 1, fullDescription: '## Atualização após publicação' });
++    assert.equal(saved.event.status, status);
++    assert.equal(saved.publication.revision, 2);
++    const reopened = await service.getAdmin('user_1', event.id);
++    assert.equal(reopened.publication.fullDescription, '## Atualização após publicação');
++    assert.equal(audit.action, 'event.publication.updated');
++    assert.equal(audit.eventId, event.id);
++    assert.equal(audit.organizationId, event.organizationId);
++    assert.deepEqual(audit.metadata.changedFields, ['fullDescription']);
++    await assert.rejects(() => service.updateAdmin('user_1', event.id, { revision: 1, fullDescription: 'Obsoleto' }), /outra sessão/);
++  });
++}
+
+### FILE docs/governance/decisions/2026-11-29-editorial-lifecycle.md
+@@ -0,0 +1,5 @@
++# Decisão do fundador — edição ao longo do ciclo de vida (29/11/2026)
++
++O organizador deve poder corrigir informações do próprio evento, inclusive após o encerramento, sem retirar do ar um evento publicado. Primeiro corte: Divulgação (conteúdo editorial, seções, tema e mídia) nos estados PUBLISHED, SUSPENDED, FINISHED e CANCELLED, além de DRAFT/SETUP. Mantidos isolamento, papéis, revisão otimista, transações, auditoria, política de exposição pública e transições explícitas. Cancelamento não é reativação. Registros históricos financeiros e documentos emitidos não são reescritos.
++
++Limite deste corte: HOMOLOGATION e READY_TO_PUBLISH ainda têm congelamento da revisão aprovada. Substituir por edição versionada e revalidação explícita do Gate em corte separado; revisar também fundação, datas, categorias, programação e demais superfícies bloqueadas por estado, com correções rastreáveis que não invalidem direitos adquiridos. Não declarar cobertura global nem homologação até evidência.
+
+### FILE scripts/ci-smoke-v02.mjs
+@@ -684,6 +684,22 @@ await request(termsPath, { method: 'POST', token: ownerToken, body: termsBody, e
+ 
+ const publicPage = await request(`/public/events/${completedEvent.slug}`);
+ assert.equal(publicPage.event.slug, completedEvent.slug);
++// Regressão do relato do fundador: edição da apresentação sem retirar o evento do ar.
++assert.equal(published.permissions.canEdit, true);
++const updatedPublicEditorial = await request(`/events/${wizardEventId}/publication`, {
++  method: 'PATCH', token: ownerToken,
++  body: { revision: published.publication.revision, fullDescription: '## Atualização editorial em evento publicado' },
++});
++assert.equal(updatedPublicEditorial.event.status, 'PUBLISHED');
++assert.equal(updatedPublicEditorial.publication.revision, published.publication.revision + 1);
++const reopenedPublicEditorial = await request(`/events/${wizardEventId}/publication`, { token: ownerToken });
++assert.equal(reopenedPublicEditorial.publication.fullDescription, '## Atualização editorial em evento publicado');
++const updatedPublicPage = await request(`/public/events/${completedEvent.slug}`);
++assert.ok(JSON.stringify(updatedPublicPage).includes('Atualização editorial em evento publicado'));
++await request(`/events/${wizardEventId}/publication`, {
++  method: 'PATCH', token: ownerToken, expected: 409,
++  body: { revision: published.publication.revision, fullDescription: 'Versão obsoleta' },
++});
+ 
+ const registrationOptions = await request(`/public/events/${completedEvent.slug}/registration`);
+ assert.equal(registrationOptions.categories.length, 1);
