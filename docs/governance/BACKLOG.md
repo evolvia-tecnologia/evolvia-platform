@@ -1,4 +1,39 @@
+
+## Publicação verificada em 24/11/2026
+
+O deploy da `develop` em `ab02d8d859f29061ff45ec0ebfc27f17aa0ffe3a` passou na verificação pública do Nginx (#108), incluindo HTTPS, cabeçalhos e a ocultação da versão. A coleta das imagens atualmente ativas e o aceite autenticado por perfil continuam pendentes. [Job de publicação](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/45313903366/job/138180865264) · [Coleta no VPS](https://github.com/evolvia-tecnologia/evolvia-platform/issues/571#issuecomment-7200660810).
+
+## Reconciliação de #719 e #743 — 27/11/2026
+
+Implementação **96,9%**; conclusão comprovada **73,0%**; **89/93** unidades integradas; **0/11 Gates encerrados**.
+
+Na tentativa 2 da execução 45259500761, o publicador registrou `99a041a128ac6d8d3cd35c908d5e6e5bf01b1204`, contendo G5.8 e G7.4. A API e o PostgreSQL responderam prontos e o redirecionamento HTTP retornou 308. A matriz incorpora a publicação desses dois critérios uma única vez. O recebimento autorizado do aviso e o aceite da jornada autenticada das cartas continuam pendentes. O registro de 24/11 para `ab02d8d8` permanece como evidência de publicação posterior. A identificação das imagens em execução depende da coleta no host. [Publicação](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/45259500761/job/138127736334)
+
+## Reconciliação G5.8 I/T — 23/11/2026 (PR #708 integrada)
+
+Implementação **96,9%**; conclusão comprovada **72,3%**; **89/93** unidades integradas; **0/11 Gates encerrados**.
+
+Fonte canônica da matriz: `393ab9930d205dcb592cbf283b55c3fd1d2d86e3`. G5.8 I/T comprovados pela #610 e #708, CI #45105953160 COMPLETED/SUCCESS (qualidade, PostgreSQL e ARM64). **D/F continuam falsos**: não há evidência de envio externo autorizado, SHA implantado ou aceite humano. A PR #702 foi fechada sem merge como superada. G2.11, G2.13, G2.14 e G6.8 permanecem pendentes de implementação completa. O gate público Nginx #108 continua externo. Não inferir prontidão de produção. Registros históricos abaixo permanecem como histórico.
+
+## Reconciliação pós-merge #518 — 22/11/2026 (G7.4 somente I/T)
+
+Implementação **95,8%**; conclusão comprovada **71,7%**; **88/93** unidades integradas; **0/11 Gates encerrados**.
+
+Fonte canônica da matriz: `865bf03f2315642612c1e251559701bca87a993e`. A PR #518 foi integrada em `develop@e46268121378b77343231366922fd6a6b723830d`; os testes PostgreSQL e CI foram comprovados. G7.4: I=true, T=true, D=false, F=false. A publicação teve gate público reprovado pelo cabeçalho Nginx (#108); faltam correção autorizada, correlação do SHA servido, jornada autenticada e aceite humano. Os registros históricos abaixo são preservados.
+
+
 # Backlog e ordem de execução — Modo Lançamento
+
+## Reconciliação de 19/11/2026
+
+Implementação **94,3%**; conclusão comprovada **71,0%**; **87/93** unidades integradas; **0/11 Gates encerrados**.
+
+Base integrada `865bf03f2315642612c1e251559701bca87a993e`. G2.10 e G10.10 têm integração, CI e publicação demonstrados. O aceite autenticado segue pendente. Ambos os jobs registraram a prontidão da API e do banco e depois reprovaram o cabeçalho Server. [Compra múltipla](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/42683330025/job/129390430705) · [Permissões de operador](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/42715129263/job/129500945850).
+
+
+## Prioridade operacional em 17/11/2026
+
+Work coordena a recuperação [#108](https://github.com/evolvia-tecnologia/evolvia-platform/issues/108) e o corte conjunto com a suíte [#686](https://github.com/evolvia-tecnologia/evolvia-platform/pull/686). O operador autorizado deve inspecionar a configuração carregada, aplicar o corte validado com backup e rollback e repetir a prova externa de versão do proxy. Para habilitar o aceite das jornadas, correlacionar o SHA solicitado, o informado pelo gateway e o identificado no serviço ativo. A execução anterior está no [job de publicação](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/44146606412/job/134271238197).
 
 ## Fila vigente — 06/11/2026
 
@@ -444,3 +479,7 @@ rollback, Node 22/ARM64, PostgreSQL, Redis, WCAG 2.2 AA e PT-BR.
 - #497 continua reservado e serializado com #515/#516. Sem alterações em main, produção, infra ou secrets. Rollback de #541/#536: reversão da aplicação, sem migration/destruição de dados. Revisão do diff não é auditoria total.
 
 
+
+## Próximos desbloqueios propostos — fechamento 14/11/2026
+
+P0 Work: #676 corrigir identidade/autorização e cinco falhas CI43637885633; rodar HTTP/PostgreSQL e revisão. P0 Claude: #675 corrigir `Response.json` duplo, isolar delta de 1176 arquivos contra main, trazer PR limpo para develop, UI Master e migration aditiva controlada. P1 Cursor: #672 resolver 2 threads de foco/teclado, revalidar CI/320/390. P1 Codex: #491 Draft com conflitos e 10 threads, comprovar compensação sem dinheiro real. P1 Gemini: G7.4/G6.8 com autorização, isolamento e transporte simulado. P1 Work: revisão dos PRs encadeados #651/#662/#666/#663/#669. Referência: [fechamento 14/11](./CLOSING_2026-11-14_19H.md). Sem novo crédito de Gate.
