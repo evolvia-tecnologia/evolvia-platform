@@ -19,7 +19,7 @@ const eventPayload = (profileCode = 'CORPORATE_TRAINING', eventType = 'Congresso
 const text = (node) => node.children.map((child) => typeof child === 'string' ? child : text(child)).join('');
 const foundationHref = '/eventos/evento-qa/configuracao?review=foundation';
 
-function loadComponents(api) {
+function loadComponents(api, pathname = '/eventos/evento-qa/painel') {
   const cache = new Map();
   const router = { replace() {} };
   function load(path) {
@@ -29,7 +29,7 @@ function loadComponents(api) {
     new Function('require', 'module', 'exports', result.outputText)((name) => {
       if (name.endsWith('.css')) return { __esModule: true, default: {} };
       if (name === 'next/link') return ({ children, ...props }) => React.createElement('a', props, children);
-      if (name === 'next/navigation') return { useRouter: () => router, usePathname: () => '/eventos/evento-qa/painel' };
+      if (name === 'next/navigation') return { useRouter: () => router, usePathname: () => pathname };
       if (name === '../lib/api') return { api, ApiError, getToken: () => 'qa-session' };
       if (['./accessibility-panel', './event-subject-areas', './publication-editor', './integrations-hub'].includes(name)) return () => null;
       if (name.startsWith('.')) {
@@ -47,7 +47,7 @@ function loadComponents(api) {
   };
 }
 
-async function withTree(api, mobile, render, run) {
+async function withTree(api, mobile, render, run, pathname) {
   const previousWindow = globalThis.window;
   globalThis.window = {
     matchMedia: () => ({ matches: mobile, addEventListener() {}, removeEventListener() {} }),
@@ -55,7 +55,7 @@ async function withTree(api, mobile, render, run) {
   };
   let tree;
   try {
-    const components = loadComponents(api);
+    const components = loadComponents(api, pathname);
     await act(async () => { tree = create(render(components)); });
     await run(tree, components);
   } finally {
@@ -129,13 +129,32 @@ test('visão geral carregada oferece edição de informações sem gravar dados 
     });
 });
 
-test('erro de autorização não oferece Informações no fallback do operador ou no painel negado', async () => {
+/**
+ * MUDANCA DE COMPORTAMENTO DECLARADA (CL01-B), e ela e mais restritiva.
+ *
+ * Antes: secao operacional + construtor negado devolvia o quadro operacional
+ * ANTES de olhar capacidades — ou seja, o conteudo operacional aparecia para
+ * quem nao teve papel NENHUM confirmado pelo servidor, porque as duas consultas
+ * tinham sido negadas. A assercao antiga (`data-shell === 'operation'` e
+ * `/Posto operacional/` presente) prendia justamente esse estado.
+ *
+ * Agora: sem papel confirmado nao se monta tela de evento. O assunto declarado
+ * no nome do teste — nao oferecer Informacoes depois de erro de autorizacao —
+ * continua prendido, e ganhou a verificacao que faltava: o conteudo tambem nao
+ * vaza. Nenhuma assercao foi removida sem substituta mais forte.
+ */
+test('erro de autorização nas duas consultas fecha o painel, sem Informações e sem conteúdo', async () => {
   const forbidden = async () => { throw new ApiError('Acesso negado', 403); };
   await withTree(forbidden, false,
     ({ Workspace }) => React.createElement(Workspace, { eventId: 'evento-qa', section: 'check-in' }, 'Posto operacional'),
     async (tree) => {
-      assert.equal(tree.root.findByProps({ 'data-shell': 'operation' }).props['data-shell'], 'operation');
-      assert.match(JSON.stringify(tree.toJSON()), /Posto operacional/);
+      const json = JSON.stringify(tree.toJSON());
+      assert.equal(tree.root.findAllByProps({ 'data-shell': 'operation' }).length, 0,
+        'papel nao confirmado nao pode montar o quadro operacional');
+      assert.equal(tree.root.findAllByProps({ 'data-shell': 'operator-restricted' }).length, 0,
+        'sem capacidades nao ha moldura restrita: nao se adivinha permissao');
+      assert.match(json, /Não foi possível verificar suas permissões/);
+      assert.doesNotMatch(json, /Posto operacional/);
       assert.equal(tree.root.findAllByType('a').some((link) => link.props.href.includes('/configuracao')), false);
     });
   await withTree(forbidden, false,
@@ -158,4 +177,100 @@ test('payload válido sem confirmação de papel não abre menu de organizador',
       assert.doesNotMatch(JSON.stringify(tree.toJSON()), /CONTEUDO_PRIVADO/);
       assert.equal(tree.root.findAllByType('a').some(link => link.props.href?.includes('/configuracao')), false);
     });
+});
+
+
+// ---------------------------------------------------------------------------
+// CL01-B — acesso AUTORIZADO e NEGADO do operador, com React de verdade
+//
+// A suite sincrona de navegacao cobre a arvore; estas quatro provas existem
+// porque so aqui os dois efeitos rodam de fato: o 403 do construtor e a
+// resposta de capacidades chegam pelo mesmo caminho que em producao.
+// ---------------------------------------------------------------------------
+
+const CAPACIDADES = '/events/evento-qa/operators/me/capabilities';
+const operadorCom = (acoes, evento = { nome: 'Congresso QA', organizacao: 'Sociedade QA' }) => async (path) => {
+  if (path === CAPACIDADES) return { escopado: true, papel: 'OPERATOR', acoes, evento };
+  // Exatamente o que o servidor responde ao operador: o construtor exige
+  // OWNER/ADMIN/MANAGER.
+  throw new ApiError('Acesso negado', 403);
+};
+const CHECKIN = [{ acao: 'checkin', capacidade: 'credential', sensivel: false }];
+const eventoHrefs = (tree) => tree.root.findAllByType('a')
+  .map((link) => link.props.href).filter((href) => typeof href === 'string' && href.startsWith('/eventos/'));
+
+test('ACESSO AUTORIZADO: operador com construtor negado alcança o posto, com identidade do contrato de capacidades', async () => {
+  const chamadas = [];
+  const api = async (path, options) => { chamadas.push(path); return operadorCom(CHECKIN)(path, options); };
+  await withTree(api, false,
+    ({ Workspace }) => React.createElement(Workspace, { eventId: 'evento-qa', section: 'check-in' }, 'CONTEUDO_DO_POSTO'),
+    async (tree) => {
+      const json = JSON.stringify(tree.toJSON());
+      // Isto e o defeito r4715914708 fechado: antes, o 403 do construtor fazia
+      // o componente retornar antes de olhar o papel, e esta moldura era
+      // codigo morto.
+      assert.equal(tree.root.findByProps({ 'data-shell': 'operator-restricted' }).props['data-shell'], 'operator-restricted');
+      // Identidade pelo DTO `evento: { nome, organizacao }` — o payload do
+      // construtor nao existe aqui, e e por isso que o DTO precisou existir.
+      assert.match(json, /Congresso QA/);
+      assert.match(json, /Sociedade QA/);
+      assert.doesNotMatch(json, /Acesso negado/, 'erro do construtor nao vaza para a tela do operador');
+      // A rota aberta e o posto, entao a tarefa concedida aparece.
+      assert.match(json, /CONTEUDO_DO_POSTO/);
+      assert.deepEqual(eventoHrefs(tree), [
+        '/eventos/evento-qa/painel/minhas-permissoes',
+        '/eventos/evento-qa/painel/check-in',
+      ]);
+      assert.ok(chamadas.includes(CAPACIDADES));
+    },
+    '/eventos/evento-qa/painel/check-in');
+});
+
+test('ACESSO NEGADO: concessão revogada deixa só Minhas permissões e recusa o posto', async () => {
+  await withTree(operadorCom([]), false,
+    ({ Workspace }) => React.createElement(Workspace, { eventId: 'evento-qa', section: 'check-in' }, 'CONTEUDO_DO_POSTO'),
+    async (tree) => {
+      const json = JSON.stringify(tree.toJSON());
+      assert.equal(tree.root.findByProps({ 'data-shell': 'operator-restricted' }).props['data-shell'], 'operator-restricted');
+      assert.match(json, /Esta área é do organizador/);
+      assert.doesNotMatch(json, /CONTEUDO_DO_POSTO/,
+        'revogada a concessao, o conteudo do posto nao pode continuar na tela');
+      assert.deepEqual([...new Set(eventoHrefs(tree))], ['/eventos/evento-qa/painel/minhas-permissoes']);
+    },
+    '/eventos/evento-qa/painel/check-in');
+});
+
+test('ACESSO NEGADO: acesso direto à gestão de permissões recebe recusa, mesmo com concessão de posto', async () => {
+  // `/painel/permissoes` monta a tela de GESTAO do organizador e roda com
+  // section="check-in". E sufixo de `/painel/minhas-permissoes`: por `includes`
+  // casaria e liberaria; a comparacao e por segmento.
+  await withTree(operadorCom(CHECKIN), false,
+    ({ Workspace }) => React.createElement(Workspace, { eventId: 'evento-qa', section: 'check-in' }, 'TELA_DE_GESTAO'),
+    async (tree) => {
+      const json = JSON.stringify(tree.toJSON());
+      assert.equal(tree.root.findByProps({ 'data-shell': 'operator-restricted' }).props['data-shell'], 'operator-restricted');
+      assert.match(json, /Esta área é do organizador/);
+      assert.doesNotMatch(json, /TELA_DE_GESTAO/);
+      assert.equal(eventoHrefs(tree).includes('/eventos/evento-qa/painel/permissoes'), false);
+    },
+    '/eventos/evento-qa/painel/permissoes');
+});
+
+test('ACESSO NEGADO: papel que não é de organizador não abre o menu completo, mesmo com payload válido', async () => {
+  for (const papel of ['VIEWER', 'OPERATOR']) {
+    await withTree(async (path) => {
+      assert.equal(path, CAPACIDADES);
+      return { escopado: false, papel, acoes: [] };
+    }, false,
+      ({ Workspace }) => React.createElement(Workspace, { eventId: 'evento-qa', section: 'overview', payload: eventPayload() }, 'CONTEUDO_PRIVADO'),
+      async (tree) => {
+        const json = JSON.stringify(tree.toJSON());
+        assert.equal(tree.root.findAllByProps({ 'data-shell': 'panel' }).length, 0, papel);
+        assert.equal(tree.root.findAllByProps({ 'aria-label': 'Navegação do evento' }).length, 0, papel);
+        assert.equal(tree.root.findByProps({ 'data-shell': 'operator-restricted' }).props['data-shell'], 'operator-restricted');
+        // Aqui o payload do construtor existe, entao a identidade vem dele.
+        assert.match(json, /Evento QA/);
+        assert.equal(tree.root.findAllByType('a').some((link) => link.props.href.includes('/configuracao')), false, papel);
+      });
+  }
 });

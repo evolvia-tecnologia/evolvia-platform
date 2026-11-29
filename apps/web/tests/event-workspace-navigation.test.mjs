@@ -37,6 +37,7 @@ function rewriteImports(source) {
 const source = rewriteImports(compile('../components/event-workspace.tsx'));
 const {default: EventWorkspace} = await import(url(source));
 const navigationHooks = await import(modules.react);
+const navigationHooksRoute = await import(modules['next/navigation']);
 // This synchronous harness tests navigation only. Real capabilities requests and
 // denial are exercised in event-foundation-access.test.mjs with React rendering.
 const CAPABILITIES_STATE_INDEX = 4;
@@ -258,4 +259,213 @@ test('acesso direto a transmissão presencial mostra recusa e não monta formul�
   assert.doesNotMatch(text(tree), /FORMULARIO_SECRETO/u);
   assert.match(text(tree), /Transmissão indisponível neste evento/u);
   assert.ok(nodes(tree).some(node => node.type === 'a' && node.props.href === '/eventos/demo/configuracao?review=foundation'));
+});
+
+// ---------------------------------------------------------------------------
+// CL01-B — a jornada do OPERADOR, que antes era inalcancavel
+//
+// Estes testes existem porque o defeito r4715914708 nao era de logica e sim de
+// ORDEM: toda a conferencia de rota dentro da moldura restrita estava correta e
+// nunca executava, porque o despacho decidia pelo payload do construtor antes
+// de olhar o papel — e aquela consulta responde 403 ao OPERATOR.
+//
+// O harness e sincrono: `useEffect` nao roda, entao o estado entra por `seed`.
+// Isso permite montar exatamente os cenarios que uma requisicao real nao
+// deixaria reproduzir aqui: construtor negado, capacidade pendente e capacidade
+// que pertence a OUTRO evento.
+// ---------------------------------------------------------------------------
+
+const VIEW_STATE_INDEX = 0;
+
+/** Monta o componente com estado semeado, isolando-o das outras suites. */
+function montar({ capabilities, view, props }) {
+  navigationHooks.clear();
+  if (view !== undefined) navigationHooks.seed(VIEW_STATE_INDEX, view);
+  if (capabilities !== undefined) navigationHooks.seed(CAPABILITIES_STATE_INDEX, capabilities);
+  navigationHooks.reset();
+  return EventWorkspace(props);
+}
+
+const EVENTO = {
+  event: {
+    id: 'demo', name: 'Evento', status: 'PUBLISHED', format: 'IN_PERSON',
+    profileCode: 'CORPORATE_TRAINING', organization: { name: 'Organização' },
+  },
+  session: { completionPercent: 100 },
+  answers: { capabilities: [] },
+};
+const VISTA_NEGADA = { eventId: 'demo', phase: 'error', payload: null, error: 'Acesso negado' };
+const VISTA_PRONTA = { eventId: 'demo', phase: 'ready', payload: EVENTO, error: '' };
+const COM_CHECKIN = [{ acao: 'checkin', capacidade: 'credential', sensivel: false }];
+const IDENTIDADE = { nome: 'Congresso de Cardiologia', organizacao: 'Sociedade Mineira' };
+
+const atalhos = tree => nodes(nodes(tree).find(node => node.props?.['aria-label'] === 'Operação restrita do evento'))
+  .filter(node => node.type === 'a').map(node => node.props.href);
+const temIdentidade = tree => nodes(tree).some(node => node.props?.className === 'eventIdentity');
+
+/**
+ * Este harness nao renderiza componente filho: `<RestrictedOperatorFrame/>`
+ * devolve o ELEMENTO, nao a arvore. Entao a moldura e invocada diretamente —
+ * ela nao usa hook nenhum, so funcoes puras da lib de navegacao.
+ *
+ * A conferencia do nome do componente antes da invocacao e o que impede o
+ * verde por vacuidade: se o despacho voltar a devolver ClosedPanel ou
+ * OperationalEventFrame, isto reprova aqui, com o nome do que veio.
+ */
+function restrito(elemento) {
+  assert.equal(elemento.type?.name, 'RestrictedOperatorFrame',
+    `o despacho devolveu ${elemento.type?.name ?? elemento.type} em vez da moldura restrita`);
+  return elemento.type(elemento.props);
+}
+
+test('CL01-B: construtor negado (403) nao impede o shell restrito, e a identidade vem do DTO', () => {
+  try {
+    // Sem payload NENHUM: e isto que o OPERATOR real recebe, porque
+    // `GET /event-wizard/:id` exige OWNER/ADMIN/MANAGER.
+    const tree = restrito(montar({
+      view: VISTA_NEGADA,
+      capabilities: { papel: 'OPERATOR', escopado: true, acoes: COM_CHECKIN, evento: IDENTIDADE },
+      props: { eventId: 'demo', section: 'check-in', children: 'CONTEUDO_DO_POSTO' },
+    }));
+    assert.equal(tree.props['data-shell'], 'operator-restricted',
+      'com 403 do construtor o operador caia em operation/ClosedPanel e nunca via a moldura restrita');
+    // A identidade e a do contrato novo, nao a do construtor — que nao existe.
+    assert.ok(temIdentidade(tree));
+    assert.match(text(tree), /Congresso de Cardiologia/u);
+    assert.match(text(tree), /Sociedade Mineira/u);
+    // E a mensagem de erro do construtor nao vaza para a tela do operador.
+    assert.doesNotMatch(text(tree), /Acesso negado/u);
+    assert.deepEqual(atalhos(tree), [
+      '/eventos/demo/painel/minhas-permissoes',
+      '/eventos/demo/painel/check-in',
+    ]);
+    // O posto e a rota aberta, entao o conteudo concedido aparece.
+    assert.match(text(tree), /CONTEUDO_DO_POSTO/u);
+    // E nenhum destino de organizador, por href, nao por rotulo.
+    const todos = nodes(tree).filter(node => node.type === 'a').map(node => node.props.href);
+    for (const proibido of ['/configuracao', '/painel/financeiro', '/painel/divulgacao',
+      '/painel/comunicacao', '/painel/expositores', '/painel/permissoes', '/painel/integracoes']) {
+      assert.equal(todos.some(href => href.includes(proibido)), false, proibido);
+    }
+  } finally { navigationHooks.clear(); }
+});
+
+test('CL01-B: sem identidade em fonte alguma a moldura OMITE o bloco, em vez de inventar nome', () => {
+  try {
+    const tree = restrito(montar({
+      view: VISTA_NEGADA,
+      capabilities: { papel: 'OPERATOR', escopado: true, acoes: COM_CHECKIN },
+      props: { eventId: 'demo', section: 'check-in', children: 'CONTEUDO_DO_POSTO' },
+    }));
+    assert.equal(tree.props['data-shell'], 'operator-restricted');
+    assert.equal(temIdentidade(tree), false, 'bloco de identidade sem fonte tem de sair da tela');
+    assert.doesNotMatch(text(tree), /undefined|null/u, 'nunca escrever undefined/null no lugar do nome');
+  } finally { navigationHooks.clear(); }
+});
+
+test('CL01-B: permissao revogada deixa so Minhas permissões, e o posto passa a recusar', () => {
+  try {
+    const tree = restrito(montar({
+      view: VISTA_NEGADA,
+      capabilities: { papel: 'OPERATOR', escopado: true, acoes: [], evento: IDENTIDADE },
+      props: { eventId: 'demo', section: 'check-in', children: 'CONTEUDO_DO_POSTO' },
+    }));
+    assert.equal(tree.props['data-shell'], 'operator-restricted');
+    assert.deepEqual(atalhos(tree), ['/eventos/demo/painel/minhas-permissoes']);
+    assert.match(text(tree), /Esta área é do organizador/u);
+    assert.doesNotMatch(text(tree), /CONTEUDO_DO_POSTO/u,
+      'revogada a concessao, o conteudo do posto nao pode continuar na tela');
+  } finally { navigationHooks.clear(); }
+});
+
+test('CL01-B: acesso direto a area de organizador recebe recusa, mesmo com concessao de posto', () => {
+  const route = navigationHooksRoute;
+  try {
+    // `/painel/permissoes` e a tela de GESTAO do organizador e roda com
+    // section="check-in" — era o caso de r4715914835, cuja conferencia existia
+    // e nunca rodava.
+    route.setPathname('/eventos/demo/painel/permissoes');
+    const tree = restrito(montar({
+      view: VISTA_NEGADA,
+      capabilities: { papel: 'OPERATOR', escopado: true, acoes: COM_CHECKIN, evento: IDENTIDADE },
+      props: { eventId: 'demo', section: 'check-in', children: 'TELA_DE_GESTAO' },
+    }));
+    assert.equal(tree.props['data-shell'], 'operator-restricted');
+    assert.match(text(tree), /Esta área é do organizador/u);
+    assert.doesNotMatch(text(tree), /TELA_DE_GESTAO/u);
+    // `/painel/permissoes` e sufixo de `/painel/minhas-permissoes`: por
+    // `includes` casaria e liberaria. A comparacao e por segmento.
+    assert.equal(atalhos(tree).includes('/eventos/demo/painel/permissoes'), false);
+  } finally {
+    route.setPathname('/eventos/demo/painel/check-in');
+    navigationHooks.clear();
+  }
+});
+
+test('CL01-B: capacidade pendente nao mostra menu de organizador nenhum', () => {
+  try {
+    // Sem semear capacidades: o estado real enquanto a consulta esta em voo.
+    const tree = montar({
+      view: VISTA_PRONTA,
+      props: { eventId: 'demo', section: 'overview', payload: EVENTO, children: 'CONTEUDO' },
+    });
+    assert.equal(tree.type.name, 'LoadingPanel');
+    assert.equal(nodes(tree).some(node => node.props?.['aria-label'] === 'Navegação do evento'), false);
+    assert.doesNotMatch(text(tree), /CONTEUDO/u);
+  } finally { navigationHooks.clear(); }
+});
+
+test('CL01-B: troca de evento nao herda a capacidade do evento anterior', () => {
+  try {
+    // `view` ainda aponta para o evento anterior e a capacidade semeada e a
+    // DELE. O caso que importa e o do OPERADOR: para organizador, o proprio
+    // `workspaceShell` ja devolve 'loading' enquanto a vista nao acompanhou a
+    // troca, entao aquele caminho estaria protegido de todo modo — foi assim
+    // que a primeira versao deste teste passou sem provar nada, e eu so
+    // descobri porque o mutante que remove a conferencia sobreviveu a ela.
+    //
+    // No caminho restrito nao ha essa rede: os atalhos sao montados com o
+    // eventId NOVO e as concessoes ANTIGAS, isto e, o operador veria o posto do
+    // evento novo por causa de uma concessao que vale no anterior.
+    const anterior = { eventId: 'evento-anterior', phase: 'ready', payload: EVENTO, error: '' };
+    const operador = montar({
+      view: anterior,
+      capabilities: { papel: 'OPERATOR', escopado: true, acoes: COM_CHECKIN, evento: IDENTIDADE },
+      props: { eventId: 'demo', section: 'check-in', children: 'CONTEUDO_DO_POSTO' },
+    });
+    assert.equal(operador.type?.name, 'LoadingPanel',
+      'capacidade de outro evento nao pode montar a moldura restrita do evento novo');
+    assert.doesNotMatch(text(operador), /CONTEUDO_DO_POSTO/u);
+
+    // E o organizador tambem nao passa, pelas duas redes somadas.
+    const organizador = montar({
+      view: anterior,
+      capabilities: { papel: 'OWNER', escopado: false, acoes: [] },
+      props: { eventId: 'demo', section: 'overview', children: 'CONTEUDO' },
+    });
+    assert.equal(organizador.type.name, 'LoadingPanel');
+    assert.equal(nodes(organizador).some(node => node.props?.['aria-label'] === 'Navegação do evento'), false);
+  } finally { navigationHooks.clear(); }
+});
+
+test('CL01-B: papel que nao e de organizador cai no shell restrito, e nao no painel', () => {
+  try {
+    for (const papel of ['VIEWER', 'OPERATOR', 'PAPEL_QUE_O_SERVIDOR_AINDA_NAO_TEM']) {
+      const tree = restrito(montar({
+        view: VISTA_PRONTA,
+        capabilities: { papel, escopado: false, acoes: [] },
+        props: { eventId: 'demo', section: 'overview', payload: EVENTO, children: 'CONTEUDO' },
+      }));
+      assert.equal(tree.props['data-shell'], 'operator-restricted', papel);
+      assert.equal(nodes(tree).some(node => node.props?.['aria-label'] === 'Navegação do evento'), false, papel);
+    }
+    // E o contraste: organizador continua recebendo o painel completo.
+    const organizador = montar({
+      view: VISTA_PRONTA,
+      capabilities: { papel: 'OWNER', escopado: false, acoes: [] },
+      props: { eventId: 'demo', section: 'overview', payload: EVENTO, children: 'CONTEUDO' },
+    });
+    assert.equal(organizador.props['data-shell'], 'panel');
+    assert.ok(nodes(organizador).some(node => node.props?.['aria-label'] === 'Navegação do evento'));
+  } finally { navigationHooks.clear(); }
 });

@@ -19,9 +19,9 @@ import {
   type EventFlowSection,
 } from '../lib/event-flow';
 import { eventStatusLabel } from '../lib/event-status-labels';
-import type { RespostaDeCapacidades } from '../lib/operator-journey';
+import { identidadeDoEvento, type RespostaDeCapacidades } from '../lib/operator-journey';
 import {
-  isPapelOperadorRestrito,
+  isPapelOrganizador,
   linksDoOperadorRestrito,
   secaoPermitidaAoOperador,
 } from '../lib/operator-workspace-nav';
@@ -129,19 +129,31 @@ function ClosedPanel({ message }: { message: string }) {
 function RestrictedOperatorFrame({
   eventId,
   pathname,
-  eventName,
-  orgName,
   capabilities,
+  doPayload,
   children,
 }: {
   eventId: string;
   pathname: string;
-  eventName: string;
-  orgName: string;
   capabilities: RespostaDeCapacidades;
+  /**
+   * Identidade vinda do payload do construtor, QUANDO existir. Para o OPERATOR
+   * ela nao existe: `GET /event-wizard/:id` exige OWNER/ADMIN/MANAGER e
+   * responde 403. Por isso a identidade vem primeiro do DTO de capacidades, que
+   * o proprio operador pode consultar, e este payload e so a segunda fonte —
+   * para organizador que caia aqui, nao para o operador.
+   */
+  doPayload?: {
+    readonly name?: string | null;
+    readonly organization?: { readonly name?: string | null } | null;
+  } | null;
   children: ReactNode;
 }) {
   const links = linksDoOperadorRestrito(eventId, capabilities);
+  // Precedencia e "nunca inventa" ficam em `identidadeDoEvento`, com teste
+  // proprio: sem fonte, `conhecida` e false e o bloco de identidade sai da
+  // tela, em vez de exibir rotulo fabricado no lugar do nome do evento.
+  const identidade = identidadeDoEvento(capabilities, doPayload);
   // `pathname`, nao `section`: ver a nota em `secaoPermitidaAoOperador`. A
   // guarda solta de minhas-permissoes saiu porque esse atalho ja esta em
   // `links`, e duas fontes para a mesma regra divergem com o tempo.
@@ -153,10 +165,12 @@ function RestrictedOperatorFrame({
     <a className={styles.skipLink} href="#event-admin-content">Pular para o conteúdo</a>
     <header className={styles.operationBar}>
       <Link className={styles.brand} href="/painel">EVOLVIA</Link>
-      <div className={styles.eventIdentity}>
-        <strong>{eventName}</strong>
-        <span>{orgName}</span>
-      </div>
+      {identidade.conhecida ? (
+        <div className={styles.eventIdentity}>
+          <strong>{identidade.evento}</strong>
+          <span>{identidade.organizacao}</span>
+        </div>
+      ) : null}
       <Link className={styles.secondaryButton} href="/painel">Voltar ao painel</Link>
     </header>
     <p className={styles.operationNote}>
@@ -337,28 +351,52 @@ export default function EventWorkspace({
     return () => observer.disconnect();
   }, [shell, operatorCapabilities]);
 
+  // CL01-B — o despacho comeca pelo PAPEL, nao pelo payload do construtor.
+  //
+  // A ordem anterior decidia por `shell` primeiro, e era exatamente isso que
+  // tornava o shell restrito inalcancavel: `GET /event-wizard/:id` exige
+  // OWNER/ADMIN/MANAGER, o OPERATOR recebe 403, `shell` virava 'operation' ou
+  // 'error', e esses retornos aconteciam ANTES de alguem olhar as capacidades.
+  // Toda a conferencia de rota dentro da moldura restrita era codigo morto.
+  //
+  // Resposta obsoleta ao trocar de evento: capacidade vale para UM evento.
+  // Enquanto `view` ainda aponta para o anterior, isto conta como pendente —
+  // nao se herda papel de outro evento, nem por um quadro. O reset de estado na
+  // troca ja existe; esta linha nao depende dele nem da ordem em que o React
+  // reexecuta o render.
+  const capacidades = view.eventId === eventId ? operatorCapabilities : undefined;
+
+  if (capacidades === undefined) return <LoadingPanel />;
+  if (capacidades === null || !capacidades.papel) {
+    // Falha fechada: sem papel confirmado pelo servidor nao se monta tela de
+    // evento nenhuma — nem a operacional, que e o que a ordem anterior fazia
+    // quando a secao era de operacao e as DUAS consultas tinham sido negadas.
+    return <ClosedPanel message="Não foi possível verificar suas permissões neste evento." />;
+  }
+  // Deny-by-default do lado da tela: SO papel de organizador abre o menu
+  // completo. A versao anterior perguntava `isPapelOperadorRestrito`, isto e,
+  // apenas por OPERATOR — e assim VIEWER, e qualquer papel que o servidor
+  // venha a ter, caia no painel inteiro de organizador. Agora o portao e
+  // positivo: quem nao e organizador recebe a moldura restrita, que oferece
+  // somente o que o servidor listou.
+  if (!isPapelOrganizador(capacidades.papel)) {
+    return <RestrictedOperatorFrame
+      eventId={eventId}
+      pathname={pathname}
+      capabilities={capacidades}
+      doPayload={payload?.event ?? null}
+    >
+      <div key={eventId}>{children}</div>
+    </RestrictedOperatorFrame>;
+  }
+
+  // Daqui para baixo e organizador, e so organizador depende do construtor.
   if (shell === 'loading') return <LoadingPanel />;
   if (shell === 'operation') {
     return <OperationalEventFrame section={section}><div key={eventId}>{children}</div></OperationalEventFrame>;
   }
   if (shell === 'error' || !payload) {
     return <ClosedPanel message={view.eventId === eventId ? view.error : ''} />;
-  }
-
-  if (operatorCapabilities === undefined) return <LoadingPanel />;
-  if (!operatorCapabilities?.papel) {
-    return <ClosedPanel message="Não foi possível verificar suas permissões neste evento." />;
-  }
-  if (isPapelOperadorRestrito(operatorCapabilities.papel)) {
-    return <RestrictedOperatorFrame
-      eventId={eventId}
-      pathname={pathname}
-      eventName={payload.event.name}
-      orgName={payload.event.organization.name}
-      capabilities={operatorCapabilities}
-    >
-      <div key={eventId}>{children}</div>
-    </RestrictedOperatorFrame>;
   }
 
   const isScientific = showsScientificNavigation(payload.event.profileCode, payload.answers.capabilities);

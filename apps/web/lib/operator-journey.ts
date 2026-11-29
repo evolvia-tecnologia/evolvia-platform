@@ -32,12 +32,17 @@ export interface RespostaDeCapacidades {
   /**
    * Identidade do evento, para a moldura do operador restrito (CL01-B).
    *
-   * OPCIONAL de propósito: a rota de autoatendimento ainda não a envia, e
-   * marcá-la obrigatória quebraria todo chamador existente num campo que o
-   * servidor não preenche. Enquanto estiver ausente, `identidadeDoEvento`
-   * resolve pelo payload do construtor; quando o servidor passar a enviá-la,
-   * o operador deixa de depender daquele payload — que ele não pode buscar,
-   * porque a consulta do construtor exige OWNER/ADMIN/MANAGER.
+   * O servidor JÁ a envia: `minhasAcoes` devolve `evento: { nome, organizacao }`
+   * por lista branca de dois campos — ver `operator-event-identity.ts` na API.
+   * Este comentário dizia o contrário enquanto só a metade pura existia, e
+   * ficou falso quando a metade de servidor entrou.
+   *
+   * Segue OPCIONAL no tipo, e não por inércia: um cliente mais antigo em cache,
+   * ou uma resposta de instância que ainda não subiu, chega sem o campo. Com
+   * ele ausente, `identidadeDoEvento` cai no payload do construtor; com ele
+   * presente, o operador deixa de depender daquele payload — que ele não
+   * consegue buscar, porque a consulta do construtor exige
+   * OWNER/ADMIN/MANAGER.
    */
   readonly evento?: {
     readonly nome?: string | null;
