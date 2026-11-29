@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { EventCommunicationAudienceService } from './event-communication-audience.service';
 import { openCommunicationRecipient } from './event-communication-batch.policy';
+import { converterCorpoDaComunicacao } from './event-communication-content';
 import { bulkDeliveryConfig, bulkKey, postBulkMessage, validBulkReceipt } from './event-communication-delivery';
 import { EVENT_EDITOR_ROLES } from './membership-policy';
 import { PrismaService } from './prisma.service';
@@ -107,24 +108,54 @@ export class EventCommunicationDispatchService implements OnModuleInit, OnModule
     if (!org) return 'CANCELLED';
     const event = await this.prisma.event.findFirst({ where: { id: eventId, organizationId, status: 'PUBLISHED' }, select: { id: true } });
     if (!event) return 'CANCELLED';
+    const content = converterCorpoDaComunicacao(row.batch.body);
+    if (!content.confiavel) return 'FAILED';
     const key = bulkKey(organizationId, eventId, batchId, row.id);
     const req = new Request(config.endpoint, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + config.token, 'Idempotency-Key': key },
       body: JSON.stringify({ schema: 'evolvia.transactional-email.v1', message: {
-        from: config.sender, to: [email], subject: row.batch.subject.replace(/[\r\n]/g, ' '), text: row.batch.body,
+        from: config.sender, to: [email], subject: row.batch.subject.replace(/[\r\n]/g, ' '), text: content.textoSimples, html: content.html.replace(/\n/gu, '<br>'),
       }, metadata: { purpose: 'event-communication', correlationKey: key } }) });
-    // Recheck ownership after the potentially slow audience read, before the only network call.
-    if (!await this.prisma.eventCommunicationRecipient.count({ where: { id: row.id, eventId, organizationId,
-      claimToken: row.claimToken, status: 'CLAIMED', claimUntil: { gt: new Date(Date.now() + 15_000) } } })) return 'UNKNOWN';
-    // Recheck the event as close to transport as possible; this is not a lock
-    // across the external request. The final consent/dispatch protocol is separate.
-    if (!await this.prisma.event.count({ where: { id: eventId, organizationId, status: 'PUBLISHED' } })) return 'CANCELLED';
+    // Serialize the final authorization with participant revocation, event
+    // suspension and the claim. The external call is bounded and made only
+    // while these locks are held. An uncertain post must NEVER be retried.
+    let invoked = false;
     try {
-      const status = await post(req);
-      if (status >= 200 && status < 300) return 'ACCEPTED';
-      if ([400, 401, 403, 404, 422].includes(status)) return 'FAILED';
-      return 'UNKNOWN';
-    } catch { return 'UNKNOWN'; }
+      return await this.prisma.$transaction(async tx => {
+        const events = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Event"
+          WHERE id = ${eventId} AND "organizationId" = ${organizationId}
+            AND status = 'PUBLISHED' FOR SHARE`;
+        if (!events.length) return 'CANCELLED';
+        const organizations = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Organization"
+          WHERE id = ${organizationId} AND status = 'ACTIVE' FOR SHARE`;
+        if (!organizations.length) return 'CANCELLED';
+        const registrations = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "EventRegistrationReservation"
+          WHERE "eventId" = ${eventId} AND "organizationId" = ${organizationId}
+            AND lower(btrim("registrationData"->>'email')) = ${email}
+          ORDER BY id FOR UPDATE`;
+        if (!registrations.length) return 'CANCELLED';
+        // Same transaction/connection as the locks, with the existing audience
+        // filters and strict boolean opt-in; no stale snapshot is authoritative.
+        const finalAudience = await this.audience.snapshot(row.batch.startedByUserId!, eventId, row.batch.audienceFilters, true, tx);
+        if (!finalAudience.contacts.some(contact => contact.email === email)) return 'CANCELLED';
+        const claims = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "EventCommunicationRecipient"
+          WHERE id = ${row.id}::uuid AND "eventId" = ${eventId} AND "organizationId" = ${organizationId}
+            AND "claimToken" = ${row.claimToken}::uuid AND status = 'CLAIMED'
+            AND "claimUntil" > clock_timestamp() + INTERVAL '15 seconds' FOR UPDATE`;
+        if (!claims.length) return 'UNKNOWN';
+        invoked = true;
+        try {
+          const status = await post(req);
+          if (status >= 200 && status < 300) return 'ACCEPTED';
+          if ([400, 401, 403, 404, 422].includes(status)) return 'FAILED';
+          return 'UNKNOWN';
+        } catch { return 'UNKNOWN'; }
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 20_000, maxWait: 5_000 });
+    } catch (error) {
+      // A commit/connection failure after the transport began is ambiguous.
+      if (invoked) return 'UNKNOWN';
+      throw error;
+    }
   }
 
   async drain(post: Post = postBulkMessage) {

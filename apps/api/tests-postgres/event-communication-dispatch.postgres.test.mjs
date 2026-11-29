@@ -5,6 +5,8 @@ import { PrismaClient } from '@prisma/client';
 import { AuthorizationService } from '../dist/authorization.service.js';
 import { EventCommunicationBatchService } from '../dist/event-communication-batch.service.js';
 import { EventCommunicationDispatchService } from '../dist/event-communication-dispatch.service.js';
+import { EventCommunicationAudienceService } from '../dist/event-communication-audience.service.js';
+import { ParticipantAreaService } from '../dist/participant-area.service.js';
 
 const prisma = new PrismaClient();
 after(() => prisma.$disconnect());
@@ -25,13 +27,32 @@ test('G6.8 worker PostgreSQL — escopo, claim entre réplicas, revogação, ret
   const draftId = randomUUID();
   await prisma.eventCommunicationDraft.create({ data: {
     id: draftId, organizationId: org.id, eventId: event.id, subject: 'Aviso de teste',
-    body: 'Mensagem aprovada', revision: 1,
+    body: '[[fmt serif 24 blue]]Mensagem aprovada[[/fmt]]', revision: 1,
   } });
+  const catalog = await prisma.eventRegistrationCatalog.create({ data: { organizationId: org.id, eventId: event.id } });
+  const category = await prisma.eventRegistrationCategory.create({ data: { organizationId: org.id, eventId: event.id, catalogId: catalog.id, code: 'GERAL', name: 'Geral' } });
+  const lot = await prisma.eventRegistrationLot.create({ data: { organizationId: org.id, eventId: event.id, categoryId: category.id, code: 'LOTE', name: 'Lote',
+    startsAt: new Date(Date.now() - 3600000), endsAt: new Date(Date.now() + 86400000), priceCents: 0 } });
+  const makeRegistration = email => prisma.eventRegistrationReservation.create({ data: {
+    organizationId: org.id, eventId: event.id, categoryId: category.id, lotId: lot.id,
+    protocol: 'EVO-' + randomBytes(8).toString('hex').toUpperCase(),
+    idempotencyKeyHash: randomBytes(32).toString('hex'), payloadHash: randomBytes(32).toString('hex'),
+    identityHash: randomBytes(32).toString('hex'), emailHash: randomBytes(32).toString('hex'),
+    registrationData: { full_name: 'Pessoa teste', email, terms_acceptance: true, event_communications_consent: true },
+    basePriceCents: 0, finalPriceCents: 0, status: 'CONFIRMED', confirmedAt: new Date(),
+  } });
+  const registration = await makeRegistration('authorized@example.test');
+  await makeRegistration('other@example.test');
   t.after(async () => {
+    await prisma.participantAccessSession.deleteMany({ where: { eventId: event.id } });
     await prisma.eventCommunicationRecipient.deleteMany({ where: { eventId: event.id } });
     await prisma.eventCommunicationBatch.deleteMany({ where: { eventId: event.id } });
     await prisma.auditLog.deleteMany({ where: { eventId: event.id } });
     await prisma.eventCommunicationDraft.deleteMany({ where: { eventId: event.id } });
+    await prisma.eventRegistrationReservation.deleteMany({ where: { eventId: event.id } });
+    await prisma.eventRegistrationLot.deleteMany({ where: { eventId: event.id } });
+    await prisma.eventRegistrationCategory.deleteMany({ where: { eventId: event.id } });
+    await prisma.eventRegistrationCatalog.deleteMany({ where: { eventId: event.id } });
     await prisma.event.delete({ where: { id: event.id } });
     await prisma.organizationMembership.deleteMany({ where: { organizationId: org.id } });
     await prisma.organization.delete({ where: { id: org.id } });
@@ -51,10 +72,19 @@ test('G6.8 worker PostgreSQL — escopo, claim entre réplicas, revogação, ret
     process.env[key] = value;
     t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
   }
-  let eligible = true, preflightFails = false;
-  const audience = { snapshot: async () => {
+  let eligible = true, preflightFails = false, revokeAfterSnapshot = false;
+  const authorization = new AuthorizationService(prisma);
+  const realAudience = new EventCommunicationAudienceService(prisma, authorization);
+  const area = new ParticipantAreaService(prisma, {}, {}, {});
+  const { accessToken } = await area.createSessionForReservation(event.id, org.id, registration.id);
+  const audience = { snapshot: async (user, eventId, filters, consentOnly, tx) => {
     if (preflightFails) throw new Error('banco indisponível antes de chamar o transporte');
-    return { contacts: eligible ? [{ email: mailbox }, { email: 'other@example.test' }] : [] };
+    const result = await realAudience.snapshot(user, eventId, filters, consentOnly, tx);
+    if (revokeAfterSnapshot && !tx) {
+      revokeAfterSnapshot = false;
+      await area.revokeEventCommunicationConsent(event.slug, 'Bearer ' + accessToken);
+    }
+    return eligible ? result : { ...result, contacts: [] };
   } };
   const service = new EventCommunicationBatchService(prisma, new AuthorizationService(prisma), audience);
   const a = new EventCommunicationDispatchService(prisma, audience);
@@ -67,7 +97,11 @@ test('G6.8 worker PostgreSQL — escopo, claim entre réplicas, revogação, ret
     const key = request.headers.get('Idempotency-Key');
     assert.equal(postKeys.has(key), false);
     postKeys.add(key);
-    assert.deepEqual((await request.json()).message.to, [mailbox]);
+    const { message } = await request.json();
+    assert.deepEqual(message.to, [mailbox]);
+    assert.equal(message.text, 'Mensagem aprovada');
+    assert.match(message.html, /font-size:24px/u);
+    assert.doesNotMatch(message.html, /\[\[fmt/u);
     return 202;
   };
   const id = await prepare();
@@ -160,4 +194,12 @@ test('G6.8 worker PostgreSQL — escopo, claim entre réplicas, revogação, ret
   await b.drain(post);
   assert.equal((await list(blocked)).cancelledCount, 2);
   assert.equal(postKeys.size, 2, 'Evento suspenso não pode iniciar transporte');
+  await prisma.event.update({ where: { id: event.id }, data: { status: 'PUBLISHED' } });
+  const raced = await prepare();
+  await a.start(owner.id, event.id, raced);
+  revokeAfterSnapshot = true;
+  await a.drain(post);
+  assert.equal((await list(raced)).cancelledCount, 2);
+  assert.equal(postKeys.size, 2, 'Revogação concluída após snapshot deve bloquear transporte');
+  assert.equal((await area.eventCommunicationConsent(event.slug, 'Bearer ' + accessToken)).consented, false);
 });

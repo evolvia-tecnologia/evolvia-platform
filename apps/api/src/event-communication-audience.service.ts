@@ -21,13 +21,14 @@ export class EventCommunicationAudienceService {
   }
   // Server-side complete audience snapshot for durable outbox preparation. Never
   // expose this full contact list through a public controller.
-  async snapshot(userId: string, eventId: string, raw: unknown, consentOnly = false) {
+  async snapshot(userId: string, eventId: string, raw: unknown, consentOnly = false,
+    client: Pick<Prisma.TransactionClient, 'scientificSubmissionAuthor' | 'eventRegistrationCategory' | 'eventRegistrationReservation'> = this.prisma) {
     const scope = await this.scope(userId, eventId);
     let input;
     try { input = communicationAudienceInput(raw); } catch (error) { throw new BadRequestException((error as Error).message); }
     if (input.audience !== 'CONFIRMED_REGISTRATIONS') {
       if (consentOnly) throw new BadRequestException('Autores exigem base legal e consentimento de comunicação específicos antes do envio em lote.');
-      const rows = await this.prisma.scientificSubmissionAuthor.findMany({
+      const rows = await client.scientificSubmissionAuthor.findMany({
         where: { ...scope, ...(input.audience === 'CORRESPONDING_AUTHORS' ? { isCorresponding: true } : {}),
           submission: { is: { ...scope, submittedAt: { not: null }, status: input.submissionStatus === 'ALL' ? { in: [...COMMUNICATION_SCIENTIFIC_STATUSES] } : input.submissionStatus } },
           person: { is: { ...scope, status: 'ACTIVE' } },
@@ -40,7 +41,7 @@ export class EventCommunicationAudienceService {
       return { eventId, audience: input.audience, filters: input, contacts, matchedAuthors: rows.length, matchedRegistrations: 0, missingEmail, duplicates };
     }
     if (input.categoryIds.length) {
-      const categories = await this.prisma.eventRegistrationCategory.count({ where: { ...scope, id: { in: input.categoryIds } } });
+      const categories = await client.eventRegistrationCategory.count({ where: { ...scope, id: { in: input.categoryIds } } });
       if (categories !== input.categoryIds.length) throw new BadRequestException('Uma categoria selecionada não pertence a este evento.');
     }
     // Compra múltipla (#471) guarda o pagamento no pedido, não no checkout
@@ -64,7 +65,7 @@ export class EventCommunicationAudienceService {
     if (input.payment !== 'ALL') filters.push(payment);
     if (input.categoryIds.length) filters.push({ categoryId: { in: input.categoryIds } });
     const predicates = input.filterMode === 'OR' && filters.length > 1 ? [{ OR: filters }] : filters;
-    const rows = await this.prisma.eventRegistrationReservation.findMany({
+    const rows = await client.eventRegistrationReservation.findMany({
       where: { AND: [scope, { status: 'CONFIRMED' }, ...predicates] },
       select: { registrationData: true }, orderBy: { id: 'asc' }, take: 5001,
     });
