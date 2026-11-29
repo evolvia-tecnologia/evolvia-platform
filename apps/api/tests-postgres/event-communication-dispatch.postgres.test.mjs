@@ -173,6 +173,21 @@ test('G6.8 worker PostgreSQL — escopo, claim entre réplicas, revogação, ret
   await b.drain(post);
   assert.equal((await list(retry)).acceptedCount, 1);
 
+  const exhausted = await prepare();
+  await a.start(owner.id, event.id, exhausted);
+  preflightFails = true;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await a.drain(post);
+    const current = await list(exhausted);
+    assert.equal(current.pendingCount, attempt < 3 ? 1 : 0);
+    if (attempt < 3) await prisma.eventCommunicationRecipient.updateMany({ where: { batchId: exhausted, status: 'PENDING' }, data: { nextAttemptAt: new Date(0) } });
+  }
+  preflightFails = false;
+  assert.equal((await list(exhausted)).failedCount, 1);
+  assert.equal((await list(exhausted)).cancelledCount, 1);
+  assert.equal(await b.drain(post), 0);
+  assert.equal(postKeys.size, 2);
+
   const stale = await prepare();
   await a.start(owner.id, event.id, stale);
   await prisma.eventCommunicationRecipient.updateMany({ where: { batchId: stale },

@@ -13,6 +13,13 @@ type Config = NonNullable<ReturnType<typeof bulkDeliveryConfig>>;
 type Outcome = 'ACCEPTED' | 'FAILED' | 'UNKNOWN' | 'CANCELLED' | 'PENDING';
 type Post = (request: Request) => Promise<number>;
 
+const MAX_ATTEMPTS = 3;
+const AUTHORIZATION_BUDGET_MS = 8_000;
+const TRANSACTION_TIMEOUT_MS = 20_000;
+const COMMIT_MARGIN_MS = 6_000;
+const TRANSPORT_TIMEOUT_MS = TRANSACTION_TIMEOUT_MS - AUTHORIZATION_BUDGET_MS - COMMIT_MARGIN_MS;
+const retryBeforeTransport = (attempt: number): Outcome => attempt < MAX_ATTEMPTS ? 'PENDING' : 'FAILED';
+
 @Injectable()
 export class EventCommunicationDispatchService implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
@@ -111,7 +118,7 @@ export class EventCommunicationDispatchService implements OnModuleInit, OnModule
     const content = renderCommunicationMessage(row.batch.body);
     if (!content) return 'FAILED';
     const key = bulkKey(organizationId, eventId, batchId, row.id);
-    const makeRequest = () => new Request(config.endpoint, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
+    const makeRequest = () => new Request(config.endpoint, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(TRANSPORT_TIMEOUT_MS),
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + config.token, 'Idempotency-Key': key },
       body: JSON.stringify({ schema: 'evolvia.transactional-email.v1', message: {
         from: config.sender, to: [email], subject: row.batch.subject.replace(/[\r\n]/g, ' '), text: content.textoSimples, html: content.html,
@@ -144,9 +151,9 @@ export class EventCommunicationDispatchService implements OnModuleInit, OnModule
             AND "claimToken" = ${row.claimToken}::uuid AND status = 'CLAIMED'
             AND "claimUntil" > clock_timestamp() + INTERVAL '15 seconds' FOR UPDATE`;
         if (!claims.length) return 'UNKNOWN';
-        // Do not begin a 10s request when the transaction has insufficient
+        // Do not begin a bounded request when the transaction has insufficient
         // remaining time. Releasing a lock after a timeout is not a retry permit.
-        if (performance.now() - startedAt > 8_000) return 'PENDING';
+        if (performance.now() - startedAt > AUTHORIZATION_BUDGET_MS) return retryBeforeTransport(row.attemptCount);
         const request = makeRequest();
         invoked = true;
         try {
@@ -155,7 +162,7 @@ export class EventCommunicationDispatchService implements OnModuleInit, OnModule
           if ([400, 401, 403, 404, 422].includes(status)) return 'FAILED';
           return 'UNKNOWN';
         } catch { return 'UNKNOWN'; }
-      }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 20_000, maxWait: 5_000 });
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: TRANSACTION_TIMEOUT_MS, maxWait: 5_000 });
     } catch (error) {
       // A commit/connection failure after the transport began is ambiguous.
       if (invoked) return 'UNKNOWN';
@@ -174,7 +181,7 @@ export class EventCommunicationDispatchService implements OnModuleInit, OnModule
         if (!row) break;
         let status: Outcome;
         try { status = await this.deliver(row, config, post); }
-        catch { status = row.attemptCount < 3 ? 'PENDING' : 'FAILED'; } // pre-transport failures only
+        catch { status = retryBeforeTransport(row.attemptCount); } // pre-transport failures only
         await this.prisma.$transaction(async tx => {
           const result = await tx.eventCommunicationRecipient.updateMany({ where: { id: row.id,
             organizationId: config.organizationId, eventId: config.eventId, claimToken: row.claimToken, status: 'CLAIMED' },
