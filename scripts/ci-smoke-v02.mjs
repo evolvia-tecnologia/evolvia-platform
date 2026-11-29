@@ -684,6 +684,22 @@ await request(termsPath, { method: 'POST', token: ownerToken, body: termsBody, e
 
 const publicPage = await request(`/public/events/${completedEvent.slug}`);
 assert.equal(publicPage.event.slug, completedEvent.slug);
+// Regressão do relato do fundador: edição da apresentação sem retirar o evento do ar.
+assert.equal(published.permissions.canEdit, true);
+const updatedPublicEditorial = await request(`/events/${wizardEventId}/publication`, {
+  method: 'PATCH', token: ownerToken,
+  body: { revision: published.publication.revision, fullDescription: '## Atualização editorial em evento publicado' },
+});
+assert.equal(updatedPublicEditorial.event.status, 'PUBLISHED');
+assert.equal(updatedPublicEditorial.publication.revision, published.publication.revision + 1);
+const reopenedPublicEditorial = await request(`/events/${wizardEventId}/publication`, { token: ownerToken });
+assert.equal(reopenedPublicEditorial.publication.fullDescription, '## Atualização editorial em evento publicado');
+const updatedPublicPage = await request(`/public/events/${completedEvent.slug}`);
+assert.ok(JSON.stringify(updatedPublicPage).includes('Atualização editorial em evento publicado'));
+await request(`/events/${wizardEventId}/publication`, {
+  method: 'PATCH', token: ownerToken, expected: 409,
+  body: { revision: published.publication.revision, fullDescription: 'Versão obsoleta' },
+});
 
 const registrationOptions = await request(`/public/events/${completedEvent.slug}/registration`);
 assert.equal(registrationOptions.categories.length, 1);
