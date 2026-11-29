@@ -1,0 +1,330 @@
+PR #738
+HEAD 3bbcad4c74f3bd0e3d0dec8ece5f6e53d3d12c25
+BASE 1045453b4241864c0c183b97e63233258c600309
+Patches por arquivo da API GitHub, não patch aplicável automaticamente.
+
+### FILE apps/web/components/publication-editor.tsx
+@@ -9,6 +9,7 @@ import { eventTimeZoneLabel } from '../lib/event-flow';
+ import PublicationEvaGuidance, { PublicationEvaGuidanceData } from './publication-eva-guidance';
+ import PublicationReleaseGate from './publication-release-gate';
+ import PublicationMediaEditor from './publication-media-editor';
++import PublicationPlainTextField from './publication-plain-text-field';
+ import PublicationRichTextField from './publication-rich-text-field';
+ import PublicationSectionsEditor, { PublicationSection } from './publication-sections-editor';
+ import SportsModalitiesEditor from './sports-modalities-editor';
+@@ -480,15 +481,22 @@ export default function PublicationEditor({
+       <section className={styles.card} aria-labelledby="presentation-title">
+         <div className={styles.cardHeading}>
+           <div><p className={styles.eyebrow}>1 · APRESENTAÇÃO</p><h2 id="presentation-title">Explique o evento sem sobrecarregar</h2><p>A descrição curta é o resumo principal. A apresentação completa aceita título, negrito, lista e link para a página organizar o texto.</p></div>
+-          <span className={styles.counter}>{form.shortDescription.length}/280</span>
++          
+         </div>
+ 
+-        <label className={styles.field} htmlFor="publication-shortDescription">
+-          <span>Descrição curta <strong aria-hidden="true">*</strong></span>
+-          <small id="publication-shortDescription-help">Uma frase objetiva que ajude a pessoa a entender rapidamente o evento.</small>
+-          <textarea id="publication-shortDescription" value={form.shortDescription} onChange={(event) => update('shortDescription', event.target.value)} maxLength={280} rows={3} placeholder="Ex.: Congresso de atualização clínica, de 10 a 12 de outubro, em São Paulo." disabled={!canEdit || saving} required aria-invalid={Boolean(fieldErrors.shortDescription)} aria-describedby={`publication-shortDescription-help${fieldErrors.shortDescription ? ' publication-shortDescription-error' : ''}`} />
+-          {fieldErrors.shortDescription && <small id="publication-shortDescription-error" className={styles.fieldError}>{fieldErrors.shortDescription}</small>}
+-        </label>
++        <PublicationPlainTextField
++          id="publication-shortDescription"
++          label="Descrição curta"
++          value={form.shortDescription}
++          onChange={value => update('shortDescription', value)}
++          maxLength={280}
++          placeholder="Ex.: Congresso de atualização clínica, de 10 a 12 de outubro, em São Paulo."
++          disabled={!canEdit || saving}
++          error={fieldErrors.shortDescription}
++          rows={3}
++          help="Uma frase objetiva que ajude a pessoa a entender rapidamente o evento."
++          required
++        />
+ 
+         <PublicationRichTextField
+           id="publication-fullDescription"
+@@ -521,28 +529,45 @@ export default function PublicationEditor({
+       </section>
+ 
+       <section className={styles.card} aria-labelledby="accessibility-title">
+-        <div className={styles.cardHeading}><div><p className={styles.eyebrow}>3 · ACESSIBILIDADE</p><h2 id="accessibility-title">Informações públicas de acessibilidade</h2><p>Descreva apenas recursos efetivamente oferecidos pelo evento ou local.</p></div><span className={styles.counter}>{form.accessibilitySummary.length}/4000</span></div>
+-        <label className={styles.field} htmlFor="publication-accessibilitySummary">
+-          <span>O que o público precisa saber?</span>
+-          <textarea id="publication-accessibilitySummary" value={form.accessibilitySummary} onChange={(event) => update('accessibilitySummary', event.target.value)} maxLength={4000} rows={5} placeholder="Ex.: entrada sem degraus, banheiros acessíveis e canal para solicitar apoio com antecedência." disabled={!canEdit || saving} aria-invalid={Boolean(fieldErrors.accessibilitySummary)} aria-describedby={fieldErrors.accessibilitySummary ? 'publication-accessibilitySummary-error' : undefined} />
+-          {fieldErrors.accessibilitySummary && <small id="publication-accessibilitySummary-error" className={styles.fieldError}>{fieldErrors.accessibilitySummary}</small>}
+-        </label>
++        <div className={styles.cardHeading}><div><p className={styles.eyebrow}>3 · ACESSIBILIDADE</p><h2 id="accessibility-title">Informações públicas de acessibilidade</h2><p>Descreva apenas recursos efetivamente oferecidos pelo evento ou local.</p></div></div>
++        <PublicationPlainTextField
++          id="publication-accessibilitySummary"
++          label="O que o público precisa saber?"
++          value={form.accessibilitySummary}
++          onChange={value => update('accessibilitySummary', value)}
++          maxLength={4000}
++          placeholder="Ex.: entrada sem degraus, banheiros acessíveis e canal para solicitar apoio com antecedência."
++          disabled={!canEdit || saving}
++          error={fieldErrors.accessibilitySummary}
++          rows={5}
++        />
+       </section>
+ 
+       <section className={styles.card} aria-labelledby="seo-title">
+-        <div className={styles.cardHeading}><div><p className={styles.eyebrow}>4 · BUSCA E COMPARTILHAMENTO</p><h2 id="seo-title">Como a página será descrita fora do Evolvia?</h2><p>Esses campos são opcionais. Se ficarem vazios, o renderer poderá usar dados públicos canônicos como fallback no Lote 4.</p></div></div>
+-        <label className={styles.field} htmlFor="publication-seoTitle">
+-          <span>Título para buscadores <em>opcional</em></span>
+-          <input id="publication-seoTitle" value={form.seoTitle} onChange={(event) => update('seoTitle', event.target.value)} maxLength={120} placeholder={payload.event.name} disabled={!canEdit || saving} aria-invalid={Boolean(fieldErrors.seoTitle)} aria-describedby={fieldErrors.seoTitle ? 'publication-seoTitle-error' : undefined} />
+-          <span className={styles.fieldCounter}>{form.seoTitle.length}/120</span>
+-          {fieldErrors.seoTitle && <small id="publication-seoTitle-error" className={styles.fieldError}>{fieldErrors.seoTitle}</small>}
+-        </label>
+-        <label className={styles.field} htmlFor="publication-seoDescription">
+-          <span>Descrição para buscadores e compartilhamento <em>opcional</em></span>
+-          <textarea id="publication-seoDescription" value={form.seoDescription} onChange={(event) => update('seoDescription', event.target.value)} maxLength={320} rows={3} placeholder="Resumo objetivo para mecanismos de busca e prévias de compartilhamento." disabled={!canEdit || saving} aria-invalid={Boolean(fieldErrors.seoDescription)} aria-describedby={fieldErrors.seoDescription ? 'publication-seoDescription-error' : undefined} />
+-          <span className={styles.fieldCounter}>{form.seoDescription.length}/320</span>
+-          {fieldErrors.seoDescription && <small id="publication-seoDescription-error" className={styles.fieldError}>{fieldErrors.seoDescription}</small>}
+-        </label>
++        <div className={styles.cardHeading}><div><p className={styles.eyebrow}>4 · BUSCA E COMPARTILHAMENTO</p><h2 id="seo-title">Como a página será descrita fora do Evolvia?</h2><p>Esses campos são opcionais. Use um título e uma descrição que identifiquem o evento nos resultados de busca.</p></div></div>
++        <PublicationPlainTextField
++          id="publication-seoTitle"
++          label="Título para buscadores"
++          value={form.seoTitle}
++          onChange={value => update('seoTitle', value)}
++          maxLength={120}
++          placeholder={payload.event.name}
++          disabled={!canEdit || saving}
++          error={fieldErrors.seoTitle}
++          optional
++        />
++        <PublicationPlainTextField
++          id="publication-seoDescription"
++          label="Descrição para buscadores e compartilhamento"
++          value={form.seoDescription}
++          onChange={value => update('seoDescription', value)}
++          maxLength={320}
++          placeholder="Resumo objetivo para mecanismos de busca e prévias de compartilhamento."
++          disabled={!canEdit || saving}
++          error={fieldErrors.seoDescription}
++          rows={3}
++          optional
++        />
+       </section>
+ 
+       <section className={styles.card} aria-labelledby="visual-title">
+
+### FILE apps/web/components/publication-media-editor.tsx
+@@ -2,6 +2,7 @@
+ 
+ import { ChangeEvent, useEffect, useRef, useState } from 'react';
+ import { ApiError, api, apiBlob } from '../lib/api';
++import PublicationPlainTextField from './publication-plain-text-field';
+ import styles from './publication-media-editor.module.css';
+ 
+ type Usage = 'LOGO' | 'COVER' | 'SOCIAL_SHARE';
+@@ -199,8 +200,15 @@ export default function PublicationMediaEditor({
+             <input type="checkbox" checked={decorative} onChange={(event) => setDecorative(event.target.checked)} disabled={!canEdit || Boolean(busy) || hasUnsavedChanges} />
+             A capa é apenas decorativa
+           </label>}
+-          <label htmlFor={altId}>Texto alternativo{isDecorative ? ' (dispensado para capa decorativa)' : ''}</label>
+-          <input id={altId} value={altTexts[config.usage] ?? ''} onChange={(event) => setAltTexts((currentValue) => ({ ...currentValue, [config.usage]: event.target.value }))} maxLength={300} disabled={!canEdit || Boolean(busy) || hasUnsavedChanges || isDecorative} placeholder={current?.altText ?? 'Descreva a informação visual relevante'} />
++          <PublicationPlainTextField
++            id={altId}
++            label={isDecorative ? 'Texto alternativo (dispensado para capa decorativa)' : 'Texto alternativo'}
++            value={altTexts[config.usage] ?? ''}
++            onChange={value => setAltTexts(currentValue => ({ ...currentValue, [config.usage]: value }))}
++            maxLength={300}
++            disabled={!canEdit || Boolean(busy) || hasUnsavedChanges || isDecorative}
++            placeholder={current?.altText ?? 'Descreva a informação visual relevante'}
++          />
+           <div className={styles.actions}>
+             <button type="button" onClick={() => void upload(config.usage)} disabled={!canEdit || !files[config.usage] || Boolean(busy) || hasUnsavedChanges}>{busy === config.usage ? 'Processando...' : 'Enviar imagem'}</button>
+             {current && <button className={styles.remove} type="button" onClick={() => void remove(config.usage)} disabled={!canEdit || Boolean(busy) || hasUnsavedChanges}>Remover</button>}
+
+### FILE apps/web/components/publication-plain-text-field.tsx
+@@ -0,0 +1,36 @@
++import styles from './publication-editor.module.css';
++
++type Props = {
++  id: string;
++  label: string;
++  value: string;
++  onChange: (value: string) => void;
++  maxLength?: number;
++  disabled?: boolean;
++  placeholder?: string;
++  rows?: number;
++  help?: string;
++  error?: string;
++  required?: boolean;
++  optional?: boolean;
++};
++
++export default function PublicationPlainTextField({
++  id, label, value, onChange, maxLength, disabled, placeholder, rows, help, error, required, optional,
++}: Props) {
++  const describedBy = [help && id + '-help', id + '-count', error && id + '-error'].filter(Boolean).join(' ');
++  const control = { id, value, maxLength, disabled, required, placeholder,
++    'aria-describedby': describedBy, 'aria-invalid': Boolean(error) };
++  return <div className={styles.field}>
++    <label htmlFor={id}>{label}
++      {required && <strong aria-hidden="true"> *</strong>}
++      {optional && <em> opcional</em>}
++    </label>
++    {help && <small id={id + '-help'}>{help}</small>}
++    {rows
++      ? <textarea {...control} rows={rows} onChange={event => onChange(event.target.value)} />
++      : <input {...control} type="text" onChange={event => onChange(event.target.value)} />}
++    <span id={id + '-count'} className={styles.fieldCounter}>{value.length}{maxLength !== undefined && ` de ${maxLength}`} caracteres</span>
++    {error && <small id={id + '-error'} className={styles.fieldError}>{error}</small>}
++  </div>;
++}
+
+### FILE apps/web/components/scientific-guests.tsx
+@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
+ import { FormEvent, useEffect, useMemo, useState } from 'react';
+ import { api, getToken } from '../lib/api';
+ import ScientificEvaHelp from './scientific-eva-help';
++import PublicationPlainTextField from './publication-plain-text-field';
+ import styles from './scientific-guests.module.css';
+ 
+ type ParticipationType = 'SPEAKER' | 'GUEST' | 'MODERATOR' | 'DEBATER' | 'SESSION_CHAIR' | 'OTHER';
+@@ -377,19 +378,37 @@ export default function ScientificGuests({ eventId }: { eventId: string }) {
+                   <span className={styles.fieldHelp}>Use quando essa informação deve aparecer no perfil ou ajudar a identificar o convidado. Ex.: Professora Titular de Cardiologia.</span>
+                   <input placeholder="Ex.: Professora Titular de Cardiologia" value={guest.professionalTitle} onChange={(e) => setGuest({ ...guest, professionalTitle: e.target.value })} />
+                 </label>
+-                <label>Mini bio <small>opcional</small>
+-                  <span className={styles.fieldHelp}>Use para apresentar o membro ao público. Prefira 2 a 4 frases objetivas. Ex.: Cardiologista, pesquisadora em insuficiência cardíaca e professora da UFMG.</span>
+-                  <textarea placeholder="Ex.: Cardiologista, pesquisadora em insuficiência cardíaca e professora da UFMG." value={guest.miniBio} onChange={(e) => setGuest({ ...guest, miniBio: e.target.value })} />
+-                </label>
++                <PublicationPlainTextField
++                  id="guest-mini-bio"
++                  label="Minibiografia"
++                  value={guest.miniBio}
++                  onChange={value => setGuest(current => ({ ...current, miniBio: value }))}
++                  help="Use para apresentar o membro ao público. Prefira 2 a 4 frases objetivas. Ex.: Cardiologista, pesquisadora em insuficiência cardíaca e professora da UFMG."
++                  placeholder="Ex.: Cardiologista, pesquisadora em insuficiência cardíaca e professora da UFMG."
++                  rows={3}
++                  optional
++                />
+                 <div className={styles.row}>
+-                  <label>Acessibilidade <small>opcional</small>
+-                    <span className={styles.fieldHelp}>Preencha somente quando houver uma necessidade operacional. Ex.: acesso sem escadas, intérprete de Libras ou assento adaptado.</span>
+-                    <textarea placeholder="Ex.: Necessita acesso sem escadas e assento adaptado." value={guest.accessibilityNotes} onChange={(e) => setGuest({ ...guest, accessibilityNotes: e.target.value })} />
+-                  </label>
+-                  <label>Apoio técnico <small>opcional</small>
+-                    <span className={styles.fieldHelp}>Use para necessidades de apresentação ou palco. Ex.: notebook próprio, entrada HDMI, microfone de lapela e retorno de vídeo.</span>
+-                    <textarea placeholder="Ex.: Notebook próprio, HDMI e microfone de lapela." value={guest.technicalSupportNotes} onChange={(e) => setGuest({ ...guest, technicalSupportNotes: e.target.value })} />
+-                  </label>
++                  <PublicationPlainTextField
++                    id="guest-accessibility-notes"
++                    label="Acessibilidade"
++                    value={guest.accessibilityNotes}
++                    onChange={value => setGuest(current => ({ ...current, accessibilityNotes: value }))}
++                    help="Preencha somente quando houver uma necessidade operacional. Ex.: acesso sem escadas, intérprete de Libras ou assento adaptado."
++                    placeholder="Ex.: Necessita acesso sem escadas e assento adaptado."
++                    rows={3}
++                    optional
++                  />
++                  <PublicationPlainTextField
++                    id="guest-technical-notes"
++                    label="Apoio técnico"
++                    value={guest.technicalSupportNotes}
++                    onChange={value => setGuest(current => ({ ...current, technicalSupportNotes: value }))}
++                    help="Use para necessidades de apresentação ou palco. Ex.: notebook próprio, entrada HDMI, microfone de lapela e retorno de vídeo."
++                    placeholder="Ex.: Notebook próprio, HDMI e microfone de lapela."
++                    rows={3}
++                    optional
++                  />
+                 </div>
+               </div>
+             </details>
+@@ -401,14 +420,25 @@ export default function ScientificGuests({ eventId }: { eventId: string }) {
+         <section className={styles.card}>
+           <div className={styles.cardHead}><div><span>2</span><h2>Modelo de convite</h2></div><p>Defina um texto-base uma única vez. Depois, a Evolvia reaproveita o modelo para cada convite individual.</p></div>
+           <form className={styles.form} onSubmit={saveTemplate}>
+-            <label>Assunto
+-              <span className={styles.fieldHelp}>É o título do convite que o organizador usará no envio. Ex.: Convite para participar do Congresso Brasileiro de Cardiologia 2026.</span>
+-              <input placeholder="Ex.: Convite para participar do Congresso Brasileiro de Cardiologia 2026" value={template.subject} onChange={(e) => setTemplate({ ...template, subject: e.target.value })} required />
+-            </label>
+-            <label>Mensagem
+-              <span className={styles.fieldHelp}>Use as tags para não digitar os dados de cada convidado: {'{NOME}'}, {'{EVENTO}'} e {'{FUNCAO}'}. Ex.: Olá {'{NOME}'}, convidamos você para participar do {'{EVENTO}'} como {'{FUNCAO}'}.</span>
+-              <textarea className={styles.bigText} placeholder="Ex.: Olá {NOME}, convidamos você para participar do {EVENTO} como {FUNCAO}. Acesse o link para confirmar." value={template.body} onChange={(e) => setTemplate({ ...template, body: e.target.value })} required />
+-            </label>
++            <PublicationPlainTextField
++              id="guest-invitation-subject"
++              label="Assunto"
++              value={template.subject}
++              onChange={value => setTemplate(current => ({ ...current, subject: value }))}
++              help="É o título do convite que o organizador usará no envio. Ex.: Convite para participar do Congresso Brasileiro de Cardiologia 2026."
++              placeholder="Ex.: Convite para participar do Congresso Brasileiro de Cardiologia 2026"
++              required
++            />
++            <PublicationPlainTextField
++              id="guest-invitation-body"
++              label="Mensagem"
++              value={template.body}
++              onChange={value => setTemplate(current => ({ ...current, body: value }))}
++              help="Use as tags para não digitar os dados de cada convidado: {NOME}, {EVENTO} e {FUNCAO}. Ex.: Olá {NOME}, convidamos você para participar do {EVENTO} como {FUNCAO}."
++              placeholder="Ex.: Olá {NOME}, convidamos você para participar do {EVENTO} como {FUNCAO}. Acesse o link para confirmar."
++              rows={7}
++              required
++            />
+             <label>Validade do link em dias
+               <span className={styles.fieldHelp}>Define por quantos dias o link de confirmação ficará válido. Ex.: 14 dias para dar duas semanas de prazo ao convidado.</span>
+               <input type="number" min={1} max={90} value={template.expiresInDays} onChange={(e) => setTemplate({ ...template, expiresInDays: Number(e.target.value) })} />
+
+### FILE apps/web/tests/publication-plain-text-field.test.mjs
+@@ -0,0 +1,57 @@
++import assert from 'node:assert/strict';
++import { readFileSync } from 'node:fs';
++import { createRequire, Module } from 'node:module';
++import { fileURLToPath } from 'node:url';
++import test from 'node:test';
++import React from 'react';
++import { create, act } from 'react-test-renderer';
++import ts from 'typescript';
++
++const filename = fileURLToPath(new URL('../components/publication-plain-text-field.tsx', import.meta.url));
++const compiled = new Module(filename);
++const require = createRequire(import.meta.url);
++compiled.require = name => name.endsWith('.css') ? { default: {} } : require(name);
++compiled._compile(ts.transpileModule(readFileSync(filename, 'utf8'), { compilerOptions: {
++  module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022,
++} }).outputText, filename);
++const Field = compiled.exports.default;
++globalThis.IS_REACT_ACT_ENVIRONMENT = true;
++
++for (const [id, maxLength, rows] of [
++  ['shortDescription', 280, 3], ['accessibilitySummary', 4000, 5],
++  ['seoTitle', 120, undefined], ['seoDescription', 320, 3],
++  ['guest-invitation-subject', undefined, undefined], ['guest-invitation-body', undefined, 7],
++  ['guest-mini-bio', undefined, 3], ['guest-accessibility-notes', undefined, 3],
++  ['guest-technical-notes', undefined, 3], ['media-alt', 300, undefined],
++]) {
++  test('texto simples mantém o valor e as referências acessíveis de ' + id, async t => {
++    const props = { id, label: 'Descrição', value: 'A & B', maxLength, rows,
++      disabled: false, required: true, help: 'Ajuda', error: 'Revisar' };
++    let tree;
++    let saved;
++    const render = value => React.createElement(Field, { ...props, value, onChange: next => { saved = next; } });
++    await act(async () => { tree = create(render(props.value)); });
++    t.after(() => act(async () => tree.unmount()));
++    const tag = rows ? 'textarea' : 'input';
++    const control = tree.root.findByType(tag);
++    assert.equal(control.props.rows, rows);
++    assert.equal(control.props.maxLength, maxLength);
++    assert.equal(control.props.required, true);
++    assert.equal(tree.root.findByType('label').props.htmlFor, id);
++    for (const ref of control.props['aria-describedby'].split(' ')) {
++      assert.equal(tree.root.findAllByProps({ id: ref }).length, 1);
++    }
++    assert.equal(control.props['aria-invalid'], true);
++    const literal = 'Olá {NOME}, participe de {EVENTO} como {FUNCAO}. A & B **texto** <b>literal</b>';
++    control.props.onChange({ target: { value: literal } });
++    assert.equal(saved, literal);
++    props.disabled = true;
++    props.error = undefined;
++    await act(async () => tree.update(render(saved)));
++    assert.equal(control.props.disabled, true);
++    assert.equal(control.props.value, literal);
++    assert.equal(control.props['aria-invalid'], false);
++    assert.equal(tree.root.findAllByType('b').length, 0);
++    assert.equal(tree.root.findByProps({ id: id + '-count' }).children.join(''), maxLength === undefined ? literal.length + ' caracteres' : literal.length + ' de ' + maxLength + ' caracteres');
++  });
++}

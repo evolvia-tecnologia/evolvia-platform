@@ -1,0 +1,895 @@
+PR #735
+HEAD cbeedbe331bc22ab4f5e6a1ff2ac5896902e63ac
+BASE 1045453b4241864c0c183b97e63233258c600309
+Patches por arquivo da API GitHub, não patch aplicável automaticamente.
+
+### FILE apps/web/components/publication-ckeditor.tsx
+@@ -0,0 +1,281 @@
++'use client';
++
++import { useEffect, useRef } from 'react';
++import {
++  Alignment,
++  Bold,
++  ClassicEditor,
++  Essentials,
++  FontColor,
++  FontFamily,
++  FontSize,
++  Heading,
++  Italic,
++  Link,
++  List,
++  Paragraph,
++  RemoveFormat,
++} from 'ckeditor5';
++import coreTranslations from 'ckeditor5/translations/pt-br.js';
++import 'ckeditor5/ckeditor5.css';
++import {
++  htmlToMarkup,
++  markupToHtml,
++  RICH_TEXT_EDITOR_COLORS,
++  RICH_TEXT_EDITOR_FONTS,
++} from '../lib/ckeditor-rich-text';
++import type { RichTextColor } from '../lib/publication-text-style';
++
++const COLOR_LABEL: Record<RichTextColor, string> = {
++  navy: 'Azul marinho',
++  'navy-soft': 'Azul marinho claro',
++  blue: 'Azul',
++  'blue-soft': 'Azul escuro',
++  text: 'Texto',
++  muted: 'Cinza',
++  success: 'Verde',
++  warning: 'Âmbar',
++  danger: 'Vermelho',
++};
++
++const editorQueue = new WeakMap<HTMLElement, Promise<void>>();
++
++function enqueueEditor(element: HTMLElement, task: () => Promise<void>): Promise<void> {
++  const previous = editorQueue.get(element) ?? Promise.resolve();
++  const next = previous.then(task, task);
++  editorQueue.set(element, next.then(() => undefined, () => undefined));
++  return next;
++}
++
++function applyEditableA11y(
++  editor: ClassicEditor,
++  a11y: {
++    labelledBy?: string;
++    describedBy?: string;
++    invalid?: boolean;
++    required?: boolean;
++  },
++) {
++  const editable = editor.ui.getEditableElement();
++  if (!editable) return;
++  if (a11y.labelledBy) editable.setAttribute('aria-labelledby', a11y.labelledBy);
++  else editable.removeAttribute('aria-labelledby');
++  if (a11y.describedBy) editable.setAttribute('aria-describedby', a11y.describedBy);
++  else editable.removeAttribute('aria-describedby');
++  if (a11y.invalid) editable.setAttribute('aria-invalid', 'true');
++  else editable.removeAttribute('aria-invalid');
++  if (a11y.required) editable.setAttribute('aria-required', 'true');
++  else editable.removeAttribute('aria-required');
++}
++
++const editorConfig = {
++  licenseKey: 'GPL',
++  language: 'pt-br',
++  translations: [coreTranslations],
++  plugins: [
++    Essentials, Paragraph, Heading, Bold, Italic, List, Link,
++    Alignment, FontFamily, FontSize, FontColor, RemoveFormat,
++  ],
++  toolbar: {
++    items: [
++      'heading', '|', 'bold', 'italic', '|',
++      'bulletedList', 'numberedList', '|', 'link', '|',
++      'alignment', '|', 'fontFamily', 'fontSize', 'fontColor', '|',
++      'undo', 'redo', 'removeFormat',
++    ],
++    shouldNotGroupWhenFull: true,
++  },
++  heading: {
++    options: [
++      { model: 'paragraph' as const, title: 'Parágrafo', class: 'ck-heading_paragraph' },
++      { model: 'heading2' as const, view: 'h2', title: 'Título', class: 'ck-heading_heading2' },
++    ],
++  },
++  alignment: { options: ['left' as const, 'center' as const, 'right' as const] },
++  fontFamily: {
++    options: [
++      {
++        title: 'Sans',
++        model: RICH_TEXT_EDITOR_FONTS.sans,
++        view: { name: 'span', styles: { 'font-family': RICH_TEXT_EDITOR_FONTS.sans }, priority: 7 },
++      },
++      {
++        title: 'Serif',
++        model: RICH_TEXT_EDITOR_FONTS.serif,
++        view: { name: 'span', styles: { 'font-family': RICH_TEXT_EDITOR_FONTS.serif }, priority: 7 },
++      },
++    ],
++    supportAllValues: false,
++  },
++  fontSize: {
++    options: [12, 14, 16, 18, 20, 24],
++    supportAllValues: false,
++  },
++  fontColor: {
++    colors: (Object.entries(RICH_TEXT_EDITOR_COLORS) as Array<[RichTextColor, string]>).map(([key, color]) => ({
++      color,
++      label: COLOR_LABEL[key],
++    })),
++    colorPicker: false as const,
++  },
++  link: { addTargetToExternalLinks: true, defaultProtocol: 'https://' },
++};
++
++export default function PublicationCkEditor({
++  value,
++  onChange,
++  onBlur,
++  onFocus,
++  onBootError,
++  maxLength,
++  disabled,
++  labelledBy,
++  describedBy,
++  invalid = false,
++  required = false,
++}: {
++  value: string;
++  onChange: (value: string) => void;
++  onBlur?: (value: string) => void;
++  onFocus?: () => void;
++  onBootError?: (message: string) => void;
++  maxLength: number;
++  disabled: boolean;
++  labelledBy?: string;
++  describedBy?: string;
++  invalid?: boolean;
++  required?: boolean;
++}) {
++  const host = useRef<HTMLDivElement>(null);
++  const accepted = useRef(value);
++  const editorRef = useRef<ClassicEditor | null>(null);
++  const disabledRef = useRef(disabled);
++  const onChangeRef = useRef(onChange);
++  const onBlurRef = useRef(onBlur);
++  const onFocusRef = useRef(onFocus);
++  const onBootErrorRef = useRef(onBootError);
++  const maxLengthRef = useRef(maxLength);
++  const a11yRef = useRef({ labelledBy, describedBy, invalid, required });
++  disabledRef.current = disabled;
++  onChangeRef.current = onChange;
++  onBlurRef.current = onBlur;
++  onFocusRef.current = onFocus;
++  onBootErrorRef.current = onBootError;
++  maxLengthRef.current = maxLength;
++  a11yRef.current = { labelledBy, describedBy, invalid, required };
++
++  useEffect(() => {
++    const element = host.current;
++    if (!element) return undefined;
++    let alive = true;
++    let instance: ClassicEditor | null = null;
++    let applying = false;
++
++    function replace(current: ClassicEditor, html: string) {
++      applying = true;
++      current.setData(html);
++      applying = false;
++    }
++
++    function revert(current: ClassicEditor) {
++      const undo = current.commands.get('undo');
++      if (undo?.isEnabled) {
++        queueMicrotask(() => {
++          if (!alive || applying) return;
++          applying = true;
++          current.execute('undo');
++          applying = false;
++        });
++        return;
++      }
++      replace(current, markupToHtml(accepted.current));
++    }
++
++    function commit(current: ClassicEditor) {
++      if (!alive || applying) return;
++      const markup = htmlToMarkup(current.getData());
++      if (markup === null) {
++        replace(current, markupToHtml(accepted.current));
++        return;
++      }
++      if (markup.length > maxLengthRef.current) {
++        revert(current);
++        return;
++      }
++      if (markup === accepted.current) return;
++      accepted.current = markup;
++      onChangeRef.current(markup);
++    }
++
++    const ready = enqueueEditor(element, async () => {
++      if (!alive) return;
++      const initial = markupToHtml(accepted.current);
++      let created: ClassicEditor;
++      try {
++        created = await ClassicEditor.create(initial, editorConfig);
++      } catch {
++        if (alive) {
++          onBootErrorRef.current?.(
++            'Não foi possível carregar o editor. O texto atual foi mantido; use o campo abaixo para continuar.',
++          );
++        }
++        return;
++      }
++      const view = created.ui.element;
++      if (!alive || !element.isConnected || !view) {
++        await created.destroy();
++        return;
++      }
++      element.replaceChildren(view);
++      instance = created;
++      editorRef.current = created;
++      applyEditableA11y(created, a11yRef.current);
++      if (markupToHtml(accepted.current) !== initial) created.setData(markupToHtml(accepted.current));
++      if (disabledRef.current) created.enableReadOnlyMode('evolvia');
++      created.model.document.on('change:data', () => commit(created));
++      created.editing.view.document.on('blur', () => {
++        if (!alive) return;
++        commit(created);
++        onBlurRef.current?.(accepted.current);
++      });
++      created.editing.view.document.on('focus', () => {
++        if (alive) onFocusRef.current?.();
++      });
++    });
++
++    return () => {
++      alive = false;
++      void enqueueEditor(element, async () => {
++        await ready.catch(() => undefined);
++        if (editorRef.current === instance) editorRef.current = null;
++        if (!instance) return;
++        const current = instance;
++        instance = null;
++        await current.destroy();
++      });
++    };
++  }, []);
++
++  useEffect(() => {
++    const editor = editorRef.current;
++    if (!editor) return;
++    if (disabled) editor.enableReadOnlyMode('evolvia');
++    else editor.disableReadOnlyMode('evolvia');
++  }, [disabled]);
++
++  useEffect(() => {
++    const editor = editorRef.current;
++    if (!editor) return;
++    applyEditableA11y(editor, { labelledBy, describedBy, invalid, required });
++  }, [labelledBy, describedBy, invalid, required]);
++
++  useEffect(() => {
++    if (value === accepted.current) return;
++    accepted.current = value;
++    const editor = editorRef.current;
++    if (!editor) return;
++    editor.setData(markupToHtml(value));
++  }, [value]);
++
++  return <div ref={host} />;
++}
+
+### FILE apps/web/components/publication-rich-text-field.module.css
+@@ -54,6 +54,41 @@
+   cursor: not-allowed;
+ }
+ 
++.editor {
++  min-width: 0;
++  border: 1px solid var(--color-border-strong);
++  border-radius: var(--radius-sm);
++  background: var(--color-surface);
++  color: var(--color-text);
++}
++
++.editor :global(.ck.ck-toolbar) {
++  flex-wrap: wrap;
++  border: 0;
++  border-bottom: 1px solid var(--color-border);
++  background: var(--color-surface-subtle);
++}
++
++.editor :global(.ck.ck-button) {
++  min-height: var(--space-44);
++  min-width: var(--space-44);
++}
++
++.editor :global(.ck.ck-editor__editable) {
++  min-height: inherit;
++  border: 0;
++  background: var(--color-surface);
++  color: var(--color-text);
++  line-height: var(--line-height-body);
++}
++
++.editor :global(.ck.ck-editor__editable:focus),
++.editor :global(.ck.ck-button:focus-visible) {
++  outline: 3px solid var(--color-focus-on-light);
++  outline-offset: 2px;
++  box-shadow: none;
++}
++
+ .input {
+   width: 100%;
+   border: 1px solid var(--color-border-strong);
+@@ -138,6 +173,7 @@
+ 
+ @media (forced-colors: active) {
+   .toolbar button,
++  .editor,
+   .input,
+   .preview {
+     border-color: CanvasText;
+
+### FILE apps/web/components/publication-rich-text-field.tsx
+@@ -1,10 +1,11 @@
+ 'use client';
+ 
+-import { useRef } from 'react';
++import { useState } from 'react';
++import dynamic from 'next/dynamic';
+ import PublicRichText from './public-rich-text';
+ import styles from './publication-rich-text-field.module.css';
+ 
+-import { applyFormat, type FormatMode } from '../lib/publication-rich-text-format';
++const PublicationCkEditor = dynamic(() => import('./publication-ckeditor'), { ssr: false });
+ 
+ export default function PublicationRichTextField({
+   id,
+@@ -35,66 +36,59 @@ export default function PublicationRichTextField({
+   optional?: boolean;
+   onFocus?: () => void;
+ }) {
+-  const inputRef = useRef<HTMLTextAreaElement>(null);
+   const helpId = `${id}-help`;
+   const errorId = `${id}-error`;
+   const previewId = `${id}-preview`;
+-
+-  function format(mode: FormatMode) {
+-    const field = inputRef.current;
+-    if (!field || disabled) return;
+-    const result = applyFormat(value, field.selectionStart, field.selectionEnd, mode);
+-    if (!result || result.next.length > maxLength) return;
+-    onChange(result.next);
+-    requestAnimationFrame(() => {
+-      field.focus();
+-      field.setSelectionRange(result.from, result.to);
+-    });
+-  }
++  const labelId = `${id}-label`;
++  const [bootError, setBootError] = useState('');
++  const describedBy = `${helpId}${error || bootError ? ` ${errorId}` : ''} ${previewId}`.trim();
++  const shownError = error || bootError;
+ 
+   return <div className={styles.field}>
+-    <span className={styles.label} id={`${id}-label`}>
++    <span className={styles.label} id={labelId}>
+       {label}
+       {required && <strong aria-hidden="true"> *</strong>}
+       {optional && <em className={styles.optional}> opcional</em>}
+     </span>
+     <small id={helpId} className={styles.help}>{help}</small>
+-    <div className={styles.toolbar} role="toolbar" aria-label={`Formatação de ${label}`} aria-controls={id}>
+-      <button type="button" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => format('heading')}>Título</button>
+-      <button type="button" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => format('bold')}>Negrito</button>
+-      <button type="button" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => format('italic')}>Itálico</button>
+-      <button type="button" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => format('list')}>Lista</button>
+-      <button type="button" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => format('link')}>Link</button>
+-      <button type="button" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => format('alignLeft')}>Esquerda</button>
+-      <button type="button" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => format('alignCenter')}>Centro</button>
+-      <button type="button" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => format('alignRight')}>Direita</button>
+-      <button type="button" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => format('font:sans')}>Sans</button>
+-      <button type="button" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => format('font:serif')}>Serif</button>
+-      <button type="button" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => format('size:14')}>P</button>
+-      <button type="button" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => format('size:16')}>M</button>
+-      <button type="button" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => format('size:20')}>G</button>
+-      <button type="button" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => format('color:navy')}>Azul marinho</button>
+-      <button type="button" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => format('color:blue')}>Azul</button>
+-      <button type="button" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => format('color:muted')}>Cinza</button>
+-    </div>
+-    <textarea
+-      ref={inputRef}
++    <div
+       id={id}
+-      className={styles.input}
+-      value={value}
+-      onChange={(event) => onChange(event.target.value)}
+-      onFocus={() => onFocus?.()}
+-      onBlur={(event) => onBlur?.(event.currentTarget.value)}
+-      maxLength={maxLength}
+-      rows={rows}
+-      disabled={disabled}
+-      required={required}
+-      aria-labelledby={`${id}-label`}
+-      aria-invalid={Boolean(error)}
+-      aria-describedby={`${helpId}${error ? ` ${errorId}` : ''} ${previewId}`}
+-    />
++      className={styles.editor}
++      style={{ minHeight: `${Math.max(rows, 4) * 28}px` }}
++    >
++      {bootError ? (
++        <textarea
++          className={styles.input}
++          value={value}
++          disabled={disabled}
++          required={required}
++          maxLength={maxLength}
++          rows={rows}
++          aria-labelledby={labelId}
++          aria-describedby={describedBy}
++          aria-invalid={Boolean(shownError)}
++          onChange={(event) => onChange(event.target.value)}
++          onBlur={(event) => onBlur?.(event.target.value)}
++          onFocus={onFocus}
++        />
++      ) : (
++        <PublicationCkEditor
++          value={value}
++          onChange={onChange}
++          onBlur={onBlur}
++          onFocus={onFocus}
++          onBootError={setBootError}
++          maxLength={maxLength}
++          disabled={disabled}
++          labelledBy={labelId}
++          describedBy={describedBy}
++          invalid={Boolean(shownError)}
++          required={required}
++        />
++      )}
++    </div>
+     <span className={styles.counter}>{value.length}/{maxLength}</span>
+-    {error && <small id={errorId} className={styles.error}>{error}</small>}
++    {shownError && <small id={errorId} className={styles.error} role="alert">{shownError}</small>}
+     <div className={styles.preview} id={previewId} aria-label="Prévia da formatação">
+       <p className={styles.previewTitle}>Assim aparece na página</p>
+       {value.trim()
+
+### FILE apps/web/lib/ckeditor-rich-text.ts
+@@ -0,0 +1,290 @@
++import { parsePublicRichText, type PublicRichInline } from './public-rich-text';
++import {
++  normalizePublicationRichText,
++  RICH_TEXT_COLOR_CSS,
++  type RichTextAlign,
++  type RichTextColor,
++  type RichTextFont,
++  type RichTextSize,
++} from './publication-text-style';
++
++const SIZES: readonly RichTextSize[] = [12, 14, 16, 18, 20, 24];
++const COLORS: readonly RichTextColor[] = [
++  'navy', 'navy-soft', 'blue', 'blue-soft', 'text', 'muted', 'success', 'warning', 'danger',
++];
++
++export const RICH_TEXT_EDITOR_FONTS: Record<RichTextFont, string> = {
++  sans: 'system-ui, sans-serif',
++  serif: 'Georgia, Times New Roman, Times, serif',
++};
++
++export const RICH_TEXT_EDITOR_COLORS: Record<RichTextColor, string> = {
++  navy: '#111a2f',
++  'navy-soft': '#22365e',
++  blue: '#0b64e5',
++  'blue-soft': '#0748a4',
++  text: '#10233d',
++  muted: '#52647b',
++  success: '#147449',
++  warning: '#875600',
++  danger: '#a52b2b',
++};
++
++type Style = { font: RichTextFont; size: RichTextSize; color: RichTextColor };
++type Marks = { bold: boolean; italic: boolean };
++type Node = { tag: string; attrs: Record<string, string>; children: Array<Node | string> };
++
++const DEFAULT_STYLE: Style = { font: 'sans', size: 16, color: 'text' };
++
++function safeHttps(raw: string): string {
++  try {
++    const url = new URL(raw);
++    if (url.protocol !== 'https:') return '';
++    if (url.username || url.password) return '';
++    const host = url.hostname.toLowerCase();
++    if (!host.includes('.') || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return '';
++    return url.toString();
++  } catch {
++    return '';
++  }
++}
++
++function escapeHtml(value: string): string {
++  return value
++    .replace(/&/gu, '&amp;')
++    .replace(/</gu, '&lt;')
++    .replace(/>/gu, '&gt;')
++    .replace(/"/gu, '&quot;');
++}
++
++function inlineToHtml(inlines: PublicRichInline[]): string {
++  return inlines.map((part) => {
++    if (part.type === 'text') return escapeHtml(part.value);
++    if (part.type === 'strong') return `<strong>${escapeHtml(part.value)}</strong>`;
++    if (part.type === 'em') return `<em>${escapeHtml(part.value)}</em>`;
++    if (part.type === 'link') return `<a href="${escapeHtml(part.href)}">${escapeHtml(part.label)}</a>`;
++    const css = [
++      `font-family:${RICH_TEXT_EDITOR_FONTS[part.font]}`,
++      `font-size:${part.size}px`,
++      `color:${RICH_TEXT_EDITOR_COLORS[part.color]}`,
++    ].join(';');
++    return `<span style="${css}">${inlineToHtml(part.inlines)}</span>`;
++  }).join('');
++}
++
++export function markupToHtml(markup: string): string {
++  const blocks = parsePublicRichText(markup);
++  if (blocks.length === 0) return '<p></p>';
++  return blocks.map((block) => {
++    if (block.type === 'heading') return `<h2>${inlineToHtml(block.inlines)}</h2>`;
++    if (block.type === 'list') {
++      const tag = block.ordered ? 'ol' : 'ul';
++      return `<${tag}>${block.items.map((item) => `<li>${inlineToHtml(item)}</li>`).join('')}</${tag}>`;
++    }
++    const body = block.lines.map((line) => inlineToHtml(line)).join('<br>');
++    const align = block.align === 'left' ? '' : ` style="text-align:${block.align};"`;
++    return `<p${align}>${body}</p>`;
++  }).join('');
++}
++
++function parseAttrs(raw: string): Record<string, string> {
++  const attrs: Record<string, string> = {};
++  for (const match of raw.matchAll(/([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/gu)) {
++    attrs[match[1].toLowerCase()] = match[2] ?? match[3] ?? '';
++  }
++  return attrs;
++}
++
++function parseFragment(html: string): Array<Node | string> {
++  const root: Node = { tag: 'root', attrs: {}, children: [] };
++  const stack: Node[] = [root];
++  const token = /<!--[\s\S]*?-->|<\/([a-z0-9]+)\s*>|<([a-z0-9]+)([^>]*?)(\/)?>|([^<]+)/giu;
++  for (const match of html.matchAll(token)) {
++    if (match[1]) {
++      const name = match[1].toLowerCase();
++      let target = -1;
++      for (let index = stack.length - 1; index > 0; index -= 1) {
++        if (stack[index].tag === name) {
++          target = index;
++          break;
++        }
++      }
++      if (target > 0) stack.splice(target);
++      continue;
++    }
++    if (match[2]) {
++      const node: Node = { tag: match[2].toLowerCase(), attrs: parseAttrs(match[3] ?? ''), children: [] };
++      stack[stack.length - 1].children.push(node);
++      const empty = Boolean(match[4]) || node.tag === 'br';
++      if (!empty) stack.push(node);
++      continue;
++    }
++    if (match[5]) stack[stack.length - 1].children.push(match[5]);
++  }
++  return root.children;
++}
++
++function fromCodePoint(value: number): string {
++  if (!Number.isInteger(value) || value < 0 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) return '';
++  return String.fromCodePoint(value);
++}
++
++function decode(value: string): string {
++  return value
++    .replace(/&nbsp;/giu, ' ')
++    .replace(/&#(\d+);/gu, (_, code: string) => fromCodePoint(Number(code)))
++    .replace(/&#x([0-9a-f]+);/giu, (_, code: string) => fromCodePoint(Number.parseInt(code, 16)))
++    .replace(/&quot;/giu, '"')
++    .replace(/&lt;/giu, '')
++    .replace(/&gt;/giu, '')
++    .replace(/&amp;/giu, '&')
++    .replace(/[<>]/gu, '')
++    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, '');
++}
++
++function nearestSize(raw: string): RichTextSize | null {
++  const size = Number(raw);
++  if (!Number.isFinite(size)) return null;
++  return SIZES.reduce((best, candidate) => Math.abs(candidate - size) < Math.abs(best - size) ? candidate : best);
++}
++
++function colorFromCss(raw: string): RichTextColor | null {
++  const value = raw.trim().toLowerCase();
++  const named = (Object.entries(RICH_TEXT_EDITOR_COLORS) as Array<[RichTextColor, string]>)
++    .find(([, hex]) => hex === value);
++  if (named) return named[0];
++  const variable = (Object.entries(RICH_TEXT_COLOR_CSS) as Array<[RichTextColor, string]>)
++    .find(([, css]) => css.toLowerCase() === value);
++  return variable?.[0] ?? null;
++}
++
++function styleFromCss(style: string, current: Style): Style {
++  const next = { ...current };
++  for (const piece of style.split(';')) {
++    const [name, ...rest] = piece.split(':');
++    const key = name?.trim().toLowerCase();
++    const value = rest.join(':').trim();
++    if (!key || !value) continue;
++    if (key === 'font-family') {
++      next.font = /sans-serif|system-ui/iu.test(value) ? 'sans' : /georgia|times|serif/iu.test(value) ? 'serif' : 'sans';
++    }
++    if (key === 'font-size') {
++      const size = nearestSize(value.replace(/px$/iu, ''));
++      if (size) next.size = size;
++    }
++    if (key === 'color') {
++      const color = colorFromCss(value);
++      if (color) next.color = color;
++    }
++  }
++  return next;
++}
++
++function alignFromStyle(style: string | undefined): RichTextAlign {
++  const match = /text-align\s*:\s*(left|center|right)/iu.exec(style ?? '');
++  return (match?.[1].toLowerCase() as RichTextAlign | undefined) ?? 'left';
++}
++
++function sameStyle(style: Style): boolean {
++  return style.font === DEFAULT_STYLE.font && style.size === DEFAULT_STYLE.size && style.color === DEFAULT_STYLE.color;
++}
++
++function paint(text: string, style: Style, marks: Marks): string {
++  if (!text) return '';
++  let value = text;
++  if (marks.italic && !marks.bold) value = `*${value}*`;
++  if (marks.bold) value = `**${value}**`;
++  if (!sameStyle(style)) value = `[[fmt ${style.font} ${style.size} ${style.color}]]${value}[[/fmt]]`;
++  return value;
++}
++
++function inlineNodes(nodes: Array<Node | string>, style: Style, marks: Marks): string {
++  let result = '';
++  for (const node of nodes) {
++    if (typeof node === 'string') {
++      result += paint(decode(node), style, marks);
++      continue;
++    }
++    if (node.tag === 'br') {
++      result += '\n';
++      continue;
++    }
++    if (node.tag === 'strong' || node.tag === 'b') {
++      result += inlineNodes(node.children, style, { ...marks, bold: true });
++      continue;
++    }
++    if (node.tag === 'em' || node.tag === 'i') {
++      result += inlineNodes(node.children, style, { ...marks, italic: true });
++      continue;
++    }
++    if (node.tag === 'span') {
++      result += inlineNodes(node.children, styleFromCss(node.attrs.style ?? '', style), marks);
++      continue;
++    }
++    if (node.tag === 'a') {
++      const label = inlineNodes(node.children, style, { bold: false, italic: false }).replace(/[\[\]]/gu, '');
++      const href = safeHttps(node.attrs.href ?? '');
++      result += label && href ? `[${label}](${href})` : label;
++      continue;
++    }
++    if (node.tag === 'script' || node.tag === 'style') continue;
++    result += inlineNodes(node.children, style, marks);
++  }
++  return result;
++}
++
++function linesOf(nodes: Array<Node | string>, style: Style): string[] {
++  return inlineNodes(nodes, style, { bold: false, italic: false })
++    .split('\n')
++    .map((line) => line.trimEnd());
++}
++
++function withAlign(lines: string[], align: RichTextAlign): string {
++  return lines
++    .filter((line, index, all) => line.length > 0 || (index > 0 && index < all.length - 1))
++    .map((line) => align === 'left' || line.length === 0 ? line : `@${align} ${line}`)
++    .join('\n');
++}
++
++function blocksFrom(nodes: Array<Node | string>): string[] {
++  const blocks: string[] = [];
++  for (const node of nodes) {
++    if (typeof node === 'string') {
++      const text = decode(node).trim();
++      if (text) blocks.push(text);
++      continue;
++    }
++    if (node.tag === 'h2' || node.tag === 'h3' || node.tag === 'h4') {
++      const text = linesOf(node.children, DEFAULT_STYLE).join(' ').trim();
++      if (text) blocks.push(`## ${text}`);
++      continue;
++    }
++    if (node.tag === 'ul' || node.tag === 'ol') {
++      const items = node.children.filter((child): child is Node => typeof child !== 'string' && child.tag === 'li');
++      const lines = items.map((item, index) => {
++        const text = linesOf(item.children, DEFAULT_STYLE).join(' ').trim() || 'item';
++        return node.tag === 'ol' ? `${index + 1}. ${text}` : `- ${text}`;
++      });
++      if (lines.length) blocks.push(lines.join('\n'));
++      continue;
++    }
++    if (node.tag === 'p' || node.tag === 'div') {
++      const text = withAlign(linesOf(node.children, DEFAULT_STYLE), alignFromStyle(node.attrs.style));
++      if (text.trim()) blocks.push(text);
++      continue;
++    }
++    if (node.tag === 'script' || node.tag === 'style') continue;
++    blocks.push(...blocksFrom(node.children));
++  }
++  return blocks;
++}
++
++export function htmlToMarkup(html: string): string | null {
++  const markup = blocksFrom(parseFragment(html)).join('\n\n').trim();
++  try {
++    return normalizePublicationRichText(markup);
++  } catch {
++    return null;
++  }
++}
++
+
+### FILE apps/web/next.config.ts
+@@ -22,6 +22,7 @@ const securityHeaders = [
+ const nextConfig: NextConfig = {
+   output: 'standalone',
+   poweredByHeader: false,
++  transpilePackages: ['ckeditor5'],
+   async rewrites() {
+     const api = process.env.EVOLVIA_API_INTERNAL_URL ?? 'http://127.0.0.1:4000';
+     return [{ source: '/api/:path*', destination: `${api}/:path*` }];
+
+### FILE apps/web/package-lock.json
+[PATCH NÃO DISPONÍVEL NO CONECTOR; consultar arquivo original]
+
+### FILE apps/web/package.json
+@@ -9,6 +9,7 @@
+     "start": "next start -H 0.0.0.0 -p 3000"
+   },
+   "dependencies": {
++    "ckeditor5": "49.1.0",
+     "next": "15.5.28",
+     "react": "19.2.8",
+     "react-dom": "19.2.8"
+
+### FILE apps/web/tests/ckeditor-rich-text.test.mjs
+@@ -0,0 +1,54 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { loadPublicationSource } from './helpers/publication-source.mjs';
++
++const { markupToHtml, htmlToMarkup } = await loadPublicationSource('ckeditor-rich-text');
++const { parsePublicRichText } = await loadPublicationSource('public-rich-text');
++
++function same(markup) {
++  const next = htmlToMarkup(markupToHtml(markup));
++  assert.equal(next == null, false);
++  assert.deepEqual(parsePublicRichText(next), parsePublicRichText(markup));
++}
++
++function sameFromHtml(html, markup) {
++  const next = htmlToMarkup(html);
++  assert.equal(next == null, false);
++  assert.deepEqual(parsePublicRichText(next), parsePublicRichText(markup));
++}
++
++test('título, negrito, itálico, lista e link sobrevivem à ida e volta', () => {
++  same('## Para quem é\n\n- **Associados** da área\n- Interessados\n\nVeja o [site](https://evento.example.com/pagina).');
++  same('Texto com *ênfase* e **força**.');
++});
++
++test('alinhamento, fonte, tamanho e cor da paleta sobrevivem à ida e volta', () => {
++  same('@center [[fmt serif 20 blue]]Título[[/fmt]]');
++  same('@right [[fmt sans 14 muted]]Nota[[/fmt]]');
++  same('[[fmt serif 24 navy]]Antes[[/fmt]] e depois');
++});
++
++test('html colado não entra no texto gravado', () => {
++  assert.equal(htmlToMarkup('<p><script>alert(1)</script>Olá</p>'), 'Olá');
++  assert.equal(htmlToMarkup('<p><a href="javascript:alert(1)">clique</a></p>'), 'clique');
++  assert.equal(htmlToMarkup('<p><a href="https://localhost/mapa">local</a></p>'), 'local');
++  assert.equal(htmlToMarkup('<p></p>'), '');
++});
++
++test('negrito e itálico gravados pelo editor visual voltam à marcação', () => {
++  sameFromHtml('<h2>Título</h2><p>Texto <strong>forte</strong> e <i>leve</i>.</p>', '## Título\n\nTexto **forte** e *leve*.');
++  sameFromHtml('<p><b>aviso</b></p>', '**aviso**');
++});
++
++test('fechamento órfão não tira o negrito do texto seguinte', () => {
++  assert.equal(htmlToMarkup('<p>Antes </naoexiste><strong>Depois</strong></p>'), 'Antes **Depois**');
++});
++
++test('entidade numérica inválida não interrompe a conversão', () => {
++  assert.equal(htmlToMarkup('<p>&#999999999;&#xD800;A&#233;</p>'), 'Aé');
++});
++
++test('lista numerada e parágrafos separados permanecem blocos', () => {
++  same('Primeira linha\nsegunda linha\n\nOutro parágrafo');
++  same('1. Um\n2. Dois');
++});
+
+### FILE apps/web/tests/helpers/publication-source.mjs
+@@ -4,13 +4,18 @@ import { stripTypeScriptTypes } from 'node:module';
+ const sources = new Set(['publication-text-style', 'public-rich-text', 'publication-rich-text-format', 'organizer-event-card']);
+ const urls = new Map();
+ 
++sources.add('ckeditor-rich-text');
++
+ async function sourceUrl(name) {
+   if (!sources.has(name)) throw new Error('Fonte editorial de teste desconhecida.');
+   if (urls.has(name)) return urls.get(name);
+   let source = await readFile(new URL(`../../lib/${name}.ts`, import.meta.url), 'utf8');
+   if (name !== 'publication-text-style') {
+     source = source.replace(/['"]\.\/publication-text-style['"]/gu, JSON.stringify(await sourceUrl('publication-text-style')));
+   }
++  if (name === 'ckeditor-rich-text') {
++    source = source.replace(/['"]\.\/public-rich-text['"]/gu, JSON.stringify(await sourceUrl('public-rich-text')));
++  }
+   const url = `data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(source)).toString('base64')}`;
+   urls.set(name, url);
+   return url;
+
+### FILE apps/web/tests/publication-ckeditor-a11y.test.mjs
+@@ -0,0 +1,34 @@
++import assert from 'node:assert/strict';
++import { readFile } from 'node:fs/promises';
++import test from 'node:test';
++
++const editor = await readFile(new URL('../components/publication-ckeditor.tsx', import.meta.url), 'utf8');
++const field = await readFile(new URL('../components/publication-rich-text-field.tsx', import.meta.url), 'utf8');
++
++test('atributos de acessibilidade vão para o editable, não para o host vazio', () => {
++  assert.match(editor, /function applyEditableA11y\(/u);
++  assert.match(editor, /getEditableElement\(\)/u);
++  assert.match(editor, /setAttribute\('aria-labelledby'/u);
++  assert.match(editor, /setAttribute\('aria-describedby'/u);
++  assert.match(editor, /setAttribute\('aria-invalid'/u);
++  assert.match(editor, /setAttribute\('aria-required'/u);
++  assert.match(field, /labelledBy=\{labelId\}/u);
++  assert.match(field, /describedBy=\{describedBy\}/u);
++  assert.match(field, /invalid=\{Boolean\(shownError\)\}/u);
++  assert.match(field, /required=\{required\}/u);
++  // Só a tag de abertura do host — o textarea de fallback pode ter ARIA.
++  const editorClassAt = field.indexOf('className={styles.editor}');
++  const hostOpen = field.slice(editorClassAt, field.indexOf('>', editorClassAt) + 1);
++  assert.equal(/aria-/u.test(hostOpen), false);
++});
++
++test('falha do ClassicEditor.create avisa e preserva o texto num textarea', () => {
++  assert.match(editor, /ClassicEditor\.create\(/u);
++  assert.match(editor, /onBootErrorRef\.current\?\.\(/u);
++  assert.match(editor, /Não foi possível carregar o editor/u);
++  assert.match(field, /onBootError=\{setBootError\}/u);
++  assert.match(field, /bootError \? \(/u);
++  assert.match(field, /<textarea/u);
++  assert.match(field, /value=\{value\}/u);
++  assert.match(field, /role="alert"/u);
++});

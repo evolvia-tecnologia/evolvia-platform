@@ -1,0 +1,64 @@
+[
+  {
+    "id": "PRRT_kwDOTt0oWc69KdLs",
+    "is_resolved": false,
+    "is_outdated": true,
+    "head_sha": "90ab3ad7fbd3702d29818343b118ed91eaac546b",
+    "path": "apps/api/src/event-publication/event-publication-eva-guidance.ts",
+    "line": null,
+    "diff_side": "RIGHT",
+    "start_line": null,
+    "start_diff_side": null,
+    "original_line": 69,
+    "original_start_line": null,
+    "resolved_by": null,
+    "comments": [
+      {
+        "id": "PRRC_kwDOTt0oWc8AAAABGeuLow",
+        "database_id": 4729834403,
+        "body": "![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)\n\nO uso de `.some()` com uma função de callback para verificar a presença de um elemento em um array é menos eficiente e menos legível do que o método nativo `.includes()`. Recomenda-se simplificar para tornar o código mais limpo e idiomático.\n\n```suggestion\n    if ([EventStatus.SUSPENDED, EventStatus.FINISHED, EventStatus.CANCELLED].includes(status)) return 'Seu acesso permite atualizar a Divulgação sem mudar o estado do evento.';\n```",
+        "created_at": "2026-11-29T03:12:19Z",
+        "updated_at": "2026-11-29T03:12:19Z",
+        "author": {
+          "login": "evolvia-gemini-review-mittetec",
+          "name": "evolvia-gemini-review-mittetec",
+          "email": null,
+          "avatar_url": "https://avatars.githubusercontent.com/u/72030570?v=4",
+          "id": null
+        },
+        "viewer_did_author": false
+      }
+    ]
+  },
+  {
+    "id": "PRRT_kwDOTt0oWc69KdLt",
+    "is_resolved": false,
+    "is_outdated": true,
+    "head_sha": "90ab3ad7fbd3702d29818343b118ed91eaac546b",
+    "path": "apps/api/src/event-publication/event-publication-eva-guidance.ts",
+    "line": null,
+    "diff_side": "RIGHT",
+    "start_line": null,
+    "start_diff_side": null,
+    "original_line": 78,
+    "original_start_line": null,
+    "resolved_by": null,
+    "comments": [
+      {
+        "id": "PRRC_kwDOTt0oWc8AAAABGeuLpw",
+        "database_id": 4729834407,
+        "body": "![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)\n\nAssim como na verificação anterior, o uso de `.some()` com callback para verificar a presença do estado no array pode ser simplificado utilizando o método `.includes()`, o que melhora a legibilidade e evita a criação desnecessária de funções de callback.\n\n```suggestion\n  if ([EventStatus.PUBLISHED, EventStatus.SUSPENDED, EventStatus.FINISHED, EventStatus.CANCELLED].includes(status)) {\n```",
+        "created_at": "2026-11-29T03:12:19Z",
+        "updated_at": "2026-11-29T03:12:19Z",
+        "author": {
+          "login": "evolvia-gemini-review-mittetec",
+          "name": "evolvia-gemini-review-mittetec",
+          "email": null,
+          "avatar_url": "https://avatars.githubusercontent.com/u/72030570?v=4",
+          "id": null
+        },
+        "viewer_did_author": false
+      }
+    ]
+  }
+]
