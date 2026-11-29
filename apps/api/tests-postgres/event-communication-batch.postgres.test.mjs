@@ -105,7 +105,11 @@ test('G6.8 PG: lote PREPARED durável, criptografado e idempotente sem envio nem
   const ids = Array.from({ length: 101 }, () => randomUUID());
   // Tie timestamps deliberately: the UUID is the stable secondary ordering key.
   await prisma.eventCommunicationBatch.createMany({ data: ids.map(id => ({
-    ...template, id, createdAt: new Date('2026-01-01T00:00:00Z'), recipientCount: 0,
+    ...template, id, createdAt: new Date('2026-01-01T00:00:00Z'), recipientCount: 1,
+  })) });
+  await prisma.eventCommunicationRecipient.createMany({ data: ids.map(batchId => ({
+    batchId, organizationId: org.id, eventId: event.id, emailFingerprint: 'f'.repeat(64),
+    emailEnvelope: 'fixture-not-used-for-delivery', status: 'PENDING',
   })) });
   const firstPage = await service.list(owner.id, event.id);
   assert.equal(firstPage.batches.length, 100);

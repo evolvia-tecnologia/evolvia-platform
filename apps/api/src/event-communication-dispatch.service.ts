@@ -38,6 +38,10 @@ export class EventCommunicationDispatchService implements OnModuleInit, OnModule
         status: 'ACTIVE', role: { in: [...EVENT_EDITOR_ROLES] },
       }, select: { id: true } });
       if (!authorized) throw new NotFoundException('Lote não encontrado.');
+      const event = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Event"
+        WHERE id = ${eventId} AND "organizationId" = ${config.organizationId}
+          AND status = 'PUBLISHED' FOR SHARE`;
+      if (!event.length) throw new ConflictException('O evento precisa estar publicado para autorizar o envio.');
       const changed = await tx.eventCommunicationBatch.updateMany({ where: { ...where, status: 'PREPARED' },
         data: { status: 'SENDING', startedByUserId: userId } });
       const batch = await tx.eventCommunicationBatch.findFirst({ where, select: {
@@ -101,6 +105,8 @@ export class EventCommunicationDispatchService implements OnModuleInit, OnModule
     if (!eligible.contacts.some(contact => contact.email === email)) return 'CANCELLED';
     const org = await this.prisma.organization.findFirst({ where: { id: organizationId, status: 'ACTIVE' }, select: { id: true } });
     if (!org) return 'CANCELLED';
+    const event = await this.prisma.event.findFirst({ where: { id: eventId, organizationId, status: 'PUBLISHED' }, select: { id: true } });
+    if (!event) return 'CANCELLED';
     const key = bulkKey(organizationId, eventId, batchId, row.id);
     const req = new Request(config.endpoint, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + config.token, 'Idempotency-Key': key },
@@ -110,6 +116,9 @@ export class EventCommunicationDispatchService implements OnModuleInit, OnModule
     // Recheck ownership after the potentially slow audience read, before the only network call.
     if (!await this.prisma.eventCommunicationRecipient.count({ where: { id: row.id, eventId, organizationId,
       claimToken: row.claimToken, status: 'CLAIMED', claimUntil: { gt: new Date(Date.now() + 15_000) } } })) return 'UNKNOWN';
+    // Recheck the event as close to transport as possible; this is not a lock
+    // across the external request. The final consent/dispatch protocol is separate.
+    if (!await this.prisma.event.count({ where: { id: eventId, organizationId, status: 'PUBLISHED' } })) return 'CANCELLED';
     try {
       const status = await post(req);
       if (status >= 200 && status < 300) return 'ACCEPTED';

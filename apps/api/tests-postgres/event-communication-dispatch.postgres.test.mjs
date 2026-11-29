@@ -147,4 +147,17 @@ test('G6.8 worker PostgreSQL — escopo, claim entre réplicas, revogação, ret
   assert.equal(summary.unknownCount, 2);
   assert.equal(summary.status, 'UNKNOWN');
   assert.equal(postKeys.size, 2);
+  const blocked = await prepare();
+  for (const status of ['SUSPENDED', 'CANCELLED']) {
+    await prisma.event.update({ where: { id: event.id }, data: { status } });
+    await assert.rejects(a.start(owner.id, event.id, blocked), e => e.getStatus() === 409);
+    assert.equal((await list(blocked)).status, 'PREPARED');
+    assert.equal(await prisma.auditLog.count({ where: { entityId: blocked, action: 'event.communication_batch_started' } }), 0);
+  }
+  await prisma.event.update({ where: { id: event.id }, data: { status: 'PUBLISHED' } });
+  await a.start(owner.id, event.id, blocked);
+  await prisma.event.update({ where: { id: event.id }, data: { status: 'SUSPENDED' } });
+  await b.drain(post);
+  assert.equal((await list(blocked)).cancelledCount, 2);
+  assert.equal(postKeys.size, 2, 'Evento suspenso não pode iniciar transporte');
 });
