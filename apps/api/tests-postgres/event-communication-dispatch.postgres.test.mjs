@@ -93,6 +93,21 @@ test('G6.8 worker PostgreSQL — escopo, claim entre réplicas, revogação, ret
   await assert.rejects(a.reconcile('wrong', id, accepted.id, evidence, sig), e => e.getStatus() === 404);
   await Promise.all([a.reconcile(event.id, id, accepted.id, evidence, sig), b.reconcile(event.id, id, accepted.id, evidence, sig)]);
   assert.equal((await list(id)).receivedCount, 1);
+  // A new service instance must read the persisted outcome, not a fresh zero.
+  const restarted = new EventCommunicationBatchService(prisma, new AuthorizationService(prisma), {
+    snapshot: async () => { throw new Error('Replay não pode recalcular a audiência'); },
+  });
+  const replay = await restarted.prepare(owner.id, event.id, { id, draftId, draftRevision: 1, filters: {} });
+  const persisted = await list(id);
+  for (const field of ['acceptedCount', 'receivedCount', 'pendingCount', 'claimedCount',
+    'unknownCount', 'failedCount', 'cancelledCount']) {
+    assert.equal(replay[field], persisted[field], 'Replay divergente: ' + field);
+  }
+  assert.equal(replay.receivedCount, 1);
+  assert.equal(replay.cancelledCount, 1);
+  assert.equal(await prisma.eventCommunicationBatch.count({ where: { eventId: event.id, id } }), 1);
+  assert.equal(await prisma.eventCommunicationRecipient.count({ where: { eventId: event.id, batchId: id } }), 2);
+  assert.equal(postKeys.size, 1, 'Replay não pode causar novo transporte');
   assert.equal(await prisma.auditLog.count({ where: { entityId: accepted.id, action: 'event.communication_mailbox_received' } }), 1);
 
   const revoked = await prepare();

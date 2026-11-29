@@ -90,5 +90,15 @@ test('G6.8 PG: lote PREPARED durável, criptografado e idempotente sem envio nem
   assert.equal(await prisma.eventCommunicationRecipient.count({ where: { batchId, status: 'CANCELLED' } }), 2);
   assert.equal(await prisma.auditLog.count({ where: { eventId: event.id, entityId: batchId,
     action: 'event.communication_batch_cancelled' } }), 1);
-  assert.equal((await service.prepare(owner.id, event.id, payload)).status, 'CANCELLED');
+  const replayCancelled = await service.prepare(owner.id, event.id, payload);
+  assert.equal(replayCancelled.status, 'CANCELLED');
+  assert.equal(replayCancelled.cancelledCount, 2);
+  assert.equal(replayCancelled.pendingCount, 0);
+  const replacementId = randomUUID();
+  const replacement = await service.prepare(owner.id, event.id, { ...payload, id: replacementId });
+  assert.equal(replacement.status, 'PREPARED');
+  assert.equal(replacement.pendingCount, 2);
+  assert.equal(await prisma.eventCommunicationBatch.count({ where: { eventId: event.id } }), 2);
+  assert.equal(await prisma.eventCommunicationRecipient.count({ where: { batchId: replacementId, status: 'PENDING' } }), 2);
+  assert.equal(await prisma.eventCommunicationRecipient.count({ where: { batchId, status: 'CANCELLED' } }), 2);
 });

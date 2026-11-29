@@ -10,6 +10,9 @@ import {
   communicationBatchPayloadHash, communicationOutboxKey, normalizeCommunicationBatch, sealCommunicationRecipient,
 } from './event-communication-batch.policy';
 
+type BatchSummarySource = { id: string; draftId: string; draftRevision: number; recipientCount: number; status: string; createdAt: Date };
+type BatchScope = { organizationId: string; eventId: string };
+
 // PREPARED is an immutable recipient snapshot, never a promise of sending.
 @Injectable()
 export class EventCommunicationBatchService {
@@ -29,10 +32,30 @@ export class EventCommunicationBatchService {
     return { organizationId: event.organizationId, eventId: event.id };
   }
 
-  private summary(batch: { id: string; draftId: string; draftRevision: number; recipientCount: number; status: string; createdAt: Date }) {
+  private summary(batch: BatchSummarySource, count: (status: string) => number, sendingAvailable = false) {
     return { id: batch.id, draftId: batch.draftId, draftRevision: batch.draftRevision,
       recipientCount: batch.recipientCount, status: batch.status, createdAt: batch.createdAt,
-      sendingAvailable: false, receivedCount: 0 };
+      sendingAvailable, acceptedCount: count('ACCEPTED'), receivedCount: count('RECEIVED'),
+      pendingCount: count('PENDING'), claimedCount: count('CLAIMED'), unknownCount: count('UNKNOWN'),
+      failedCount: count('FAILED'), cancelledCount: count('CANCELLED') };
+  }
+
+  private async summaries(scope: BatchScope, batches: BatchSummarySource[],
+    client: Pick<Prisma.TransactionClient, 'eventCommunicationRecipient'> = this.prisma,
+    sendingAvailable = false) {
+    if (!batches.length) return [];
+    const groups = await client.eventCommunicationRecipient.groupBy({ by: ['batchId', 'status'],
+      where: { ...scope, batchId: { in: batches.map(batch => batch.id) } }, _count: { _all: true } });
+    const counts = new Map(groups.map(group => [group.batchId + '/' + group.status, group._count._all]));
+    return batches.map(batch => this.summary(batch,
+      status => counts.get(batch.id + '/' + status) ?? 0, sendingAvailable));
+  }
+
+  private async persistedSummary(scope: BatchScope, batch: BatchSummarySource,
+    client: Pick<Prisma.TransactionClient, 'eventCommunicationRecipient'> = this.prisma) {
+    const [summary] = await this.summaries(scope, [batch], client);
+    if (!summary) throw new NotFoundException('Lote não encontrado.');
+    return summary;
   }
 
   async list(userId: string, eventId: string) {
@@ -42,15 +65,7 @@ export class EventCommunicationBatchService {
       orderBy: { createdAt: 'desc' }, take: 100 });
     const config = bulkDeliveryConfig();
     const sendingAvailable = config?.eventId === eventId && config.organizationId === scope.organizationId;
-    const groups = await this.prisma.eventCommunicationRecipient.groupBy({ by: ['batchId', 'status'],
-      where: { ...scope, batchId: { in: batches.map(batch => batch.id) } }, _count: { _all: true } });
-    const counts = new Map(groups.map(group => [group.batchId + '/' + group.status, group._count._all]));
-    return { sendingAvailable, batches: batches.map(batch => {
-      const count = (status: string) => counts.get(batch.id + '/' + status) ?? 0;
-      return { ...this.summary(batch), sendingAvailable, acceptedCount: count('ACCEPTED'),
-        receivedCount: count('RECEIVED'), pendingCount: count('PENDING'), claimedCount: count('CLAIMED'),
-        unknownCount: count('UNKNOWN'), failedCount: count('FAILED'), cancelledCount: count('CANCELLED') };
-    }) };
+    return { sendingAvailable, batches: await this.summaries(scope, batches, this.prisma, sendingAvailable) };
   }
 
   async cancel(userId: string, eventId: string, batchId: string) {
@@ -81,7 +96,7 @@ export class EventCommunicationBatchService {
           entityId: batchId, metadata: { recipientCount: recipients.count },
         } });
       }
-      return this.summary(batch);
+      return this.persistedSummary(scope, batch, tx);
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
@@ -99,7 +114,7 @@ export class EventCommunicationBatchService {
       if (stored.organizationId !== scope.organizationId || stored.eventId !== eventId || stored.payloadHash !== payloadHash) {
         throw new ConflictException('Chave de lote já utilizada para outra preparação.');
       }
-      return this.summary(stored);
+      return this.persistedSummary(scope, stored);
     }
     let key: Buffer;
     try { key = communicationOutboxKey(process.env.EVOLVIA_COMMUNICATION_OUTBOX_KEY); }
@@ -137,13 +152,13 @@ export class EventCommunicationBatchService {
           action: 'event.communication_batch_prepared', entityType: 'EventCommunicationBatch', entityId: input.id,
           metadata: { recipientCount: encrypted.length, draftRevision: draft.revision, sent: false },
         } });
-        return this.summary(batch);
+        return this.summary(batch, status => status === 'PENDING' ? encrypted.length : 0);
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         const duplicate = await replay();
         if (duplicate && duplicate.organizationId === scope.organizationId && duplicate.eventId === eventId &&
-          duplicate.payloadHash === payloadHash) return this.summary(duplicate);
+          duplicate.payloadHash === payloadHash) return this.persistedSummary(scope, duplicate);
         throw new ConflictException('Chave de lote em uso por outra preparação.');
       }
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
