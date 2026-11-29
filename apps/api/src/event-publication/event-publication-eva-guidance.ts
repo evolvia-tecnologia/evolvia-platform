@@ -63,10 +63,14 @@ const EVENT_FOUNDATION_CODES = new Set([
 function plural(count: number, singular: string, pluralForm: string): string {
   return count === 1 ? singular : pluralForm;
 }
+const LIFECYCLE_EDIT_STATUSES: readonly EventStatus[] = [
+  EventStatus.PUBLISHED, EventStatus.SUSPENDED, EventStatus.FINISHED, EventStatus.CANCELLED,
+];
+
 function editExplanation(status: EventStatus, canEdit: boolean): string {
   if (canEdit) {
     if (status === EventStatus.PUBLISHED) return 'Seu acesso permite atualizar a Divulgação publicada sem retirar o evento do ar.';
-    if ([EventStatus.SUSPENDED, EventStatus.FINISHED, EventStatus.CANCELLED].some((value) => value === status)) return 'Seu acesso permite atualizar a Divulgação sem mudar o estado do evento.';
+    if (LIFECYCLE_EDIT_STATUSES.includes(status)) return 'Seu acesso permite atualizar a Divulgação sem mudar o estado do evento.';
     return 'Seu acesso atual permite editar a Divulgação. Salve as mudanças antes de usar o Gate.';
   }
   if (status === EventStatus.HOMOLOGATION) {
@@ -75,7 +79,7 @@ function editExplanation(status: EventStatus, canEdit: boolean): string {
   if (status === EventStatus.READY_TO_PUBLISH) {
     return 'O conteúdo está congelado porque a homologação já foi aprovada. Correções exigem retorno explícito para ajustes.';
   }
-  if ([EventStatus.PUBLISHED, EventStatus.SUSPENDED, EventStatus.FINISHED, EventStatus.CANCELLED].some((value) => value === status)) {
+  if (LIFECYCLE_EDIT_STATUSES.includes(status)) {
     return 'Seu acesso atual não permite editar a Divulgação. Solicite apoio a uma pessoa autorizada da organização.';
   }
   return 'Seu acesso atual ou o estado do evento não permite editar a Divulgação.';
