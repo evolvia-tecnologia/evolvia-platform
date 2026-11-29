@@ -7,15 +7,16 @@ import styles from './event-communication.module.css';
 
 type Batch = { id: string; draftId: string; draftRevision: number; recipientCount: number;
   status: string; createdAt: string; acceptedCount?: number; receivedCount: number; unknownCount?: number; failedCount?: number; cancelledCount?: number };
-type Listing = { batches: Batch[]; sendingAvailable: boolean };
+type Listing = { batches: Batch[]; sendingAvailable: boolean; nextCursor?: string | null };
+export type BatchRequestKey = { body: string; id: string } | null;
 type Props = { eventId: string; draft: { id: string; revision: number; subject: string } | null;
-  filters: { categoryIds: string[]; payment: string; filterMode: string } | null; history?: boolean };
+  filters: { categoryIds: string[]; payment: string; filterMode: string } | null; history?: boolean; sharedRequestKey?: { current: BatchRequestKey } };
 const statusLabels: Record<string, string> = {
   PREPARED: 'Preparado', SENDING: 'Em processamento', ACCEPTED: 'Aceito pelo transporte',
   RECEIVED: 'Recebido', UNKNOWN: 'A conciliar', PARTIAL: 'Resultados distintos', FAILED: 'Falhou', CANCELLED: 'Cancelado',
 };
 
-export default function EventCommunicationBatches({ eventId, draft, filters, history = false }: Props) {
+export default function EventCommunicationBatches({ eventId, draft, filters, history = false, sharedRequestKey }: Props) {
   const endpoint = `/events/${encodeURIComponent(eventId)}/communication/batches`;
   const [listing, setListing] = useState<Listing | null>(null);
   const [busy, setBusy] = useState(false);
@@ -23,13 +24,20 @@ export default function EventCommunicationBatches({ eventId, draft, filters, his
   const lock = useRef(false);
   const live = useRef(false);
   const sequence = useRef(0);
-  const requestKey = useRef<{ body: string; id: string } | null>(null);
+  const localRequestKey = useRef<BatchRequestKey>(null);
+  const requestKey = sharedRequestKey ?? localRequestKey;
+  const cursor = useRef<string | null>(null);
+  const [pageCursor, setPageCursor] = useState<string | null>(null);
 
-  async function reload() {
+  async function reload(next = cursor.current) {
     const ticket = ++sequence.current;
     try {
-      const result = await api<Listing>(endpoint);
-      if (live.current && ticket === sequence.current) setListing(result);
+      const result = await api<Listing>(next ? endpoint + '?cursor=' + encodeURIComponent(next) : endpoint);
+      if (live.current && ticket === sequence.current) {
+        cursor.current = next;
+        setPageCursor(next);
+        setListing(result);
+      }
     } catch {
       if (live.current && ticket === sequence.current) {
         setListing(null);
@@ -58,17 +66,33 @@ export default function EventCommunicationBatches({ eventId, draft, filters, his
     setBusy(true);
     setMessage('');
     try {
+      let resultMessage: string;
       if (action === 'prepare' && draft && filters) {
         const payload = { draftId: draft.id, draftRevision: draft.revision,
           filters: { audience: 'CONFIRMED_REGISTRATIONS', categoryIds: [...filters.categoryIds].sort(), payment: filters.payment, filterMode: filters.filterMode } };
         const body = JSON.stringify(payload);
         if (requestKey.current?.body !== body) requestKey.current = { body, id: communicationDraftId() };
-        await api(endpoint, { method: 'POST', body: JSON.stringify({ ...payload, id: requestKey.current.id }) });
+        const result = await api<Batch>(endpoint, { method: 'POST', body: JSON.stringify({ ...payload, id: requestKey.current.id }) });
+        if (result.status === 'CANCELLED') {
+          if (requestKey.current?.id === result.id) requestKey.current = null;
+          resultMessage = 'Este lote foi cancelado. Prepare um novo lote para continuar.';
+        } else if (result.status === 'PREPARED') {
+          resultMessage = 'Lote preparado. Confira os destinatários elegíveis no histórico.';
+        } else {
+          resultMessage = 'Lote existente: ' + (statusLabels[result.status] ?? 'A conferir') + '. Consulte o histórico.';
+        }
       } else if (batch) {
-        await api(`${endpoint}/${encodeURIComponent(batch.id)}/${action}`, { method: 'POST' });
-      }
-      if (live.current) setMessage(action === 'prepare' ? 'Lote preparado. Confira os destinatários elegíveis no histórico.' :
-        action === 'cancel' ? 'Lote cancelado.' : 'Início autorizado. Acompanhe a entrega no histórico.');
+        const result = await api<Batch>(`${endpoint}/${encodeURIComponent(batch.id)}/${action}`, { method: 'POST' });
+        if (action === 'cancel' && result?.status === 'CANCELLED') {
+          if (requestKey.current?.id === batch.id) requestKey.current = null;
+          resultMessage = 'Lote cancelado.';
+        } else if (action === 'cancel') {
+          resultMessage = 'Cancelamento não confirmado. Consulte o histórico.';
+        } else {
+          resultMessage = 'Início autorizado. Acompanhe a entrega no histórico.';
+        }
+      } else return;
+      if (live.current) setMessage(resultMessage);
     } catch (error) {
       if (live.current) setMessage(error instanceof Error ? error.message : 'Resultado não confirmado. Consulte o histórico.');
     } finally {
@@ -89,7 +113,11 @@ export default function EventCommunicationBatches({ eventId, draft, filters, his
       <button type="button" disabled={busy} onClick={() => { setMessage(''); void reload(); }}>Atualizar histórico</button>
     </div>
     {message && <p role="status">{message}</p>}
-    {history && listing && !listing.batches.length && <p>Nenhum lote preparado neste evento.</p>}
+    {history && listing && !listing.batches.length && <p>Nenhum lote nesta página do histórico.</p>}
+    {history && listing && <div className={styles.actions} aria-label="Paginação do histórico">
+      {pageCursor && <button type="button" disabled={busy} onClick={() => void reload(null)}>Primeira página</button>}
+      {listing.nextCursor && <button type="button" disabled={busy} onClick={() => void reload(listing.nextCursor)}>Próxima página</button>}
+    </div>}
     {history && <ul className={styles.list}>{listing?.batches.map(batch => <li key={batch.id}>
       <strong>{statusLabels[batch.status] ?? 'A conferir'} · {batch.recipientCount} destinatários</strong>
       <span>{new Date(batch.createdAt).toLocaleString('pt-BR')} · Revisão {batch.draftRevision}</span>

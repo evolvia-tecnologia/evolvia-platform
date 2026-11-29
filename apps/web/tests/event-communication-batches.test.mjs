@@ -31,6 +31,7 @@ test('prepara só a versão conferida e reutiliza a chave após resposta perdida
     if (!options) return { batches: [], sendingAvailable: false };
     requests.push({ path, body: JSON.parse(options.body) });
     if (requests.length === 1) throw Error('Resposta indisponível');
+    return { id: requests[0].body.id, status: 'PREPARED' };
   });
   const props = { eventId: 'evento-A', draft: { id: 'draft', revision: 3, subject: 'Aviso' },
     filters: { categoryIds: ['b','a'], payment: 'PAID', filterMode: 'OR' } };
@@ -98,4 +99,62 @@ test('histórico detalha resultados distintos sem oferecer novo envio', async t 
   assert.match(details, /Falhas: 1/);
   assert.match(details, /Cancelados: 2/);
   assert.equal(item.findAllByType('button').length, 0);
+});
+
+test('cancelamento confirmado libera nova chave compartilhada; resultado incerto preserva a chave', async t => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const previous = globalThis.window;
+  globalThis.window = { confirm: () => true };
+  t.after(() => { if (previous === undefined) delete globalThis.window; else globalThis.window = previous; });
+  const requests = [];
+  const sharedRequestKey = { current: null };
+  let batch = null, loseCancel = true;
+  const Component = loadPanel(async (path, options) => {
+    if (!options) return { batches: batch ? [batch] : [], sendingAvailable: false };
+    if (path.endsWith('/cancel')) {
+      if (loseCancel) throw Error('Resposta perdida');
+      batch = { ...batch, status: 'CANCELLED' };
+      return batch;
+    }
+    const payload = JSON.parse(options.body);
+    requests.push(payload.id);
+    batch = { ...payload, recipientCount: 1, receivedCount: 0, status: 'PREPARED', createdAt: '2026-11-24T00:00:00Z' };
+    return batch;
+  });
+  const props = { eventId: 'evento-A', draft: { id: 'draft', revision: 1, subject: 'Aviso' },
+    filters: { categoryIds: [], payment: 'ALL', filterMode: 'AND' }, sharedRequestKey };
+  let prepare, history;
+  await act(async () => { prepare = renderer.create(React.createElement(Component, props)); });
+  await act(async () => prepare.root.findAllByType('button').find(b => b.children.includes('Preparar lote')).props.onClick());
+  await act(async () => { history = renderer.create(React.createElement(Component, { ...props, history: true })); });
+  t.after(() => act(async () => { prepare.unmount(); history.unmount(); }));
+  const cancel = () => history.root.findAllByType('button').find(b => b.children.includes('Cancelar lote'));
+  await act(async () => cancel().props.onClick());
+  assert.equal(sharedRequestKey.current.id, requests[0]);
+  loseCancel = false;
+  await act(async () => cancel().props.onClick());
+  assert.equal(sharedRequestKey.current, null);
+  await act(async () => prepare.root.findAllByType('button').find(b => b.children.includes('Preparar lote')).props.onClick());
+  assert.equal(requests.length, 2);
+  assert.notEqual(requests[0], requests[1]);
+});
+
+test('histórico navega para lotes antigos e retorna à primeira página', async t => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const calls = [];
+  const first = { id: 'novo', draftRevision: 1, recipientCount: 1, receivedCount: 0, status: 'PREPARED', createdAt: '2026-11-24T00:00:00Z' };
+  const Component = loadPanel(async path => {
+    calls.push(path);
+    return path.includes('?cursor=') ? { batches: [{ ...first, id: 'antigo', recipientCount: 7 }], sendingAvailable: false, nextCursor: null }
+      : { batches: [first], sendingAvailable: false, nextCursor: 'novo' };
+  });
+  let tree;
+  await act(async () => { tree = renderer.create(React.createElement(Component, { eventId: 'evento-A', history: true })); });
+  t.after(() => act(async () => tree.unmount()));
+  const button = name => tree.root.findAllByType('button').find(b => b.children.includes(name));
+  await act(async () => button('Próxima página').props.onClick());
+  assert.match(tree.root.findByType('strong').children.join(''), /7 destinatários/);
+  await act(async () => button('Primeira página').props.onClick());
+  assert.match(tree.root.findByType('strong').children.join(''), /1 destinatários/);
+  assert.deepEqual(calls, ['/events/evento-A/communication/batches', '/events/evento-A/communication/batches?cursor=novo', '/events/evento-A/communication/batches']);
 });

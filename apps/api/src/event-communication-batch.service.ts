@@ -58,14 +58,25 @@ export class EventCommunicationBatchService {
     return summary;
   }
 
-  async list(userId: string, eventId: string) {
+  async list(userId: string, eventId: string, cursor?: string) {
     const scope = await this.scope(userId, eventId);
-    const batches = await this.prisma.eventCommunicationBatch.findMany({ where: scope,
+    if (cursor !== undefined) {
+      if (typeof cursor !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[47][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/iu.test(cursor)) {
+        throw new BadRequestException('Cursor de histórico inválido.');
+      }
+      cursor = cursor.toLowerCase();
+      const anchor = await this.prisma.eventCommunicationBatch.findFirst({ where: { ...scope, id: cursor }, select: { id: true } });
+      if (!anchor) throw new NotFoundException('Página de histórico não encontrada.');
+    }
+    const page = await this.prisma.eventCommunicationBatch.findMany({ where: scope,
       select: { id: true, draftId: true, draftRevision: true, recipientCount: true, status: true, createdAt: true },
-      orderBy: { createdAt: 'desc' }, take: 100 });
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 101,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
+    const batches = page.slice(0, 100);
+    const nextCursor = page.length > 100 ? batches[batches.length - 1].id : null;
     const config = bulkDeliveryConfig();
     const sendingAvailable = config?.eventId === eventId && config.organizationId === scope.organizationId;
-    return { sendingAvailable, batches: await this.summaries(scope, batches, this.prisma, sendingAvailable) };
+    return { sendingAvailable, batches: await this.summaries(scope, batches, this.prisma, sendingAvailable), nextCursor };
   }
 
   async cancel(userId: string, eventId: string, batchId: string) {

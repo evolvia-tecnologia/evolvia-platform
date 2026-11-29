@@ -101,4 +101,20 @@ test('G6.8 PG: lote PREPARED durável, criptografado e idempotente sem envio nem
   assert.equal(await prisma.eventCommunicationBatch.count({ where: { eventId: event.id } }), 2);
   assert.equal(await prisma.eventCommunicationRecipient.count({ where: { batchId: replacementId, status: 'PENDING' } }), 2);
   assert.equal(await prisma.eventCommunicationRecipient.count({ where: { batchId, status: 'CANCELLED' } }), 2);
+  const template = await prisma.eventCommunicationBatch.findUniqueOrThrow({ where: { id: replacementId } });
+  const ids = Array.from({ length: 101 }, () => randomUUID());
+  // Tie timestamps deliberately: the UUID is the stable secondary ordering key.
+  await prisma.eventCommunicationBatch.createMany({ data: ids.map(id => ({
+    ...template, id, createdAt: new Date('2026-01-01T00:00:00Z'), recipientCount: 0,
+  })) });
+  const firstPage = await service.list(owner.id, event.id);
+  assert.equal(firstPage.batches.length, 100);
+  assert.ok(firstPage.nextCursor);
+  const secondPage = await service.list(owner.id, event.id, firstPage.nextCursor);
+  assert.equal(secondPage.batches.length, 3);
+  assert.equal(secondPage.nextCursor, null);
+  assert.equal(new Set([...firstPage.batches, ...secondPage.batches].map(row => row.id)).size, 103);
+  await assert.rejects(service.list(owner.id, event.id, randomUUID()), error => error.getStatus?.() === 404);
+  await assert.rejects(service.list(owner.id, event.id, 'invalid'), error => error.getStatus?.() === 400);
+  await assert.rejects(service.list('unknown-user', event.id, firstPage.nextCursor));
 });

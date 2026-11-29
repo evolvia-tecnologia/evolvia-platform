@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, getToken } from '../lib/api';
 import { communicationDraftId } from '../lib/event-communication-draft';
 import EventCommunicationAudience from './event-communication-audience';
-import EventCommunicationBatches from './event-communication-batches';
+import EventCommunicationBatches, { type BatchRequestKey } from './event-communication-batches';
 import PublicationRichTextField from './publication-rich-text-field';
 import styles from './event-communication.module.css';
 
@@ -28,6 +28,7 @@ function ScopedCommunication({ eventId }: { eventId: string }) {
   const [tab, setTab] = useState<Tab>('write');
   const current = useRef(false);
   const operation = useRef(false);
+  const batchRequestKey = useRef<BatchRequestKey>(null);
   const endpoint = `/events/${eventId}/communication/drafts`;
 
   useEffect(() => {
@@ -128,8 +129,8 @@ function ScopedCommunication({ eventId }: { eventId: string }) {
     {/* Mantém a prévia montada ao trocar de aba para não perder filtros/seleção. */}
     <div hidden={!showAudience}>
       <EventCommunicationAudience eventId={eventId} renderBatches={filters => <EventCommunicationBatches eventId={eventId}
-        draft={ready && !busy && !dirty && draft?.revision ? draft : null} filters={filters} />} />
+        draft={ready && !busy && !dirty && draft?.revision ? draft : null} filters={filters} sharedRequestKey={batchRequestKey} />} />
     </div>
-    {tab === 'history' && <EventCommunicationBatches eventId={eventId} draft={null} filters={null} history />}
+    {tab === 'history' && <EventCommunicationBatches eventId={eventId} draft={null} filters={null} history sharedRequestKey={batchRequestKey} />}
   </main>;
 }

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { EventCommunicationDispatchService } from './event-communication-dispatch.service';
 import { AuthGuard, AuthenticatedRequest } from './auth.guard';
 import { EventCommunicationBatchService } from './event-communication-batch.service';
@@ -9,8 +9,8 @@ export class EventCommunicationBatchController {
   constructor(private readonly batches: EventCommunicationBatchService, private readonly dispatcher: EventCommunicationDispatchService) {}
 
   @Get()
-  list(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string) {
-    return this.batches.list(request.user!.id, eventId);
+  list(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string, @Query('cursor') cursor?: string) {
+    return this.batches.list(request.user!.id, eventId, cursor);
   }
 
   @Post(':batchId/start')
