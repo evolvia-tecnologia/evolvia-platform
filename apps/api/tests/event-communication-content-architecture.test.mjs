@@ -20,13 +20,18 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const fonte = readFileSync(new URL('../src/event-communication-content.ts', import.meta.url), 'utf8');
+const ler = (nome) => readFileSync(new URL(`../src/${nome}`, import.meta.url), 'utf8');
+const fonte = ler('event-communication-content.ts');
+const PUROS = ['event-communication-content.ts', 'event-communication-progress.ts'];
 
-test('o conversor nao importa nada, e por isso roda sem node_modules', () => {
-  const imports = [...fonte.matchAll(/^\s*import\b[^\n]*/gmu)].map((m) => m[0].trim());
-  assert.deepEqual(imports, [], `o conversor passou a importar: ${imports.join(' | ')}`);
-  assert.doesNotMatch(fonte, /\brequire\s*\(/u, 'require() tornaria o modulo nao-puro');
-  assert.doesNotMatch(fonte, /\bfrom\s+['"]/u, 'reexport tambem cria dependencia');
+test('os modulos puros de G6.8 nao importam nada, e por isso rodam sem node_modules', () => {
+  for (const nome of PUROS) {
+    const texto = ler(nome);
+    const imports = [...texto.matchAll(/^\s*import\b[^\n]*/gmu)].map((m) => m[0].trim());
+    assert.deepEqual(imports, [], `${nome} passou a importar: ${imports.join(' | ')}`);
+    assert.doesNotMatch(texto, /\brequire\s*\(/u, `require() em ${nome} tornaria o modulo nao-puro`);
+    assert.doesNotMatch(texto, /\bfrom\s+['"]/u, `reexport em ${nome} tambem cria dependencia`);
+  }
 });
 
 test('os conjuntos fechados seguem espelhando publication-text-style.ts', () => {
