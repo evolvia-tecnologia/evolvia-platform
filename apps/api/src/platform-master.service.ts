@@ -288,10 +288,11 @@ export class PlatformMasterService {
   private async janelaDeInscricao(userId: string, pedido: AbrirInscricaoMasterDto, origem: string, etapa: string) {
     const config = configuracaoWebAuthn();
     const ambiente = process.env.EVOLVIA_AMBIENTE;
+    const basePublica = process.env.EVOLVIA_PUBLIC_BASE_URL?.replace(/\/+$/, '');
     const homologacao = ambiente === 'homologacao' && config.origin === 'https://homologacao.evolviatecnologia.com'
-      && config.rpID === 'homologacao.evolviatecnologia.com' && process.env.EVOLVIA_PUBLIC_BASE_URL === config.origin;
+      && config.rpID === 'homologacao.evolviatecnologia.com' && basePublica === config.origin;
     const ci = ambiente === 'ci' && process.env.EVOLVIA_CI_MODE === '1' && config.origin === 'http://localhost:3000'
-      && config.rpID === 'localhost' && process.env.EVOLVIA_PUBLIC_BASE_URL === 'http://127.0.0.1:3000';
+      && config.rpID === 'localhost' && basePublica === 'http://127.0.0.1:3000';
     if (!homologacao && !ci) throw new NotFoundException();
     const identidade = await this.exigirIdentidade(userId);
     if (identidade.status !== 'ACTIVE') throw new NotFoundException();
@@ -369,9 +370,9 @@ export class PlatformMasterService {
           throw new UnauthorizedException();
         }
         const consumida = await tx.$executeRaw`UPDATE "PlatformMasterEnrollmentWindow"
-          SET "consumedAt" = clock_timestamp(), "challengeHash" = NULL
+          SET "consumedAt" = timezone('utc', clock_timestamp()), "challengeHash" = NULL
           WHERE id = ${janela.id} AND "identityId" = ${janela.identityId} AND "challengeHash" = ${challengeHash}
-            AND "consumedAt" IS NULL AND "revokedAt" IS NULL AND "expiresAt" > clock_timestamp()`;
+            AND "consumedAt" IS NULL AND "revokedAt" IS NULL AND "expiresAt" > timezone('utc', clock_timestamp())`;
         if (consumida !== 1) throw new UnauthorizedException();
         await tx.platformWebAuthnCredential.create({ data: this.repositorio.dadosDaCredencial({
           identityId: janela.identityId, rotulo: 'Chave de segurança', ...verificado,

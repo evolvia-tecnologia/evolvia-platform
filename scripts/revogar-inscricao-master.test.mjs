@@ -112,9 +112,9 @@ test('revoga por UPDATE, nunca por DELETE, e so o que esta ABERTO', () => {
   const s = sql();
   assert.ok(!s.includes('DELETE FROM'), 'DELETE perderia a auditoria da janela');
   const alvo = s.slice(s.indexOf('UPDATE "PlatformMasterEnrollmentWindow"'), s.indexOf('GET DIAGNOSTICS'));
-  assert.ok(alvo.includes('"revokedAt" = now()'));
+  assert.ok(alvo.includes("\"revokedAt\" = timezone('utc', now())"));
   assert.ok(alvo.includes('"challengeHash" = NULL'), 'desafio gravado sem uso continuaria na linha');
-  for (const condicao of ['"consumedAt" IS NULL', '"revokedAt" IS NULL', '"expiresAt" > now()']) {
+  for (const condicao of ['"consumedAt" IS NULL', '"revokedAt" IS NULL', "\"expiresAt\" > timezone('utc', now())"]) {
     assert.ok(alvo.includes(condicao), `o UPDATE alcanca linha que nao devia: falta ${condicao}`);
   }
 });

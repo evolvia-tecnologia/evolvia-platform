@@ -250,11 +250,11 @@ BEGIN
   -- porque desafio gravado nao tem mais uso e e material a menos numa linha que
   -- permanece no banco.
   UPDATE "PlatformMasterEnrollmentWindow"
-     SET "revokedAt" = now(), "challengeHash" = NULL
+     SET "revokedAt" = timezone('utc', now()), "challengeHash" = NULL
    WHERE "identityId" = ident_id
      AND "consumedAt" IS NULL
      AND "revokedAt" IS NULL
-     AND "expiresAt" > now();
+     AND "expiresAt" > timezone('utc', now());
   GET DIAGNOSTICS revogadas = ROW_COUNT;
 
   -- Zero linhas afetadas NAO pode sair como sucesso. O operador que revoga

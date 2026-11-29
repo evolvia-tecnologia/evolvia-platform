@@ -310,7 +310,7 @@ export function montarSql(pedido) {
   -- Invalida as sessoes anteriores. UPDATE e nao DELETE: lerSessao honra
   -- revokedAt, e a sessao invalidada continua auditavel.
   UPDATE "PlatformMasterSession"
-     SET "revokedAt" = now()
+     SET "revokedAt" = timezone('utc', now())
    WHERE "identityId" = ident_id AND "revokedAt" IS NULL;
 `
     : '';
@@ -369,7 +369,7 @@ BEGIN
   -- execucoes deixariam dois segredos validos simultaneos.
   SELECT w."expiresAt" INTO janela_vence
     FROM "PlatformMasterEnrollmentWindow" w
-   WHERE w."identityId" = ident_id AND w."consumedAt" IS NULL AND w."revokedAt" IS NULL AND w."expiresAt" > now()
+   WHERE w."identityId" = ident_id AND w."consumedAt" IS NULL AND w."revokedAt" IS NULL AND w."expiresAt" > timezone('utc', now())
    ORDER BY w."expiresAt" DESC
    LIMIT 1;
   IF janela_vence IS NOT NULL THEN
@@ -387,7 +387,7 @@ ${revogacao}
     ("id", "identityId", "secretDigest", "purpose", "openedByNote", "correlationId", "expiresAt")
   VALUES
     (${texto(pedido.janelaId ?? idEstiloCuid())}, ident_id, ${texto(digest)}, ${texto(finalidade)}::"PlatformEnrollmentPurpose",
-     ${texto(nota)}, ${texto(correlacao)}, now() + interval '${minutos} minutes');
+     ${texto(nota)}, ${texto(correlacao)}, timezone('utc', now()) + interval '${minutos} minutes');
 
   -- A trilha, por ultimo. Se ela falhar, o bloco cai e nada aconteceu.
   INSERT INTO "PlatformAuditLog"

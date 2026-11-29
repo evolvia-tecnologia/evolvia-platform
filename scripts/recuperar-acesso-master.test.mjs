@@ -145,7 +145,7 @@ test('bootstrap NAO revoga nada; recuperacao revoga credencial e invalida sessao
   const boot = montarSql({ ...base(), segredo: SEGREDO });
   assert.ok(!boot.includes('DELETE FROM "PlatformWebAuthnCredential"'),
     'bootstrap apagando credencial destruiria a chave de quem ja tem uma');
-  assert.ok(!boot.includes('"revokedAt" = now()'), 'bootstrap nao encerra sessao de ninguem');
+  assert.ok(!boot.includes("\"revokedAt\" = timezone('utc', now())"), 'bootstrap nao encerra sessao de ninguem');
 
   const rec = montarSql({
     ...base({ finalidade: 'RECOVERY', confirmouBootstrap: false, confirmouRecuperacao: true }),
@@ -153,7 +153,7 @@ test('bootstrap NAO revoga nada; recuperacao revoga credencial e invalida sessao
   });
   assert.ok(rec.includes('DELETE FROM "PlatformWebAuthnCredential" WHERE "identityId" = ident_id;'),
     'o autenticador perdido continuaria valendo');
-  assert.ok(rec.includes('UPDATE "PlatformMasterSession"') && rec.includes('"revokedAt" = now()'),
+  assert.ok(rec.includes('UPDATE "PlatformMasterSession"') && rec.includes("\"revokedAt\" = timezone('utc', now())"),
     'uma sessao aberta sobreviveria a recuperacao');
   assert.ok(!rec.includes('DELETE FROM "PlatformMasterSession"'),
     'apagar a sessao em vez de revogar perderia a auditoria dela');
@@ -189,7 +189,7 @@ test('o bloco guarda titularidade, identidade suspensa e repeticao', () => {
   assert.ok(sql.includes('nao transfere titularidade'), 'sem a guarda de identidade x e-mail');
   assert.ok(sql.includes("ident_status <> 'ACTIVE'"),
     'identidade suspensa receberia acesso de volta por via indireta');
-  assert.ok(sql.includes('"consumedAt" IS NULL') && sql.includes('"expiresAt" > now()'),
+  assert.ok(sql.includes('"consumedAt" IS NULL') && sql.includes("\"expiresAt\" > timezone('utc', now())"),
     'sem a guarda de repeticao, duas execucoes deixariam dois segredos validos');
   assert.ok(sql.includes('"pendingChallenge" = NULL'),
     'um desafio pendente sobreviveria a revogacao');
@@ -307,7 +307,7 @@ test('a guarda olha so janela ABERTA, para nao travar o titular por historico', 
   // alguem apagar registro a mao — e o sentido da janela curta e poder repetir.
   const { boot } = sqlDasDuasFinalidades();
   const guarda = boot.slice(boot.indexOf('SELECT w."expiresAt" INTO janela_vence'), boot.indexOf(GUARDA_DE_JANELA_UNICA));
-  for (const condicao of ['"consumedAt" IS NULL', '"revokedAt" IS NULL', '"expiresAt" > now()']) {
+  for (const condicao of ['"consumedAt" IS NULL', '"revokedAt" IS NULL', "\"expiresAt\" > timezone('utc', now())"]) {
     assert.ok(guarda.includes(condicao), `a guarda ignora ${condicao} e travaria por historico`);
   }
 });
