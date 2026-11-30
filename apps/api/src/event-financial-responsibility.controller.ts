@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Put, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Header, Param, Put, Req, UseGuards } from '@nestjs/common';
 import { prepareFiscalAdapterPreview } from './nfse-adapter-preview';
 import type { FiscalSetup } from './nfse-draft-policy';
 import { AuthGuard, AuthenticatedRequest } from './auth.guard';
@@ -25,6 +25,12 @@ export class EventFinancialResponsibilityController {
   @Get('receipts/:receiptId/nfse-sandbox/preparation')
   sandboxPreparation(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string, @Param('receiptId') receiptId: string) {
     return this.responsibility.sandboxPreparation(request.user!.id, eventId, receiptId);
+  }
+
+  @Get('receipts/:receiptId/nfse-sandbox/emission')
+  @Header('Cache-Control', 'private, no-store')
+  sandboxEmissionStatus(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string, @Param('receiptId') receiptId: string) {
+    return this.responsibility.sandboxEmissionStatus(request.user!.id, eventId, receiptId);
   }
 
   @Put('receipts/:receiptId/nfse-sandbox/preparation')

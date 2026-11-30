@@ -392,3 +392,49 @@ test('resposta tardia e falha de consulta concorrente não sobrescrevem concilia
   await assert.rejects(executeFiscalEmission(db, scope, [late]), error => error.getStatus?.() === 409);
   assert.equal(sends, 1);
 });
+
+test('consulta HTTP de estado fiscal é somente leitura, minimizada e restrita ao OWNER ativo', async t => {
+  const { db, org, owner, outsider, receipt, setup, token, send, url } = await fiscalFixture(t);
+  const { authorizeFiscalEmission, claimFiscalEmission } = await import('../dist/nfse-emission-store.js');
+  const config = { EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas', EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
+    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode };
+  for (const [key, value] of Object.entries(config)) {
+    const previous = process.env[key]; process.env[key] = value;
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
+  const statusUrl = url.replace(/nfse-draft$/, 'nfse-sandbox/emission');
+  const get = (auth, target = statusUrl) => fetch(target, { headers: auth ? { authorization: 'Bearer ' + auth } : {} });
+  assert.equal((await get(null)).status, 401);
+  assert.equal((await get(token)).status, 404);
+  const draft = await (await send(token, setup)).json();
+  assert.equal((await get(outsider.token)).status, 404);
+  assert.equal((await get(token, statusUrl.replace(receipt.eventId, 'other-event'))).status, 404);
+  const before = await get(token);
+  assert.equal(before.status, 200);
+  assert.match(before.headers.get('cache-control'), /no-store/);
+  assert.deepEqual(await before.json(), { environment: 'SANDBOX', state: 'NOT_AUTHORIZED', prepared: false,
+    attempts: 0, lastTransitionAt: null, recoveryRequired: false, documentIssuanceAvailable: false });
+  assert.equal((await fetch(url.replace(/nfse-draft$/, 'nfse-sandbox/preparation'), {
+    method: 'PUT', headers: { authorization: 'Bearer ' + token },
+  })).status, 200);
+  const scope = { userId: owner.id, eventId: receipt.eventId, receiptId: receipt.id };
+  await authorizeFiscalEmission(db, scope, { confirmation: 'EMITIR_NFSE', environment: 'SANDBOX',
+    provider: 'enotas', idempotencyKey: draft.idempotencyKey });
+  const authorized = await (await get(token)).json();
+  assert.equal(authorized.state, 'AUTHORIZED');
+  assert.equal(authorized.prepared, true);
+  assert.equal(authorized.documentIssuanceAvailable, false);
+  assert.equal('idempotencyKey' in authorized, false);
+  assert.equal('authorizedByUserId' in authorized, false);
+  assert.equal('providerReference' in authorized, false);
+  await claimFiscalEmission(db, scope);
+  await db.fiscalInvoiceEmission.update({ where: { receiptId: receipt.id }, data: { claimUntil: new Date(0) } });
+  const expired = await (await get(token)).json();
+  assert.equal(expired.state, 'SENDING');
+  assert.equal(expired.recoveryRequired, true);
+  assert.equal(expired.attempts, 1);
+  assert.equal((await db.fiscalInvoiceEmission.findUniqueOrThrow({ where: { receiptId: receipt.id } })).state, 'SENDING');
+  assert.equal(await db.auditLog.count({ where: { entityId: receipt.id, action: 'nfse.emission_claim_expired' } }), 0);
+  await db.organization.update({ where: { id: org.id }, data: { status: 'SUSPENDED' } });
+  assert.equal((await get(token)).status, 404);
+});
