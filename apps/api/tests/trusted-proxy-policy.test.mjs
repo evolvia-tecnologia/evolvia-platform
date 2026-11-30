@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { configureTrustedProxy, trustedProxyPolicy } from '../dist/trusted-proxy-policy.js';
+import { configureTrustedProxy, trustedProxyPolicy, masterRateLimitOrigin } from '../dist/trusted-proxy-policy.js';
 
 test('por padrão nenhum peer é confiável; configuração inválida falha fechada', () => {
   for (const raw of [undefined, '', '  ']) {
@@ -45,4 +45,14 @@ test('Nest/Express real ignora cabeçalhos de peer não confiável e só aceita 
       await app.close();
     }
   }
+});
+
+test('origem Master normaliza IPs equivalentes sem confiar em texto arbitrário', () => {
+  assert.equal(masterRateLimitOrigin('::ffff:192.0.2.1', undefined), '192.0.2.1');
+  assert.equal(masterRateLimitOrigin('::ffff:c000:201', undefined), '192.0.2.1');
+  assert.equal(masterRateLimitOrigin('2001:0db8:0:0:0:0:0:1', undefined), '2001:db8::1');
+  assert.equal(masterRateLimitOrigin(undefined, '192.0.2.1'), '192.0.2.1');
+  assert.equal(masterRateLimitOrigin('forged, 192.0.2.1', '192.0.2.2'), 'unknown');
+  assert.equal(masterRateLimitOrigin(undefined, undefined), 'unknown');
+  assert.notEqual(masterRateLimitOrigin('192.0.2.1', undefined), masterRateLimitOrigin('192.0.2.2', undefined));
 });

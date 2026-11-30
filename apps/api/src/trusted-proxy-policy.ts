@@ -36,3 +36,9 @@ export function trustedProxyPolicy(raw: string | undefined): (address: string, h
 export function configureTrustedProxy(app: Pick<NestExpressApplication, 'set'>, raw: string | undefined): void {
   app.set('trust proxy', trustedProxyPolicy(raw));
 }
+
+/** Only the already resolved Express IP (or socket fallback) is used. Invalid
+ * values share a single restrictive bucket; never hash arbitrary header text. */
+export function masterRateLimitOrigin(ip: string | undefined, socketIp: string | undefined): string {
+  return canonicalIp(ip ?? socketIp ?? '') ?? 'unknown';
+}
