@@ -89,6 +89,10 @@ export class OperatorCapabilityService {
       // interface tem de poder dizer isso em vez de insinuar o contrário.
       escopado: contexto.capacidadesDoEvento.includes(CODIGO_ESCOPO_OPERADOR),
       papel: contexto.papel,
+      // Identidade mínima do evento, para o shell restrito do operador não
+      // depender de `GET /event-wizard/:id`, que responde 403 a ele. Dois
+      // textos, por lista branca — ver `operator-event-identity.ts`.
+      evento: contexto.evento,
       // Mesma forma que o catálogo do organizador, filtrada: os rótulos em
       // português vivem na web, em um lugar só.
       acoes: catalogoParaInterface().filter((entrada) => permitidas.has(entrada.acao)),
