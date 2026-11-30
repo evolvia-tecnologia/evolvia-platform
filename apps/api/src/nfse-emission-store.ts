@@ -172,6 +172,9 @@ export async function executeFiscalEmission(db: Db, scope: Scope, registry: read
   const transport = selectTransport(registry, provider);
   const started = performance.now();
   const claim = await claimFiscalEmission(db, scope);
+  if (claim.provider !== transport.provider || claim.environment !== transport.environment) {
+    return finishClaim(db, scope, claim, { kind: 'failed_before_transport', reason: 'provider_changed' });
+  }
   const window = emissionWindow({ elapsedMs: Math.ceil(performance.now() - started),
     budgetMs: LEASE_MS, commitMarginMs: COMMIT_MARGIN_MS, transportMs: TRANSPORT_TIMEOUT_MS });
   if (!window.mayStart || !claim.claimUntil || claim.claimUntil.getTime() - Date.now() < TRANSPORT_TIMEOUT_MS + COMMIT_MARGIN_MS) {
@@ -210,7 +213,15 @@ export async function reconcileFiscalEmission(db: Db, scope: Scope, registry: re
   const row = snapshot.row;
   let answer;
   try { answer = await snapshot.transport.inquire(row.idempotencyKey, { timeoutMs: TRANSPORT_TIMEOUT_MS }); }
-  catch { return row; }
+  catch {
+    // Another worker may have reconciled the row while this inquiry failed.
+    // Recheck authorization and return the canonical current state, not a stale
+    // snapshot from before the external call.
+    return db.$transaction(async tx => {
+      await lockRecoveryScope(tx, scope);
+      return tx.fiscalInvoiceEmission.findUniqueOrThrow({ where: { receiptId: row.receiptId } });
+    });
+  }
   return db.$transaction(async tx => {
     const eligible = await lockRecoveryScope(tx, scope);
     const at = await clock(tx);

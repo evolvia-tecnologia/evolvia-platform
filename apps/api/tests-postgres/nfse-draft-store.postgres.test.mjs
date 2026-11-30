@@ -345,3 +345,50 @@ test('orquestração fiscal interna mantém claim durável, concilia por chave e
   assert.equal(await db.auditLog.count({ where: { entityId: receipt.id, action: 'nfse.emission_reconciled' } }), 1);
   assert.equal(await db.auditLog.count({ where: { entityId: receipt.id, action: 'nfse.emission_transport_result' } }), 1);
 });
+
+test('resposta tardia e falha de consulta concorrente não sobrescrevem conciliação fiscal', async t => {
+  const { db, org, owner, receipt, setup, token, send, url } = await fiscalFixture(t);
+  const { authorizeFiscalEmission, executeFiscalEmission, expireFiscalEmissionClaim, reconcileFiscalEmission } =
+    await import('../dist/nfse-emission-store.js');
+  const config = { EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas', EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
+    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode };
+  for (const [key, value] of Object.entries(config)) {
+    const previous = process.env[key]; process.env[key] = value;
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
+  const scope = { userId: owner.id, eventId: receipt.eventId, receiptId: receipt.id };
+  const draft = await (await send(token, setup)).json();
+  assert.equal((await fetch(url.replace(/nfse-draft$/, 'nfse-sandbox/preparation'), {
+    method: 'PUT', headers: { authorization: 'Bearer ' + token },
+  })).status, 200);
+  await authorizeFiscalEmission(db, scope, { confirmation: 'EMITIR_NFSE', environment: 'SANDBOX',
+    provider: 'enotas', idempotencyKey: draft.idempotencyKey });
+  let sends = 0, recovered, reconciled, failedInquiry;
+  const success = { provider: 'enotas', environment: 'SANDBOX',
+    async send() { throw new Error('unexpected send'); },
+    async inquire() { return { finding: 'ISSUED', providerReference: 'sandbox-canonical' }; },
+  };
+  const failingInquiry = { ...success, async inquire() {
+    reconciled = await reconcileFiscalEmission(db, scope, [success]);
+    throw new Error('upstream-inquiry-failed');
+  } };
+  const late = { ...success, async send() {
+    sends++;
+    await db.fiscalInvoiceEmission.update({ where: { receiptId: receipt.id }, data: { claimUntil: new Date(0) } });
+    recovered = await expireFiscalEmissionClaim(db, scope);
+    failedInquiry = await reconcileFiscalEmission(db, scope, [failingInquiry]);
+    return { outcome: 'accepted', providerReference: 'sandbox-late' };
+  } };
+  const result = await executeFiscalEmission(db, scope, [late]);
+  assert.equal(sends, 1);
+  assert.equal(recovered?.state, 'UNKNOWN');
+  assert.equal(reconciled?.state, 'ISSUED');
+  assert.equal(failedInquiry?.state, 'ISSUED');
+  assert.equal(result.state, 'ISSUED');
+  assert.equal(result.providerReference, 'sandbox-canonical');
+  assert.equal(result.version, reconciled.version);
+  assert.equal(await db.auditLog.count({ where: { entityId: receipt.id, action: 'nfse.emission_transport_result' } }), 0);
+  assert.equal(await db.auditLog.count({ where: { entityId: receipt.id, action: 'nfse.emission_reconciled' } }), 1);
+  await assert.rejects(executeFiscalEmission(db, scope, [late]), error => error.getStatus?.() === 409);
+  assert.equal(sends, 1);
+});
