@@ -1,6 +1,7 @@
 import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
 import type { Prisma, PrismaClient } from '@prisma/client';
-import { authorizeEmission, decideRetry, decideTransition, expiredClaim, type EmissionState } from './nfse-emission-engine';
+import { authorizeEmission, decideRetry, decideTransition, emissionWindow, expiredClaim, type EmissionEvent, type EmissionState } from './nfse-emission-engine';
+import { translateInquiry, translateTransportAnswer, type FiscalTransport } from './nfse-emission-transport';
 import { lockEligibleFiscalDraft } from './nfse-sandbox-preparation';
 
 type Db = Pick<PrismaClient, '$transaction'>;
@@ -83,16 +84,7 @@ export function claimFiscalEmission(db: Db, scope: Scope) {
  * require a still-paid receipt because an external send may already exist. */
 export function expireFiscalEmissionClaim(db: Db, scope: Scope) {
   return db.$transaction(async tx => {
-    const [eligible] = await tx.$queryRaw<Array<{ organizationId: string }>>`
-      SELECT r."organizationId" FROM "FiscalReceiptDraft" d
-      JOIN "EventRegistrationPaymentReceipt" r ON r.id = d."receiptId" AND r."organizationId" = d."issuerId"
-      JOIN "Event" e ON e.id = r."eventId" AND e."organizationId" = r."organizationId"
-      JOIN "Organization" o ON o.id = r."organizationId"
-      JOIN "OrganizationMembership" m ON m."organizationId" = r."organizationId"
-      WHERE r.id = ${scope.receiptId} AND r."eventId" = ${scope.eventId} AND m."userId" = ${scope.userId}
-        AND o.status = 'ACTIVE' AND m.status = 'ACTIVE' AND m.role = 'OWNER'
-      FOR UPDATE OF d FOR SHARE OF r, e, o, m`;
-    if (!eligible) throw new ConflictException('Emissão fiscal indisponível.');
+    const eligible = await lockRecoveryScope(tx, scope);
     const row = await tx.fiscalInvoiceEmission.findUnique({ where: { receiptId: scope.receiptId } });
     if (!row) return null;
     const at = await clock(tx);
@@ -103,6 +95,139 @@ export function expireFiscalEmissionClaim(db: Db, scope: Scope) {
       data: { state: 'UNKNOWN', claimUntil: null, lastReason: expiry.reason, lastTransitionAt: at, version: { increment: 1 } } });
     if (changed.count !== 1) throw new ConflictException('Emissão fiscal em processamento.');
     await audit(tx, scope, eligible.organizationId, 'nfse.emission_claim_expired', 'UNKNOWN');
+    return tx.fiscalInvoiceEmission.findUniqueOrThrow({ where: { receiptId: row.receiptId } });
+  });
+}
+
+async function lockRecoveryScope(tx: Prisma.TransactionClient, scope: Scope) {
+    const [eligible] = await tx.$queryRaw<Array<{ organizationId: string }>>`
+      SELECT r."organizationId" FROM "FiscalReceiptDraft" d
+      JOIN "EventRegistrationPaymentReceipt" r ON r.id = d."receiptId" AND r."organizationId" = d."issuerId"
+      JOIN "Event" e ON e.id = r."eventId" AND e."organizationId" = r."organizationId"
+      JOIN "Organization" o ON o.id = r."organizationId"
+      JOIN "OrganizationMembership" m ON m."organizationId" = r."organizationId"
+      WHERE r.id = ${scope.receiptId} AND r."eventId" = ${scope.eventId} AND m."userId" = ${scope.userId}
+        AND o.status = 'ACTIVE' AND m.status = 'ACTIVE' AND m.role = 'OWNER'
+      FOR UPDATE OF d FOR SHARE OF r, e, o, m`;
+    if (!eligible) throw new ConflictException('Emissão fiscal indisponível.');
+  return eligible;
+}
+
+const TRANSPORT_TIMEOUT_MS = 5000;
+const COMMIT_MARGIN_MS = 2000;
+function validReference(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9_.:/-]{1,128}$/.test(value);
+}
+function safeTransportEvent(event: EmissionEvent): EmissionEvent {
+  if (event.kind === 'accepted') {
+    return validReference(event.providerReference) ? event : { kind: 'uncertain', reason: 'invalid_provider_reference' };
+  }
+  // Never persist an upstream error message or arbitrary provider content.
+  if (event.kind === 'rejected') return { kind: 'rejected', reason: 'provider_rejected' };
+  if (event.kind === 'uncertain') return { kind: 'uncertain', reason: 'transport_uncertain' };
+  return event;
+}
+function selectTransport(registry: readonly FiscalTransport[], provider: string) {
+  const matches = registry.filter(x => x.provider === provider && x.environment === 'SANDBOX'
+    && typeof x.send === 'function' && typeof x.inquire === 'function');
+  if (matches.length !== 1) throw new ServiceUnavailableException('Transporte fiscal de homologação indisponível.');
+  return matches[0];
+}
+type Claim = Awaited<ReturnType<typeof claimFiscalEmission>>;
+
+/** Persist a result of the exact committed claim. Even if the owner or payment
+ * changes while the provider is answering, preserve the result; it may already
+ * be a legal document. Not a user-facing mutation or callable HTTP command. */
+async function finishClaim(db: Db, scope: Scope, claim: Claim, event: EmissionEvent) {
+  return db.$transaction(async tx => {
+    const receipt = await tx.eventRegistrationPaymentReceipt.findFirst({ where: { id: scope.receiptId, eventId: scope.eventId },
+      select: { organizationId: true } });
+    if (!receipt || claim.receiptId !== scope.receiptId || claim.authorizedByUserId !== scope.userId) {
+      throw new ConflictException('Emissão fiscal indisponível.');
+    }
+    const at = await clock(tx);
+    const result = decideTransition('SENDING', safeTransportEvent(event));
+    if (!result.moved) throw new ConflictException('Resultado fiscal inválido.');
+    const transition = result.transition;
+    // A late answer must not overwrite a newer recovery/reconciliation.
+    const changed = await tx.fiscalInvoiceEmission.updateMany({
+      where: { receiptId: claim.receiptId, version: claim.version, state: 'SENDING',
+        idempotencyKey: claim.idempotencyKey, provider: claim.provider, environment: 'SANDBOX',
+        authorizedByUserId: scope.userId, claimUntil: { gte: at } },
+      data: { state: transition.to, claimUntil: null, lastTransitionAt: at, version: { increment: 1 },
+        providerReference: transition.providerReference ?? null, lastReason: transition.reason ?? null },
+    });
+    if (changed.count === 1) {
+      await audit(tx, scope, receipt.organizationId, 'nfse.emission_transport_result', transition.to);
+    }
+    return tx.fiscalInvoiceEmission.findUniqueOrThrow({ where: { receiptId: claim.receiptId } });
+  });
+}
+
+/** Internal orchestration only: no registry is wired to the application today.
+ * The selected adapter is a trusted server dependency, never a request value.
+ * A claim is committed BEFORE any network call. */
+export async function executeFiscalEmission(db: Db, scope: Scope, registry: readonly FiscalTransport[]) {
+  const provider = process.env.EVOLVIA_NFSE_SANDBOX_PROVIDER ?? '';
+  const transport = selectTransport(registry, provider);
+  const started = performance.now();
+  const claim = await claimFiscalEmission(db, scope);
+  const window = emissionWindow({ elapsedMs: Math.ceil(performance.now() - started),
+    budgetMs: LEASE_MS, commitMarginMs: COMMIT_MARGIN_MS, transportMs: TRANSPORT_TIMEOUT_MS });
+  if (!window.mayStart || !claim.claimUntil || claim.claimUntil.getTime() - Date.now() < TRANSPORT_TIMEOUT_MS + COMMIT_MARGIN_MS) {
+    return finishClaim(db, scope, claim, { kind: 'failed_before_transport', reason: 'window_closed' });
+  }
+  let event: EmissionEvent;
+  try {
+    const answer = await transport.send({ idempotencyKey: claim.idempotencyKey, version: claim.version }, { timeoutMs: TRANSPORT_TIMEOUT_MS });
+    event = translateTransportAnswer(answer);
+  } catch {
+    // A thrown error is never proof that the request did not leave.
+    event = { kind: 'uncertain', reason: 'transport_uncertain' };
+  }
+  return finishClaim(db, scope, claim, event);
+}
+
+/** Query only the stored key and provider, outside the DB transaction.
+ * UNKNOWN age comes from the DB. ABSENT cannot unlock a retry without a
+ * verified provider contract; keep UNKNOWN regardless of elapsed time. */
+export async function reconcileFiscalEmission(db: Db, scope: Scope, registry: readonly FiscalTransport[]) {
+  await expireFiscalEmissionClaim(db, scope);
+  const snapshot = await db.$transaction(async tx => {
+    const eligible = await lockRecoveryScope(tx, scope);
+    const row = await tx.fiscalInvoiceEmission.findUnique({ where: { receiptId: scope.receiptId } });
+    if (!row || row.state !== 'UNKNOWN') return { row, transport: null };
+    const draft = await tx.fiscalReceiptDraft.findUniqueOrThrow({ where: { receiptId: scope.receiptId } });
+    if (row.environment !== 'SANDBOX' || row.idempotencyKey !== draft.idempotencyKey ||
+        row.provider !== draft.sandboxProvider || process.env.EVOLVIA_NFSE_SANDBOX_PROVIDER !== row.provider ||
+        process.env.EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID !== eligible.organizationId ||
+        process.env.EVOLVIA_NFSE_SANDBOX_MUNICIPALITY !== draft.municipalityIbgeCode) {
+      throw new ServiceUnavailableException('Conciliação fiscal de homologação desabilitada.');
+    }
+    return { row, transport: selectTransport(registry, row.provider) };
+  });
+  if (!snapshot.row || !snapshot.transport) return snapshot.row;
+  const row = snapshot.row;
+  let answer;
+  try { answer = await snapshot.transport.inquire(row.idempotencyKey, { timeoutMs: TRANSPORT_TIMEOUT_MS }); }
+  catch { return row; }
+  return db.$transaction(async tx => {
+    const eligible = await lockRecoveryScope(tx, scope);
+    const at = await clock(tx);
+    const event = translateInquiry(answer, { unknownForMs: Math.max(0, at.getTime() - row.lastTransitionAt.getTime()) });
+    if (event?.kind !== 'reconciled' || event.finding === 'ABSENT' ||
+        (event.finding === 'ISSUED' && !validReference(event.providerReference))) {
+      return tx.fiscalInvoiceEmission.findUniqueOrThrow({ where: { receiptId: row.receiptId } });
+    }
+    const result = decideTransition('UNKNOWN', event);
+    if (!result.moved) throw new ConflictException('Conciliação fiscal inválida.');
+    const changed = await tx.fiscalInvoiceEmission.updateMany({
+      where: { receiptId: row.receiptId, version: row.version, state: 'UNKNOWN',
+        idempotencyKey: row.idempotencyKey, provider: row.provider, environment: 'SANDBOX' },
+      data: { state: result.transition.to, providerReference: result.transition.providerReference ?? null,
+        lastReason: 'reconciled', lastTransitionAt: at, version: { increment: 1 } },
+    });
+    if (changed.count === 1) await audit(tx, scope, eligible.organizationId, 'nfse.emission_reconciled', result.transition.to);
     return tx.fiscalInvoiceEmission.findUniqueOrThrow({ where: { receiptId: row.receiptId } });
   });
 }

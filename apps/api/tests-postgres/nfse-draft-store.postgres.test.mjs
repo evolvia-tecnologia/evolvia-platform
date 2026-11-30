@@ -290,3 +290,58 @@ test('emissão fiscal interna: autorização única, claim concorrente e lease e
     assert.equal(await db.auditLog.count({ where: { entityId: receipt.id, action } }), 1);
   }
 });
+
+test('orquestração fiscal interna mantém claim durável, concilia por chave e bloqueia reenvio', async t => {
+  const { db, org, owner, outsider, receipt, setup, token, send, url } = await fiscalFixture(t);
+  const { authorizeFiscalEmission, executeFiscalEmission, reconcileFiscalEmission } = await import('../dist/nfse-emission-store.js');
+  const config = { EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas', EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
+    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode };
+  for (const [key, value] of Object.entries(config)) {
+    const previous = process.env[key]; process.env[key] = value;
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
+  const scope = { userId: owner.id, eventId: receipt.eventId, receiptId: receipt.id };
+  const draft = await (await send(token, setup)).json();
+  assert.equal((await fetch(url.replace(/nfse-draft$/, 'nfse-sandbox/preparation'), {
+    method: 'PUT', headers: { authorization: 'Bearer ' + token },
+  })).status, 200);
+  await authorizeFiscalEmission(db, scope, { confirmation: 'EMITIR_NFSE', environment: 'SANDBOX',
+    provider: 'enotas', idempotencyKey: draft.idempotencyKey });
+  await assert.rejects(executeFiscalEmission(db, scope, []), error => error.getStatus?.() === 503);
+  assert.equal((await db.fiscalInvoiceEmission.findUniqueOrThrow({ where: { receiptId: receipt.id } })).state, 'AUTHORIZED');
+  let sends = 0, inquiries = 0;
+  let finding = { finding: 'ABSENT' };
+  const adapter = { provider: 'enotas', environment: 'SANDBOX',
+    async send(contract) {
+      sends++;
+      const row = await db.fiscalInvoiceEmission.findUniqueOrThrow({ where: { receiptId: receipt.id } });
+      assert.equal(row.state, 'SENDING');
+      assert.equal(row.version, contract.version);
+      assert.equal(row.idempotencyKey, contract.idempotencyKey);
+      throw new Error('secret-upstream-error');
+    },
+    async inquire(key) {
+      inquiries++; assert.equal(key, draft.idempotencyKey); return finding;
+    },
+  };
+  const results = await Promise.allSettled([executeFiscalEmission(db, scope, [adapter]), executeFiscalEmission(db, scope, [adapter])]);
+  assert.equal(results.filter(x => x.status === 'fulfilled').length, 1);
+  assert.equal(sends, 1);
+  const uncertain = results.find(x => x.status === 'fulfilled').value;
+  assert.equal(uncertain.state, 'UNKNOWN');
+  assert.equal(uncertain.lastReason, 'transport_uncertain');
+  await assert.rejects(reconcileFiscalEmission(db, { ...scope, userId: outsider.owner.id }, [adapter]));
+  assert.equal(inquiries, 0);
+  await db.fiscalInvoiceEmission.update({ where: { receiptId: receipt.id }, data: { lastTransitionAt: new Date(0) } });
+  assert.equal((await reconcileFiscalEmission(db, scope, [adapter])).state, 'UNKNOWN');
+  finding = { finding: 'ISSUED', providerReference: 'sandbox-fixture-123' };
+  const settled = await Promise.all([reconcileFiscalEmission(db, scope, [adapter]), reconcileFiscalEmission(db, scope, [adapter])]);
+  for (const row of settled) {
+    assert.equal(row.state, 'ISSUED');
+    assert.equal(row.providerReference, 'sandbox-fixture-123');
+  }
+  await assert.rejects(executeFiscalEmission(db, scope, [adapter]), error => error.getStatus?.() === 409);
+  assert.equal(sends, 1);
+  assert.equal(await db.auditLog.count({ where: { entityId: receipt.id, action: 'nfse.emission_reconciled' } }), 1);
+  assert.equal(await db.auditLog.count({ where: { entityId: receipt.id, action: 'nfse.emission_transport_result' } }), 1);
+});
