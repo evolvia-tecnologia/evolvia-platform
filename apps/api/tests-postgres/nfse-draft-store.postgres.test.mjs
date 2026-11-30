@@ -250,3 +250,43 @@ test('valor alterado no recibo e checkout invalida o rascunho antes de preparar 
   assert.equal(stored.sandboxPreparedAt, null);
   assert.equal(await db.auditLog.count({ where: { entityId: receipt.id, action: 'nfse.sandbox_prepared' } }), 0);
 });
+
+test('emissão fiscal interna: autorização única, claim concorrente e lease expirado nunca reenviam', async t => {
+  const { db, org, owner, outsider, receipt, setup, token, send, url } = await fiscalFixture(t);
+  const { authorizeFiscalEmission, claimFiscalEmission, expireFiscalEmissionClaim } = await import('../dist/nfse-emission-store.js');
+  const config = { EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas', EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
+    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode };
+  for (const [key, value] of Object.entries(config)) {
+    const previous = process.env[key]; process.env[key] = value;
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
+  const scope = { userId: owner.id, eventId: receipt.eventId, receiptId: receipt.id };
+  const draft = await (await send(token, setup)).json();
+  const command = { confirmation: 'EMITIR_NFSE', environment: 'SANDBOX', provider: 'enotas', idempotencyKey: draft.idempotencyKey };
+  await assert.rejects(authorizeFiscalEmission(db, scope, command), error => error.getStatus?.() === 503);
+  const prepared = await fetch(url.replace(/nfse-draft$/, 'nfse-sandbox/preparation'), { method: 'PUT', headers: { authorization: 'Bearer ' + token } });
+  assert.equal(prepared.status, 200);
+  await assert.rejects(authorizeFiscalEmission(db, scope, { ...command, confirmation: true }), error => error.getStatus?.() === 409);
+  await assert.rejects(authorizeFiscalEmission(db, { ...scope, userId: outsider.owner.id }, command), error => error.getStatus?.() === 404);
+  await db.organization.update({ where: { id: org.id }, data: { status: 'SUSPENDED' } });
+  assert.equal((await send(token)).status, 404);
+  await assert.rejects(authorizeFiscalEmission(db, scope, command), error => error.getStatus?.() === 404);
+  await db.organization.update({ where: { id: org.id }, data: { status: 'ACTIVE' } });
+  const authorizations = await Promise.allSettled([authorizeFiscalEmission(db, scope, command), authorizeFiscalEmission(db, scope, command)]);
+  assert.equal(authorizations.filter(x => x.status === 'fulfilled').length, 1);
+  assert.equal(authorizations.find(x => x.status === 'rejected').reason.getStatus?.(), 409);
+  const claims = await Promise.allSettled([claimFiscalEmission(db, scope), claimFiscalEmission(db, scope)]);
+  assert.equal(claims.filter(x => x.status === 'fulfilled').length, 1);
+  assert.equal(claims.find(x => x.status === 'rejected').reason.getStatus?.(), 409);
+  assert.equal((await expireFiscalEmissionClaim(db, scope)).state, 'SENDING');
+  await db.fiscalInvoiceEmission.update({ where: { receiptId: receipt.id }, data: { claimUntil: new Date(0) } });
+  const expired = await expireFiscalEmissionClaim(db, scope);
+  assert.equal(expired.state, 'UNKNOWN');
+  assert.equal(expired.claimUntil, null);
+  assert.equal(expired.attempts, 1);
+  await assert.rejects(claimFiscalEmission(db, scope), error => error.getStatus?.() === 409);
+  assert.equal((await expireFiscalEmissionClaim(db, scope)).version, expired.version);
+  for (const action of ['nfse.emission_authorized', 'nfse.emission_claimed', 'nfse.emission_claim_expired']) {
+    assert.equal(await db.auditLog.count({ where: { entityId: receipt.id, action } }), 1);
+  }
+});

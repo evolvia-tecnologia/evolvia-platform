@@ -12,7 +12,7 @@ export async function readOrPrepareFiscalDraft(
     try {
       return await db.$transaction(async tx => {
         const event = await tx.event.findFirst({
-          where: { id: eventId, organization: { memberships: { some: { userId, status: 'ACTIVE', role: 'OWNER' } } } },
+          where: { id: eventId, organization: { status: 'ACTIVE', memberships: { some: { userId, status: 'ACTIVE', role: 'OWNER' } } } },
           select: { organizationId: true },
         });
         if (!event?.organizationId) throw new NotFoundException('Recibo indisponível.');
@@ -40,13 +40,14 @@ export async function readOrPrepareFiscalDraft(
           // this serializable snapshot and must pass the checks on a fresh read.
           const authorized = await tx.$queryRaw<Array<{ id: string }>>`
             SELECT m.id FROM "EventRegistrationPaymentReceipt" r
+            JOIN "Organization" o ON o.id = r."organizationId"
             JOIN "OrganizationMembership" m ON m."organizationId" = r."organizationId"
             JOIN "EventRegistrationCheckout" c ON c.id = r."checkoutId"
             JOIN "EventRegistrationReservation" s ON s.id = r."reservationId"
             WHERE r.id = ${receiptId} AND r."eventId" = ${eventId} AND r."organizationId" = ${organizationId}
-              AND m."userId" = ${userId} AND m.status = 'ACTIVE' AND m.role = 'OWNER'
+              AND o.status = 'ACTIVE' AND m."userId" = ${userId} AND m.status = 'ACTIVE' AND m.role = 'OWNER'
               AND c.status = 'PAID' AND c."paidAt" IS NOT NULL AND s.status = 'CONFIRMED'
-            FOR SHARE OF r, m, c, s
+            FOR SHARE OF r, o, m, c, s
           `;
           if (!authorized.length) throw new NotFoundException('Recibo indisponível.');
           await tx.fiscalReceiptDraft.create({ data: {

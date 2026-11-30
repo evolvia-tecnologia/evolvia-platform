@@ -1,5 +1,5 @@
 import { ConflictException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import type { PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 
 import { FiscalInvoicePolicyError, prepareFiscalInvoiceDraft, type FiscalSetup } from './nfse-draft-policy';
 
@@ -26,29 +26,7 @@ export function prepareFiscalSandbox(db: FiscalDatabase, userId: string, eventId
 
 function sandboxPreparation(db: FiscalDatabase, userId: string, eventId: string, receiptId: string, mode: 'read' | 'prepare') {
   return db.$transaction(async tx => {
-    const [row] = await tx.$queryRaw<PreparationRow[]>`
-      SELECT r."organizationId", r."reservationId", r."amountCents", d."issuerId", d."recipientId", d."serviceCode",
-        d."municipalityIbgeCode", d."idempotencyKey", d."sandboxProvider", d."sandboxPreparedAt"
-      FROM "FiscalReceiptDraft" d
-      JOIN "EventRegistrationPaymentReceipt" r ON r.id = d."receiptId" AND r."organizationId" = d."issuerId"
-      JOIN "Event" e ON e.id = r."eventId" AND e."organizationId" = r."organizationId"
-      JOIN "OrganizationMembership" m ON m."organizationId" = r."organizationId"
-      JOIN "EventRegistrationCheckout" c ON c.id = r."checkoutId" AND c."reservationId" = r."reservationId"
-      JOIN "EventRegistrationReservation" s ON s.id = r."reservationId"
-      WHERE r.id = ${receiptId} AND r."eventId" = ${eventId} AND m."userId" = ${userId}
-        AND m.status = 'ACTIVE' AND m.role = 'OWNER' AND c.status = 'PAID' AND c."paidAt" IS NOT NULL
-        AND c."organizationId" = r."organizationId" AND c."eventId" = r."eventId"
-        AND s."organizationId" = r."organizationId" AND s."eventId" = r."eventId"
-        AND c."amountCents" = r."amountCents" AND s.status = 'CONFIRMED'
-      FOR UPDATE OF d FOR SHARE OF r, e, m, c, s`;
-    if (!row) throw new NotFoundException('Prévia fiscal indisponível.');
-    try {
-      const current = prepareFiscalInvoiceDraft({ ...row, receiptId, eventId, currency: 'BRL', paymentStatus: 'CONFIRMED' });
-      if (current.idempotencyKey !== row.idempotencyKey) throw new ConflictException('Os dados do recibo divergiram da prévia fiscal.');
-    } catch (error) {
-      if (error instanceof FiscalInvoicePolicyError) throw new ConflictException('O recibo perdeu a elegibilidade fiscal.');
-      throw error;
-    }
+    const row = await lockEligibleFiscalDraft(tx, userId, eventId, receiptId);
     if (mode === 'read') {
       if (!row.sandboxProvider || !row.sandboxPreparedAt) throw new NotFoundException('Preparação fiscal indisponível.');
       return preparationView({ provider: row.sandboxProvider, preparedAt: row.sandboxPreparedAt, idempotencyKey: row.idempotencyKey });
@@ -71,4 +49,33 @@ function sandboxPreparation(db: FiscalDatabase, userId: string, eventId: string,
     }
     return preparationView({ provider, preparedAt, idempotencyKey: row.idempotencyKey });
   });
+}
+
+/** Internal transaction primitive shared by preparation and emission. */
+export async function lockEligibleFiscalDraft(tx: Prisma.TransactionClient, userId: string, eventId: string, receiptId: string) {
+    const [row] = await tx.$queryRaw<PreparationRow[]>`
+      SELECT r."organizationId", r."reservationId", r."amountCents", d."issuerId", d."recipientId", d."serviceCode",
+        d."municipalityIbgeCode", d."idempotencyKey", d."sandboxProvider", d."sandboxPreparedAt"
+      FROM "FiscalReceiptDraft" d
+      JOIN "EventRegistrationPaymentReceipt" r ON r.id = d."receiptId" AND r."organizationId" = d."issuerId"
+      JOIN "Event" e ON e.id = r."eventId" AND e."organizationId" = r."organizationId"
+      JOIN "Organization" o ON o.id = r."organizationId"
+      JOIN "OrganizationMembership" m ON m."organizationId" = r."organizationId"
+      JOIN "EventRegistrationCheckout" c ON c.id = r."checkoutId" AND c."reservationId" = r."reservationId"
+      JOIN "EventRegistrationReservation" s ON s.id = r."reservationId"
+      WHERE r.id = ${receiptId} AND r."eventId" = ${eventId} AND m."userId" = ${userId}
+        AND o.status = 'ACTIVE' AND m.status = 'ACTIVE' AND m.role = 'OWNER' AND c.status = 'PAID' AND c."paidAt" IS NOT NULL
+        AND c."organizationId" = r."organizationId" AND c."eventId" = r."eventId"
+        AND s."organizationId" = r."organizationId" AND s."eventId" = r."eventId"
+        AND c."amountCents" = r."amountCents" AND s.status = 'CONFIRMED'
+      FOR UPDATE OF d FOR SHARE OF r, e, o, m, c, s`;
+    if (!row) throw new NotFoundException('Prévia fiscal indisponível.');
+    try {
+      const current = prepareFiscalInvoiceDraft({ ...row, receiptId, eventId, currency: 'BRL', paymentStatus: 'CONFIRMED' });
+      if (current.idempotencyKey !== row.idempotencyKey) throw new ConflictException('Os dados do recibo divergiram da prévia fiscal.');
+    } catch (error) {
+      if (error instanceof FiscalInvoicePolicyError) throw new ConflictException('O recibo perdeu a elegibilidade fiscal.');
+      throw error;
+    }
+  return row;
 }
