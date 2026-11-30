@@ -360,16 +360,38 @@ test('themeConfig rejeita valores fora dos presets controlados', async () => {
   );
 });
 
-test('evento PUBLISHED fica congelado para edição mas mantém preparação de preview para OWNER', async () => {
-  const authorization = {
-    requireMembership: async () => ({ role: 'OWNER' }),
-  };
-  const prisma = makePrisma({ event: { findUnique: async () => ({ ...event, status: 'PUBLISHED' }) } });
-  const service = new EventPublicationService(prisma, authorization, makeRepository());
-
-  const payload = await service.getAdmin('user_1', event.id);
-
-  assert.equal(payload.permissions.canEdit, false);
-  assert.equal(payload.permissions.canEditSections, false);
-  assert.equal(payload.permissions.canPreparePreview, true);
-});
+for (const status of ['PUBLISHED', 'SUSPENDED', 'FINISHED', 'CANCELLED']) {
+  test(`OWNER altera e relê apresentação completa em ${status}, sem mudar estado`, async () => {
+    let current = makePublication({ fullDescription: 'Versão anterior' });
+    let audit;
+    const prisma = makePrisma({
+      event: { findUnique: async () => ({ ...event, status }) },
+      tx: { auditLog: { create: async ({ data }) => { audit = data; return {}; } } },
+    });
+    const repository = makeRepository({
+      lockEventScope: async () => ({ status }),
+      findByScope: async () => current,
+      updateIfRevision: async (_tx, previous, revision, editable) => {
+        assert.equal(previous.revision, revision);
+        current = { ...previous, ...editable, revision: revision + 1 };
+        return current;
+      },
+    });
+    const service = new EventPublicationService(prisma,
+      { requireMembership: async () => ({ role: 'OWNER' }) }, repository);
+    const before = await service.getAdmin('user_1', event.id);
+    assert.equal(before.permissions.canEdit, true);
+    assert.equal(before.permissions.canEditSections, true);
+    assert.equal(before.permissions.canPreparePreview, status !== 'CANCELLED');
+    const saved = await service.updateAdmin('user_1', event.id, { revision: 1, fullDescription: '## Atualização após publicação' });
+    assert.equal(saved.event.status, status);
+    assert.equal(saved.publication.revision, 2);
+    const reopened = await service.getAdmin('user_1', event.id);
+    assert.equal(reopened.publication.fullDescription, '## Atualização após publicação');
+    assert.equal(audit.action, 'event.publication.updated');
+    assert.equal(audit.eventId, event.id);
+    assert.equal(audit.organizationId, event.organizationId);
+    assert.deepEqual(audit.metadata.changedFields, ['fullDescription']);
+    await assert.rejects(() => service.updateAdmin('user_1', event.id, { revision: 1, fullDescription: 'Obsoleto' }), /outra sessão/);
+  });
+}
