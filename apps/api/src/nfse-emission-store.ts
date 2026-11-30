@@ -1,4 +1,4 @@
-import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { authorizeEmission, decideRetry, decideTransition, emissionWindow, expiredClaim, type EmissionEvent, type EmissionState } from './nfse-emission-engine';
 import { translateInquiry, translateTransportAnswer, type FiscalTransport } from './nfse-emission-transport';
@@ -30,7 +30,7 @@ async function audit(tx: Prisma.TransactionClient, scope: Scope, organizationId:
   } });
 }
 
-/** Internal only. No HTTP route or provider adapter is enabled by this store. */
+/** Internal mutation only. No HTTP mutation or provider adapter is enabled by this store. */
 export function authorizeFiscalEmission(db: Db, scope: Scope, command: {
   confirmation: unknown; environment: string; provider: string; idempotencyKey: string;
 }) {
@@ -241,4 +241,35 @@ export async function reconcileFiscalEmission(db: Db, scope: Scope, registry: re
     if (changed.count === 1) await audit(tx, scope, eligible.organizationId, 'nfse.emission_reconciled', result.transition.to);
     return tx.fiscalInvoiceEmission.findUniqueOrThrow({ where: { receiptId: row.receiptId } });
   });
+}
+
+/** Read-only operational projection. A single scoped query prevents revealing
+ * whether an emission exists to callers outside the current active OWNER scope.
+ * History remains visible after payment cancellation; no network or mutation. */
+export async function readFiscalEmissionStatus(db: Pick<PrismaClient, '$queryRaw'>, scope: Scope) {
+  const [row] = await db.$queryRaw<Array<{
+    state: EmissionState | null; attempts: number | null; lastTransitionAt: Date | null;
+    claimExpired: boolean; prepared: boolean;
+  }>>`
+    SELECT i.state, i.attempts, i."lastTransitionAt",
+      COALESCE(i.state = 'SENDING' AND i."claimUntil" < clock_timestamp(), false) AS "claimExpired",
+      (d."sandboxPreparedAt" IS NOT NULL AND d."sandboxProvider" IS NOT NULL) AS prepared
+    FROM "FiscalReceiptDraft" d
+    JOIN "EventRegistrationPaymentReceipt" r ON r.id = d."receiptId" AND r."organizationId" = d."issuerId"
+    JOIN "Event" e ON e.id = r."eventId" AND e."organizationId" = r."organizationId"
+    JOIN "Organization" o ON o.id = r."organizationId"
+    JOIN "OrganizationMembership" m ON m."organizationId" = o.id
+    LEFT JOIN "FiscalInvoiceEmission" i ON i."receiptId" = d."receiptId" AND i.environment = 'SANDBOX'
+    WHERE r.id = ${scope.receiptId} AND r."eventId" = ${scope.eventId}
+      AND o.status = 'ACTIVE' AND m."userId" = ${scope.userId} AND m.status = 'ACTIVE' AND m.role = 'OWNER'`;
+  if (!row) throw new NotFoundException('Emissão fiscal indisponível.');
+  return {
+    environment: 'SANDBOX' as const,
+    state: row.state ?? 'NOT_AUTHORIZED',
+    prepared: row.prepared,
+    attempts: row.attempts ?? 0,
+    lastTransitionAt: row.lastTransitionAt,
+    recoveryRequired: row.claimExpired || row.state === 'UNKNOWN',
+    documentIssuanceAvailable: false as const,
+  };
 }

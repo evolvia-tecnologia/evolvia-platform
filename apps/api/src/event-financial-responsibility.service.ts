@@ -1,4 +1,5 @@
 import { readOrPrepareFiscalDraft } from './nfse-draft-store';
+import { readFiscalEmissionStatus } from './nfse-emission-store';
 import { prepareFiscalSandbox, readFiscalSandboxPreparation } from './nfse-sandbox-preparation';
 import type { FiscalSetup } from './nfse-draft-policy';
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
@@ -40,6 +41,10 @@ export class EventFinancialResponsibilityService {
 
   prepareSandbox(userId: string, eventId: string, receiptId: string) {
     return prepareFiscalSandbox(this.prisma, userId, eventId, receiptId);
+  }
+
+  sandboxEmissionStatus(userId: string, eventId: string, receiptId: string) {
+    return readFiscalEmissionStatus(this.prisma, { userId, eventId, receiptId });
   }
 
   private async eventFor(userId: string, eventId: string) {
