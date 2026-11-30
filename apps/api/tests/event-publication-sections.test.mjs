@@ -386,3 +386,13 @@ test('HOMOLOGATION congela mutação das seções antes da transação', async (
   );
   assert.equal(transactionCalled, false);
 });
+
+for (const status of ['PUBLISHED', 'SUSPENDED', 'FINISHED', 'CANCELLED']) {
+  test(`organizador cria seção editorial em ${status}`, async () => {
+    const prisma = makePrisma({ event: { findUnique: async () => ({ ...event, status }) } });
+    const service = new EventPublicationSectionsService(prisma, makeAuthorization(), makeRepository({ lockEventScope: async () => ({ status }) }));
+    const result = await service.create('user_1', event.id, { kind: 'TEXT', enabled: true, sortOrder: 0, content: { text: 'Atualização' } });
+    assert.equal(result.kind, 'TEXT');
+    assert.deepEqual(result.content, { text: 'Atualização' });
+  });
+}
