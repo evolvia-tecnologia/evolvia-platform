@@ -929,6 +929,22 @@ export class RegistrationReservationsService {
         notice = null;
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') continue;
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+          // The failed transaction has rolled back; only replay the winner.
+          const event = await this.prisma.event.findUnique({
+            where: { slug: slug.trim().toLowerCase() },
+            select: { id: true, organizationId: true, status: true, profileCode: true, eventType: true },
+          });
+          if (event?.organizationId && event.status === EventStatus.PUBLISHED) {
+            const winner = await this.prisma.eventRegistrationReservation.findFirst({
+              where: { eventId: event.id, organizationId: event.organizationId, idempotencyKeyHash },
+            });
+            if (winner) {
+              if (winner.payloadHash !== payloadHash) {
+                throw new ConflictException('A chave de idempotência já foi usada com dados diferentes.');
+              }
+              return this.toPublicReservation(winner, isPublicTicketOffer(event.profileCode, event.eventType));
+            }
+          }
           throw new ConflictException('Já existe uma inscrição para este documento ou a solicitação foi repetida.');
         }
         throw error;
