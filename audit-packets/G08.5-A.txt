@@ -1,0 +1,668 @@
+EVOLVIA G08.5-A — Reports and CSV export
+Develop: ec8d7fb4fade09e7c04bab04ea45c5f7c84c356d
+
+===== apps/api/src/registration-forms.controller.ts | blob 38909ae0feb24d4889c94c03aa0745f2eee05ce5 =====
+import { Body, Controller, Get, Header, Param, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
+import { IsArray, IsInt, IsString, MaxLength, Min } from 'class-validator';
+import { AuthGuard, AuthenticatedRequest } from './auth.guard';
+import { RegistrationField, RegistrationFormsService, SaveRegistrationFormInput } from './registration-forms.service';
+import { RegistrationTermsDocumentService } from './registration-terms-document.service';
+
+class SaveRegistrationFormDto implements SaveRegistrationFormInput {
+  @IsInt() @Min(0) expectedRevision!: number;
+  @IsArray() fields!: RegistrationField[];
+}
+class PublishRegistrationFormDto {
+  @IsInt() @Min(1) expectedRevision!: number;
+}
+class UploadRegistrationTermsDto {
+  @IsString() @MaxLength(7_000_000) contentBase64!: string;
+  @IsString() @MaxLength(255) fileName!: string;
+}
+
+@UseGuards(AuthGuard)
+@Controller('events/:eventId/registration-form')
+export class RegistrationFormsController {
+  constructor(
+    private readonly forms: RegistrationFormsService,
+    private readonly terms: RegistrationTermsDocumentService,
+  ) {}
+
+  @Get('post-event-report')
+  postEventReport(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string) {
+    return this.forms.postEventReport(request.user!.id, eventId);
+  }
+
+  @Get('post-event-report/bi')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  postEventBiReport(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string) {
+    return this.forms.postEventBiReport(request.user!.id, eventId);
+  }
+
+  @Get()
+  get(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string) {
+    return this.forms.get(request.user!.id, eventId);
+  }
+
+  @Put()
+  save(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string, @Body() dto: SaveRegistrationFormDto) {
+    return this.forms.save(request.user!.id, eventId, dto);
+  }
+
+  @Post('publish')
+  publish(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string, @Body() dto: PublishRegistrationFormDto) {
+    return this.forms.publish(request.user!.id, eventId, dto.expectedRevision);
+  }
+
+  @Post('terms')
+  attachTerms(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string, @Body() dto: UploadRegistrationTermsDto) {
+    return this.terms.attach(request.user!.id, eventId, dto);
+  }
+
+  @Get('terms/file')
+  async termsFile(
+    @Req() request: AuthenticatedRequest,
+    @Param('eventId') eventId: string,
+    @Res() response: { setHeader(name: string, value: string | number): void; end(body: Buffer): void },
+  ) {
+    const result = await this.terms.readForOrganizer(request.user!.id, eventId);
+    const headers = this.terms.headers();
+    for (const [name, value] of Object.entries(headers)) response.setHeader(name, value);
+    response.setHeader('Content-Length', result.bytes.length);
+    response.end(result.bytes);
+  }
+}
+
+
+
+
+
+===== apps/api/src/registration-forms.service.ts | blob 54283371dbe04ea11f87c13d490806e1161dd7ad =====
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma, RegistrationTermsDocumentState } from '@prisma/client';
+import { AuthorizationService } from './authorization.service';
+import { EventMutationPolicy } from './event-mutation-policy.service';
+import { EVENT_EDITOR_ROLES } from './membership-policy';
+import { readPostEventReport } from './post-event-report-reader';
+import { postEventBiReport } from './post-event-bi-report';
+import { PrismaService } from './prisma.service';
+import { RegistrationTermsDocumentService } from './registration-terms-document.service';
+
+type FieldType = 'TEXT' | 'TEXTAREA' | 'EMAIL' | 'PHONE' | 'DOCUMENT' | 'CNPJ' | 'DATE' | 'NUMBER' | 'SELECT' | 'RADIO' | 'CHECKBOX' | 'PHOTO' | 'CONSENT' | 'REGISTRATION_TYPE';
+type FieldOption = { id: string; label: string };
+type FieldCondition = { fieldId: string; operator: 'EQUALS' | 'NOT_EQUALS'; value: string };
+export type RegistrationField = {
+  id: string;
+  code: string;
+  label: string;
+  category: string;
+  type: FieldType;
+  required: boolean;
+  enabled?: boolean;
+  locked?: boolean;
+  sensitive?: boolean;
+  help?: string;
+  placeholder?: string;
+  options?: FieldOption[];
+  condition?: FieldCondition;
+  appliesToCategoryIds?: string[];
+};
+export type SaveRegistrationFormInput = { expectedRevision: number; fields: RegistrationField[] };
+
+const ESSENTIAL_FIELDS: RegistrationField[] = [
+  { id: 'essential-full-name', code: 'full_name', label: 'Nome completo', category: 'Identificação', type: 'TEXT', required: true, enabled: true, locked: true },
+  { id: 'essential-preferred-name', code: 'preferred_name', label: 'Como deseja ser chamado', category: 'Identificação', type: 'TEXT', required: true, enabled: true, locked: true },
+  { id: 'essential-identity-document', code: 'identity_document', label: 'CPF ou documento estrangeiro', category: 'Identificação', type: 'DOCUMENT', required: true, enabled: true, locked: true, sensitive: true, help: 'Informe o CPF ou, para participante estrangeiro, o documento de identificação.' },
+  { id: 'essential-email', code: 'email', label: 'E-mail', category: 'Contato', type: 'EMAIL', required: true, enabled: true, locked: true },
+  { id: 'essential-phone', code: 'phone', label: 'Celular / WhatsApp', category: 'Contato', type: 'PHONE', required: true, enabled: true, locked: true },
+  { id: 'essential-registration-type', code: 'registration_type', label: 'Tipo / categoria de inscrição', category: 'Dados da inscrição', type: 'REGISTRATION_TYPE', required: true, enabled: true, locked: true, help: 'As opções vêm das categorias configuradas para o evento.' },
+  { id: 'essential-terms', code: 'terms_acceptance', label: 'Aceito os termos de inscrição e a Política de Privacidade', category: 'LGPD e autorizações', type: 'CONSENT', required: true, enabled: true, locked: true },
+];
+
+export const REGISTRATION_FIELD_CATALOG = [
+  ...ESSENTIAL_FIELDS,
+  { code: 'social_name', label: 'Nome social', category: 'Identificação', type: 'TEXT' },
+  { code: 'birth_date', label: 'Data de nascimento', category: 'Identificação', type: 'DATE', sensitive: true },
+  { code: 'sex', label: 'Sexo', category: 'Identificação', type: 'SELECT', sensitive: true, options: [{ id: 'female', label: 'Feminino' }, { id: 'male', label: 'Masculino' }, { id: 'not_informed', label: 'Prefiro não informar' }, { id: 'self_described', label: 'Outro / autodescrição' }] },
+  { code: 'participant_photo', label: 'Foto do participante', category: 'Identificação', type: 'PHOTO', sensitive: true, help: 'Captura ou envio de foto no ato da inscrição, quando necessário ao credenciamento.' },
+
+  { code: 'institution', label: 'Empresa / instituição', category: 'Dados profissionais', type: 'TEXT' },
+  { code: 'job_title', label: 'Cargo / função', category: 'Dados profissionais', type: 'TEXT' },
+  { code: 'practice_area', label: 'Área de atuação', category: 'Dados profissionais', type: 'TEXT' },
+  { code: 'profession', label: 'Profissão', category: 'Dados profissionais', type: 'TEXT' },
+  { code: 'cnpj', label: 'CNPJ', category: 'Dados profissionais', type: 'CNPJ', sensitive: true, help: 'Aceita o CNPJ numérico atual e o novo CNPJ alfanumérico.', placeholder: 'Ex.: 12.345.678/0001-95 ou 12.ABC.345/01DE-35' },
+  { code: 'professional_city', label: 'Cidade da empresa / instituição', category: 'Dados profissionais', type: 'TEXT' },
+  { code: 'professional_state', label: 'Estado / UF da empresa', category: 'Dados profissionais', type: 'TEXT' },
+  { code: 'professional_country', label: 'País da empresa', category: 'Dados profissionais', type: 'TEXT' },
+
+  { code: 'postal_code', label: 'CEP / código postal', category: 'Endereço', type: 'TEXT', sensitive: true },
+  { code: 'street', label: 'Logradouro', category: 'Endereço', type: 'TEXT', sensitive: true },
+  { code: 'address_number', label: 'Número', category: 'Endereço', type: 'TEXT', sensitive: true },
+  { code: 'address_complement', label: 'Complemento', category: 'Endereço', type: 'TEXT', sensitive: true },
+  { code: 'district', label: 'Bairro', category: 'Endereço', type: 'TEXT', sensitive: true },
+  { code: 'city', label: 'Cidade', category: 'Endereço', type: 'TEXT' },
+  { code: 'state', label: 'Estado / UF', category: 'Endereço', type: 'TEXT' },
+  { code: 'country', label: 'País', category: 'Endereço', type: 'TEXT' },
+
+  { code: 'interest_area', label: 'Área de interesse', category: 'Informações do evento', type: 'TEXT' },
+  { code: 'interest_topic', label: 'Tema de interesse', category: 'Informações do evento', type: 'TEXT' },
+  { code: 'specialty', label: 'Especialidade', category: 'Informações do evento', type: 'TEXT' },
+  { code: 'education_level', label: 'Formação acadêmica', category: 'Informações do evento', type: 'TEXT' },
+  { code: 'educational_institution', label: 'Instituição de ensino', category: 'Informações do evento', type: 'TEXT' },
+  { code: 'professional_registration', label: 'CRM / OAB / registro profissional', category: 'Informações do evento', type: 'TEXT', sensitive: true },
+  { code: 'companion_count', label: 'Número de acompanhantes', category: 'Informações do evento', type: 'NUMBER' },
+  { code: 'accommodation_needed', label: 'Necessidade de hospedagem', category: 'Informações do evento', type: 'RADIO', options: [{ id: 'yes', label: 'Sim' }, { id: 'no', label: 'Não' }] },
+  { code: 'transport_needed', label: 'Necessidade de transporte', category: 'Informações do evento', type: 'RADIO', options: [{ id: 'yes', label: 'Sim' }, { id: 'no', label: 'Não' }] },
+  { code: 'parallel_activities', label: 'Participação em atividades paralelas', category: 'Informações do evento', type: 'CHECKBOX', options: [{ id: 'configured_by_event', label: 'Atividades configuradas pelo evento' }] },
+  { code: 'selected_workshops', label: 'Minicursos / workshops escolhidos', category: 'Informações do evento', type: 'CHECKBOX', options: [{ id: 'configured_by_event', label: 'Atividades configuradas pelo evento' }] },
+  { code: 'accessibility', label: 'Necessidades de acessibilidade', category: 'Acessibilidade', type: 'TEXTAREA', sensitive: true },
+
+  { code: 'event_communications_consent', label: 'Autorizo receber comunicações sobre este evento', category: 'LGPD e autorizações', type: 'CONSENT' },
+  { code: 'future_communications_consent', label: 'Autorizo receber comunicações de futuros eventos', category: 'LGPD e autorizações', type: 'CONSENT' },
+  { code: 'image_use_consent', label: 'Autorizo o uso de imagem', category: 'LGPD e autorizações', type: 'CONSENT' },
+] as const;
+
+export const REGISTRATION_SYSTEM_FIELDS = [
+  'Lote', 'Código da inscrição', 'Número da inscrição', 'Data/hora da inscrição', 'Forma de pagamento',
+  'Status do pagamento', 'Cupom de desconto', 'Código de convite', 'Origem da inscrição', 'QR Code',
+  'Código de crachá', 'Categoria do crachá', 'Data/hora e local do credenciamento', 'Status operacional',
+  'Data/hora de entrada', 'Data/hora de saída', 'Data/hora do aceite', 'Versão do termo aceito',
+] as const;
+
+const TYPES = new Set<FieldType>(['TEXT', 'TEXTAREA', 'EMAIL', 'PHONE', 'DOCUMENT', 'CNPJ', 'DATE', 'NUMBER', 'SELECT', 'RADIO', 'CHECKBOX', 'PHOTO', 'CONSENT', 'REGISTRATION_TYPE']);
+
+function formTextHasInjection(value: string): boolean {
+  return /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(value) || /[<>`]|\$\{|javascript\s*:/iu.test(value);
+}
+const OPERATORS = new Set(['EQUALS', 'NOT_EQUALS']);
+
+@Injectable()
+export class RegistrationFormsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly authorization: AuthorizationService,
+    private readonly mutationPolicy: EventMutationPolicy,
+    private readonly termsDocuments: RegistrationTermsDocumentService,
+  ) {}
+
+  async postEventReport(userId: string, eventId: string) {
+    const event = await this.requireEvent(userId, eventId);
+    return readPostEventReport(this.prisma, event);
+  }
+
+  async postEventBiReport(userId: string, eventId: string) {
+    return postEventBiReport(await this.postEventReport(userId, eventId));
+  }
+
+  async get(userId: string, eventId: string) {
+    const event = await this.requireEvent(userId, eventId);
+    const scope = { eventId, organizationId: event.organizationId! };
+    const form = await this.prisma.eventRegistrationForm.findUnique({ where: { eventId_organizationId: scope } });
+    const fields = form ? this.readFields(form.fields) : ESSENTIAL_FIELDS;
+    const registrationCategories = await this.prisma.eventRegistrationCategory.findMany({
+      where: { ...scope, active: true },
+      select: { id: true, name: true },
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+    });
+    return {
+      event: { id: event.id, name: event.name, status: event.status },
+      form: { revision: form?.revision ?? 0, publishedVersion: form?.publishedVersion ?? 0, fields },
+      catalog: REGISTRATION_FIELD_CATALOG,
+      registrationCategories,
+      systemFields: REGISTRATION_SYSTEM_FIELDS,
+      termsDocument: await this.termsDocuments.current(event.organizationId!, event.id),
+      publicRegistrationEnabled: false,
+      message: 'A ficha pode ser preparada e testada, mas a inscrição pública permanece bloqueada até o Go/No-Go da Fase 2.',
+    };
+  }
+
+  async save(userId: string, eventId: string, dto: SaveRegistrationFormInput) {
+    const event = await this.requireMutableEvent(userId, eventId);
+    const scope = { eventId, organizationId: event.organizationId! };
+    await this.prisma.$transaction(async (tx) => {
+      const categories = await tx.eventRegistrationCategory.findMany({ where: { ...scope, active: true }, select: { id: true } });
+      const fields = this.validateFields(dto.fields, new Set(categories.map((category) => category.id)));
+      const existing = await tx.eventRegistrationForm.findUnique({ where: { eventId_organizationId: scope } });
+      if ((existing?.revision ?? 0) !== dto.expectedRevision) {
+        throw new ConflictException('A ficha foi alterada em outra sessão. Recarregue antes de salvar novamente.');
+      }
+      const form = existing
+        ? await tx.eventRegistrationForm.update({
+            where: { id: existing.id },
+            data: { fields: fields as unknown as Prisma.InputJsonArray, revision: { increment: 1 } },
+          })
+        : await tx.eventRegistrationForm.create({
+            data: { ...scope, fields: fields as unknown as Prisma.InputJsonArray, revision: 1 },
+          });
+      await this.audit(tx, event, userId, 'registration.form_draft_saved', form.id, { revision: form.revision, fieldCount: fields.length });
+    });
+    return this.get(userId, eventId);
+  }
+
+  async publish(userId: string, eventId: string, expectedRevision: number) {
+    const event = await this.requireMutableEvent(userId, eventId);
+    const scope = { eventId, organizationId: event.organizationId! };
+    await this.prisma.$transaction(async (tx) => {
+      const form = await tx.eventRegistrationForm.findUnique({ where: { eventId_organizationId: scope } });
+      if (!form) throw new BadRequestException('Salve a ficha antes de publicar uma versão.');
+      if (form.revision !== expectedRevision) throw new ConflictException('A ficha mudou. Recarregue antes de publicar.');
+      const categories = await tx.eventRegistrationCategory.findMany({ where: { ...scope, active: true }, select: { id: true } });
+      this.validateFields(this.readFields(form.fields), new Set(categories.map((category) => category.id)));
+      const terms = await tx.eventRegistrationTermsDocument.findFirst({
+        where: { ...scope, state: RegistrationTermsDocumentState.ACTIVE },
+        select: { id: true, version: true },
+      });
+      if (!terms) throw new BadRequestException('Anexe o PDF dos termos de inscrição e da Política de Privacidade antes de preservar a versão.');
+      const version = form.publishedVersion + 1;
+      await tx.eventRegistrationFormVersion.create({
+        data: {
+          ...scope,
+          formId: form.id,
+          version,
+          schema: form.fields as Prisma.InputJsonValue,
+          termsDocumentId: terms.id,
+          termsDocumentVersion: terms.version,
+          createdById: userId,
+        },
+      });
+      await tx.eventRegistrationForm.update({ where: { id: form.id }, data: { publishedVersion: version } });
+      await this.audit(tx, event, userId, 'registration.form_version_published', form.id, { version, revision: form.revision });
+    });
+    return this.get(userId, eventId);
+  }
+
+  private validateFields(input: RegistrationField[], activeCategoryIds: Set<string>) {
+    if (!Array.isArray(input) || input.length < 3 || input.length > 80) throw new BadRequestException('A ficha deve possuir entre 3 e 80 campos.');
+    const ids = new Set<string>();
+    const codes = new Set<string>();
+    const fields = input.map((field, index) => {
+      if (!field || typeof field !== 'object') throw new BadRequestException('Campo de inscrição inválido.');
+      const id = this.safeId(field.id, 'identificador do campo');
+      const code = this.safeCode(field.code);
+      const label = this.text(field.label, 2, 100, 'nome do campo');
+      if (ids.has(id) || codes.has(code)) throw new BadRequestException('Cada campo deve possuir identificador e código únicos.');
+      const priorIds = new Set(ids);
+      ids.add(id); codes.add(code);
+      if (!TYPES.has(field.type)) throw new BadRequestException('Tipo de campo não permitido.');
+      const options = field.options?.map((option) => ({ id: this.safeId(option.id, 'identificador da opção'), label: this.text(option.label, 1, 100, 'opção') }));
+      if (field.appliesToCategoryIds !== undefined && !Array.isArray(field.appliesToCategoryIds)) {
+        throw new BadRequestException('Seleção de categorias inválida para o campo.');
+      }
+      const appliesToCategoryIds = field.appliesToCategoryIds ?? [];
+      if (appliesToCategoryIds.length > 50) {
+        throw new BadRequestException('Um campo não pode ser aplicado a mais de 50 categorias.');
+      }
+      if (new Set(appliesToCategoryIds).size !== appliesToCategoryIds.length) {
+        throw new BadRequestException('A seleção de categorias do campo contém IDs duplicados.');
+      }
+      if (appliesToCategoryIds.some((categoryId) => typeof categoryId !== 'string' || !activeCategoryIds.has(categoryId))) {
+        throw new BadRequestException('O campo deve usar apenas categorias ativas deste evento.');
+      }
+      if (appliesToCategoryIds.length && ESSENTIAL_FIELDS.some((item) => item.code === code)) {
+        throw new BadRequestException('Campos essenciais precisam aparecer em todas as categorias.');
+      }
+      if ((field.type === 'SELECT' || field.type === 'RADIO' || field.type === 'CHECKBOX') && (!options || options.length < 1 || options.length > 50)) {
+        throw new BadRequestException('Campos de escolha precisam ter entre 1 e 50 opções.');
+      }
+      return {
+        id, code, label,
+        category: this.text(field.category || 'Perguntas do evento', 2, 60, 'categoria'),
+        type: field.type,
+        required: Boolean(field.required),
+        enabled: field.enabled !== false,
+        locked: ESSENTIAL_FIELDS.some((item) => item.code === code),
+        sensitive: Boolean(field.sensitive),
+        ...(field.help ? { help: this.text(field.help, 1, 240, 'ajuda') } : {}),
+        ...(field.placeholder ? { placeholder: this.text(field.placeholder, 1, 120, 'placeholder') } : {}),
+        ...(options ? { options } : {}),
+        ...(appliesToCategoryIds.length ? { appliesToCategoryIds } : {}),
+        ...(field.condition ? { condition: this.condition(field.condition, priorIds, index) } : {}),
+      };
+    });
+    for (const essential of ESSENTIAL_FIELDS) {
+      const field = fields.find((item) => item.code === essential.code);
+      if (!field) throw new BadRequestException(`O campo essencial “${essential.label}” não pode ser removido.`);
+      if (field.enabled === false) throw new BadRequestException(`O campo essencial “${essential.label}” deve permanecer habilitado.`);
+      if (essential.required && !field.required) throw new BadRequestException(`O campo “${essential.label}” deve permanecer obrigatório.`);
+    }
+    return fields;
+  }
+
+  private condition(value: FieldCondition, priorIds: Set<string>, index: number) {
+    if (!priorIds.has(value.fieldId) || index === 0) throw new BadRequestException('A condição deve depender de um campo anterior da ficha.');
+    if (!OPERATORS.has(value.operator)) throw new BadRequestException('Operador condicional não permitido.');
+    return { fieldId: value.fieldId, operator: value.operator, value: this.text(value.value, 1, 100, 'valor da condição') };
+  }
+
+  private readFields(value: Prisma.JsonValue) {
+    if (!Array.isArray(value)) throw new BadRequestException('A ficha armazenada possui formato inválido.');
+    return value as unknown as RegistrationField[];
+  }
+
+  private async requireEvent(userId: string, eventId: string) {
+    const event = await this.prisma.event.findUnique({ where: { id: eventId } });
+    if (!event) throw new NotFoundException('Evento não encontrado.');
+    if (event.organizationId) await this.authorization.requireRole(userId, event.organizationId, EVENT_EDITOR_ROLES);
+    else if (event.ownerId !== userId) throw new NotFoundException('Evento não encontrado.');
+    if (!event.organizationId) throw new BadRequestException('O evento precisa estar vinculado a uma organização.');
+    return event;
+  }
+
+  private async requireMutableEvent(userId: string, eventId: string) {
+    const event = await this.requireEvent(userId, eventId);
+    this.mutationPolicy.assertFoundationMutable(event.status);
+    return event;
+  }
+
+  private safeId(value: string, label: string) {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{2,79}$/u.test(value ?? '')) throw new BadRequestException(`O ${label} é inválido.`);
+    return value;
+  }
+  private safeCode(value: string) {
+    if (!/^[a-z][a-z0-9_]{1,59}$/u.test(value ?? '')) throw new BadRequestException('O código do campo é inválido.');
+    return value;
+  }
+  private text(value: string, min: number, max: number, label: string) {
+    const normalized = value?.trim().replace(/\s+/gu, ' ');
+    if (!normalized || normalized.length < min || normalized.length > max || formTextHasInjection(normalized)) throw new BadRequestException(`O ${label} é inválido.`);
+    return normalized;
+  }
+  private async audit(tx: Prisma.TransactionClient, event: { id: string; organizationId: string | null }, actorUserId: string, action: string, entityId: string, metadata: Prisma.InputJsonObject) {
+    await tx.auditLog.create({ data: { organizationId: event.organizationId!, eventId: event.id, actorUserId, action, entityType: 'EventRegistrationForm', entityId, metadata } });
+  }
+}
+
+
+
+
+===== apps/web/components/post-event-reports.tsx | blob cd13969580909c1ffa372f7683ea4db850ea62b6 =====
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { ApiError, api, getToken } from '../lib/api';
+import { formatEventDate } from '../lib/event-time-zone';
+import { postEventReportCsv, reportPercent, submissionStatusLabels, type PostEventBucket, type PostEventReport } from '../lib/post-event-report';
+import styles from './post-event-reports.module.css';
+import PostEventOverview from './post-event-overview';
+import ReportCatalog from './post-event-report-catalog';
+import { eventReportLinks } from '../lib/event-report-links';
+import { postEventReportOptions, selectedReportCsv } from '../lib/post-event-report-options';
+
+const count = (value: number) => new Intl.NumberFormat('pt-BR').format(value);
+const money = (value: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value / 100);
+
+function Distribution({ title, buckets = [], registered, present, attendanceEnabled }: { title: string; buckets: PostEventBucket[]; registered: number; present: number; attendanceEnabled: boolean }) {
+  return <div className={styles.scroll}><table className={styles.table}>
+    <caption>{title}</caption>
+    <thead><tr><th scope="col">Grupo</th><th scope="col">Inscritos</th><th scope="col">% inscritos</th>{attendanceEnabled && <><th scope="col">Presentes</th><th scope="col">% presentes</th></>}</tr></thead>
+    <tbody>{(buckets ?? []).length ? (buckets ?? []).map((row, index) => <tr key={`${row.label}-${index}`}><th scope="row">{row.label}</th><td>{count(row.registered)}</td><td>{reportPercent(row.registered, registered)}<progress max={Math.max(registered, 1)} value={row.registered} aria-label={`${row.label}: ${reportPercent(row.registered, registered)} dos inscritos elegíveis`} /></td>{attendanceEnabled && <><td>{count(row.present)}</td><td>{reportPercent(row.present, present)}</td></>}</tr>) : <tr><td colSpan={attendanceEnabled ? 5 : 3}>Nenhum registro nesta população.</td></tr>}</tbody>
+    <tfoot><tr><th scope="row">População elegível</th><td>{count(registered)}</td><td>{registered ? '100%' : '—'}</td>{attendanceEnabled && <><td>{count(present)}</td><td>{present ? '100%' : '—'}</td></>}</tr></tfoot>
+  </table></div>;
+}
+
+function CountTable({ caption, rows }: { caption: string; rows: Array<{ label: string; count: number }> }) {
+  const total = rows.reduce((sum, row) => sum + row.count, 0);
+  return <div className={styles.scroll}><table className={styles.table}><caption>{caption}</caption><thead><tr><th scope="col">Grupo</th><th scope="col">Quantidade</th><th scope="col">Percentual</th></tr></thead><tbody>{rows.length ? rows.map((row) => <tr key={row.label}><th scope="row">{row.label}</th><td>{count(row.count)}</td><td>{reportPercent(row.count, total)}</td></tr>) : <tr><td colSpan={3}>Nenhum registro disponível.</td></tr>}</tbody><tfoot><tr><th scope="row">Total</th><td>{count(total)}</td><td>{total ? '100%' : '—'}</td></tr></tfoot></table></div>;
+}
+
+export default function PostEventReports({ eventId }: { eventId: string }) {
+  const router = useRouter();
+  const [view, setView] = useState<{ eventId: string; data: PostEventReport | null; loading: boolean; error: string }>({ eventId, data: null, loading: true, error: '' });
+  const [reload, setReload] = useState(0);
+  const [section, setSection] = useState('all');
+  const [day, setDay] = useState('all');
+  const [notice, setNotice] = useState('');
+  const data = view.eventId === eventId ? view.data : null;
+  const reportBody = useRef<HTMLDivElement>(null);
+  useEffect(() => { reportBody.current?.focus(); }, [section]);
+
+  useEffect(() => {
+    let active = true;
+    setView({ eventId, data: null, loading: true, error: '' });
+    setSection('all'); setDay('all'); setNotice('');
+    if (!getToken()) { router.replace('/login'); return () => { active = false; }; }
+    api<PostEventReport>(`/events/${encodeURIComponent(eventId)}/registration-form/post-event-report`)
+      .then((result) => {
+        if (!active) return;
+        if (result.event.id !== eventId) throw new Error('Não foi possível carregar o relatório deste evento.');
+        setView({ eventId, data: result, loading: false, error: '' });
+      })
+      .catch((reason) => {
+        if (!active) return;
+        if (reason instanceof ApiError && reason.status === 401) router.replace('/login');
+        setView({ eventId, data: null, loading: false, error: reason instanceof ApiError && reason.status === 400 ? reason.message : 'Não foi possível carregar os relatórios. Confira seu acesso ao evento e tente novamente.' });
+      });
+    return () => { active = false; };
+  }, [eventId, router, reload]);
+
+  function exportCsv(selected = false) {
+    if (!data) return;
+    try {
+      const blob = new Blob([selected ? selectedReportCsv(data, section, day) : postEventReportCsv(data)], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a'); link.href = url;
+      link.download = `evolvia-relatorio-${selected ? section.replace(/[^a-z0-9-]/gi, '-') : 'todos'}-${eventId}.csv`;
+      document.body.appendChild(link);
+      try { link.click(); } finally {
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1_000);
+      }
+      setNotice(selected && section !== 'all' ? 'CSV do relatório selecionado exportado com os filtros aplicáveis.' : 'CSV de todos os relatórios exportado com os dados desta consulta. Os filtros de tela não restringem esta exportação.');
+    } catch {
+      setNotice('Não foi possível exportar o relatório. Atualize a consulta e tente novamente.');
+    }
+  }
+
+  if (view.eventId !== eventId || view.loading) return <section className={styles.panel} aria-busy="true"><h1>Relatórios do evento</h1><p>A EVA está consolidando os registros do evento...</p></section>;
+  if (!data) return <section className={styles.panel}><h1>Relatórios do evento</h1><p className={styles.error} role="alert">{view.error}</p><button className={styles.secondary} onClick={() => setReload((value) => value + 1)}>Tentar novamente</button></section>;
+  const r = data.registration;
+  const options = postEventReportOptions(data);
+  const selectedOption = options.find((option) => option.id === section);
+  const registrationRows = [{ label: 'Confirmadas', count: r.confirmed }, { label: 'Reservas pendentes', count: r.pending }, { label: 'Reservas expiradas', count: r.expired }, { label: 'Canceladas', count: r.cancelled }];
+  const show = (name: string) => section === 'all' || section === name;
+
+  return <section className={styles.panel} aria-labelledby="post-event-title">
+    <header className={styles.header}><div><span className={styles.eyebrow}>RELATÓRIOS DO EVENTO</span><h1 id="post-event-title">Relatórios do evento</h1><p>{data.event.name} · {data.event.profileLabel}</p><p>Consulta em {formatEventDate(data.generatedAt, data.event.timeZone, { dateStyle: 'short', timeStyle: 'short' })}. Fuso: {data.event.timeZone}{!data.event.timeZoneConfirmed && ' (fuso do evento não confirmado)'}. Ficha: revisão {data.formRevision}.</p></div><div className={styles.actions}><button className={styles.secondary} onClick={() => setReload((value) => value + 1)}>Atualizar consulta</button><button className={styles.secondary} onClick={() => window.print()}>Imprimir / salvar PDF</button><button className={styles.button} onClick={() => exportCsv(true)}>Exportar relatório selecionado</button><button className={styles.secondary} onClick={() => exportCsv()}>Exportar todos os relatórios</button></div></header>
+    <div role="status" aria-live="polite">{notice}</div>
+    {data.event.status !== 'FINISHED' && <p className={styles.notice}>Este é um acompanhamento dos registros atuais. O evento ainda não foi marcado como finalizado.</p>}
+    <div className={styles.metrics}><article className={styles.metric}><span>Inscrições confirmadas</span><strong>{count(r.confirmed)}</strong><small>Inscrições consideradas nos relatórios</small></article>{data.attendanceEnabled && <><article className={styles.metric}><span>Presentes</span><strong>{count(r.present)}</strong><small>Com primeiro credenciamento</small></article><article className={styles.metric}><span>Sem credenciamento</span><strong>{count(r.absent)}</strong><small>Inscrição confirmada sem check-in</small></article><article className={styles.metric}><span>Taxa de credenciamento</span><strong>{reportPercent(r.present, r.confirmed)}</strong><small>Presentes ÷ confirmados</small></article></>}</div>
+    <ReportCatalog key={eventId} options={options} selected={section} onSelect={setSection} links={eventReportLinks(data)} />
+    <div className={styles.toolbar}><label>Relatório selecionado<select value={section} onChange={(e) => setSection(e.target.value)}>{options.map((option) => <option key={option.id} value={option.id}>{option.title}</option>)}</select></label><p className={styles.help}>A impressão segue o relatório selecionado. Escolha exportar este relatório ou todos os dados agregados disponíveis.</p></div>
+    <div ref={reportBody} tabIndex={-1} className={styles.reportBody} role="region" aria-label={`Relatório selecionado: ${selectedOption?.title ?? 'Relatório não disponível'}`}>
+    {show('registration-status') && <section className={styles.card}><h2>Situação das inscrições e reservas</h2><p className={styles.help}>Inclui todas as situações listadas. Os demais relatórios da ficha usam somente inscrições confirmadas.</p><CountTable caption="Registros por situação" rows={registrationRows} /></section>}
+    {section === 'all' && <PostEventOverview report={data} />}
+    {show('registration') && <section className={styles.card}><h2>Inscrição e categorias</h2><p className={styles.help}>Além das confirmadas: {count(r.pending)} reservas pendentes · {count(r.expired)} expiradas · {count(r.cancelled)} canceladas.</p><Distribution title={data.attendanceEnabled ? 'Inscritos e presentes por categoria' : 'Inscritos por categoria'} buckets={data.categories} registered={r.confirmed} present={r.present} attendanceEnabled={data.attendanceEnabled} /></section>}
+    {(show('attendance') || section === 'attendance-day' || section === 'attendance-hour') && data.attendanceEnabled && <section className={styles.card}><h2>Credenciamento por dia e horário</h2><p className={styles.help}>Cada inscrição é contada uma vez. Estes dados não representam presença diária nem o fluxo completo de entradas e saídas.</p><label>Dia do primeiro credenciamento <select value={day} onChange={(e) => setDay(e.target.value)}><option value="all">Todos os dias com registro</option>{(data.firstCheckInByDay ?? []).map((row) => <option key={row.label} value={row.label}>{row.label}</option>)}</select></label><div className={styles.tables}>{section !== 'attendance-hour' && <CountTable caption="Credenciados por dia" rows={(data.firstCheckInByDay ?? []).filter((row) => day === 'all' || row.label === day)} />}{section !== 'attendance-day' && <CountTable caption="Credenciados por horário" rows={(data.firstCheckInByHour ?? []).filter((row) => day === 'all' || row.label.startsWith(day + ' '))} />}</div></section>}
+    {(show('fields') || section.startsWith('field:')) && <section><h2>Perfil dos participantes</h2><p className={styles.help}>Somente campos estatísticos habilitados na ficha. Percentuais usam a população à qual o campo se aplicava na versão preenchida.</p>{!data.fields.length && <p className={styles.notice}>Nenhum campo estatístico habilitado na ficha. Configure os campos desejados para coleta; dados anteriores não serão inferidos.</p>}<div className={styles.tables}>{data.fields.filter((field) => !section.startsWith('field:') || section === 'field:' + field.code).map((field) => <article className={styles.card} key={field.code}><h2>{field.label}</h2>{field.code === 'birth_date' && <p className={styles.help}>Idade na data de início do evento: {data.ageReferenceDay ?? 'data ainda não definida'}.</p>}<p className={styles.help}>Respostas não coletadas nesta versão: {count(field.notCollected)} · Não se aplicam: {count(field.notApplicable)}.{field.multiple && ' Múltiplas escolhas: percentuais podem ultrapassar 100%.'}</p><Distribution title={`${field.label}: inscritos${data.attendanceEnabled ? ' e presentes' : ''}`} buckets={field.buckets} registered={field.eligible} present={field.presentEligible} attendanceEnabled={data.attendanceEnabled} /></article>)}</div></section>}
+    {show('payment') && data.payment && <section className={styles.card}><h2>Pagamentos registrados</h2><div className={styles.metrics}><article className={styles.metric}><span>Valor pago</span><strong>{money(data.payment.receivedCents)}</strong><small>Pagamentos confirmados no checkout</small></article><article className={styles.metric}><span>Valor previsto das inscrições confirmadas</span><strong>{money(data.payment.confirmedPriceCents)}</strong><small>Não equivale ao valor recebido</small></article></div><CountTable caption="Situação das inscrições confirmadas" rows={[{ label: 'Pagamento confirmado no checkout', count: data.payment.paid }, { label: 'Isentas', count: data.payment.exempt }, { label: 'Pagamento em revisão', count: data.payment.review }, { label: 'Sem confirmação de checkout', count: data.payment.unverified }]} /><p className={styles.help}>Não inclui caixa presencial, taxas, estornos ou emissão fiscal. Reservas pendentes e canceladas estão no resumo de inscrições.</p></section>}
+    {show('visits') && <section className={styles.card}><h2>Visitas da página</h2><div className={styles.metrics}><article className={styles.metric}><span>Aberturas aceitas</span><strong>{count(data.visits?.total ?? 0)}</strong><small>Quantidade agregada. Não há perfil de visitante.</small></article></div><CountTable caption="Visitas por dia" rows={data.visits?.byDay ?? []} /><p className={styles.help}>Cada abertura aceita soma um; não representa visitante único. Cada instância conta até 120 aberturas do mesmo evento por minuto. Aberturas recusadas acima do limite ou sem JavaScript não entram no total. A consulta não guarda pessoa, navegador, IP nem origem.</p></section>}
+    {show('sales') && <section className={styles.card}><h2>Vendas no período</h2><p className={styles.help}>Checkouts pagos, agrupados pelo dia da confirmação no fuso do evento. Sem data de confirmação, a venda aparece em Não informada. A soma dos dias equivale ao valor recebido. Esse valor não é caixa presencial nem receita líquida.</p><div className={styles.scroll}><table className={styles.table}><caption>Vendas e valor recebido por dia</caption><thead><tr><th scope="col">Dia</th><th scope="col">Vendas</th><th scope="col">Recebido</th></tr></thead><tbody>{(data.salesByDay ?? []).length ? data.salesByDay!.map((row) => <tr key={row.label}><th scope="row">{row.label}</th><td>{count(row.sales)}</td><td>{money(row.receivedCents)}</td></tr>) : <tr><td colSpan={3}>Nenhuma venda paga neste recorte.</td></tr>}</tbody></table></div></section>}
+    {show('scientific') && data.scientific && <section className={styles.card}><h2>Produção científica</h2><CountTable caption="Trabalhos por situação registrada" rows={data.scientific.submissions.map((row) => ({ label: submissionStatusLabels[row.status] ?? row.status, count: row.count }))} /><p className={styles.help}>Atividades planejadas: {count(data.scientific.plannedActivities ?? 0)}. Planejamento não comprova apresentação ou presença.</p></section>}
+    {show('payment-category') && Array.isArray(data.payment?.categories) && <section className={styles.card}><h2>Pagamentos por categoria</h2><p className={styles.help}>Somente inscrições confirmadas. Valores recebidos correspondem aos pagamentos confirmados no checkout. Valores previstos são os preços registrados; não representam receita líquida ou caixa presencial.</p><div className={styles.scroll} tabIndex={0} role="region" aria-label="Tabela de pagamentos por categoria com rolagem horizontal"><table className={`${styles.table} ${styles.paymentTable}`}><caption>Quantidades e valores por categoria</caption><thead><tr><th scope="col">Categoria</th><th scope="col">Confirmadas</th><th scope="col">Pagas</th><th scope="col">Isentas</th><th scope="col">Em revisão</th><th scope="col">Sem confirmação</th><th scope="col">Recebido</th><th scope="col">Previsto</th></tr></thead><tbody>{data.payment.categories!.length ? data.payment.categories!.map((row, index) => <tr key={index}><th scope="row">{row.label}</th><td>{count(row.confirmed)}</td><td>{count(row.paid)}</td><td>{count(row.exempt)}</td><td>{count(row.review)}</td><td>{count(row.unverified)}</td><td>{money(row.receivedCents)}</td><td>{money(row.confirmedPriceCents)}</td></tr>) : <tr><td colSpan={8}>Nenhuma inscrição confirmada neste recorte.</td></tr>}</tbody><tfoot><tr><th scope="row">Total</th><td>{count(r.confirmed)}</td><td>{count(data.payment!.paid)}</td><td>{count(data.payment!.exempt)}</td><td>{count(data.payment!.review)}</td><td>{count(data.payment!.unverified)}</td><td>{money(data.payment!.receivedCents)}</td><td>{money(data.payment!.confirmedPriceCents)}</td></tr></tfoot></table></div></section>}
+    </div>
+    <details className={styles.card}><summary>Como interpretar os relatórios</summary><ul>{data.limitations.map((text) => <li key={text}>{text}</li>)}</ul></details>
+  </section>;
+}
+
+
+===== apps/web/lib/post-event-report.ts | blob fe813d062d3b8ea0f3ba64870689bf42c4270fd2 =====
+export type ReportPaymentCategory = { label: string; confirmed: number; paid: number; exempt: number; review: number; unverified: number; receivedCents: number; confirmedPriceCents: number };
+export type PostEventBucket = { label: string; registered: number; present: number };
+export type PostEventReport = {
+  event: { id: string; name: string; profileCode: string; profileLabel: string; status: string; startDate: string | null; endDate: string | null; timeZone: string; timeZoneConfirmed: boolean };
+  generatedAt: string; formRevision: number; publishedFormVersion: number; ageReferenceDay: string | null; enabledModules: string[]; attendanceEnabled: boolean;
+  registration: { confirmed: number; present: number; absent: number; pending: number; expired: number; cancelled: number; attendancePercent: number | null };
+  payment: { paid: number; exempt: number; review: number; unverified: number; receivedCents: number; confirmedPriceCents: number; categories?: ReportPaymentCategory[] } | null;
+  categories: PostEventBucket[];
+  firstCheckInByDay: Array<{ label: string; count: number }>;
+  firstCheckInByHour: Array<{ label: string; count: number }>;
+  fields: Array<{ code: string; label: string; multiple: boolean; eligible: number; presentEligible: number; notCollected: number; notApplicable: number; buckets: PostEventBucket[] }>;
+  scientific: { submissions: Array<{ status: string; count: number }>; plannedActivities: number | null } | null;
+  visits?: { total: number; byDay: Array<{ label: string; count: number }> };
+  salesByDay?: Array<{ label: string; sales: number; receivedCents: number }>;
+  limitations: string[];
+};
+export const submissionStatusLabels: Record<string, string> = { DRAFT: 'Rascunho', INCOMPLETE: 'Incompleto', SUBMITTED: 'Submetido', UNDER_REVIEW: 'Em avaliação', ACCEPTED: 'Aceito', REJECTED: 'Recusado', ACCEPTED_WITH_CHANGES: 'Aceito com ajustes' };
+export function reportPercent(count: number, total: number): string {
+  return total > 0 ? `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 }).format(100 * count / total)}%` : '—';
+}
+export function reportCsvCell(value: unknown): string {
+  let text = String(value ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, '');
+  if (/^[\s\uFEFF]*[=+@-]/u.test(text)) text = `'${text}`;
+  return `"${text.replace(/"/gu, '""')}"`;
+}
+export function postEventReportCsv(report: PostEventReport): string {
+  const rows: unknown[][] = [
+    ['Evento', report.event.name], ['Perfil', report.event.profileLabel], ['Gerado em UTC', report.generatedAt], ['Fuso do evento', report.event.timeZone], ['Revisão da ficha', report.formRevision], ['Data de referência da idade', report.ageReferenceDay],
+    ['Relatório', 'Grupo', 'Inscrições confirmadas', 'Presentes', '% inscritos', '% presentes'],
+  ];
+  const add = (title: string, buckets: PostEventBucket[], registered: number, present: number) => (buckets ?? []).forEach((b) => rows.push([title, b.label, b.registered, report.attendanceEnabled ? b.present : 'Não habilitado', reportPercent(b.registered, registered), report.attendanceEnabled ? reportPercent(b.present, present) : 'Não habilitado']));
+  const r = report.registration;
+  rows.push(['Resumo', 'Confirmados / presentes', r.confirmed, report.attendanceEnabled ? r.present : 'Não habilitado', '', report.attendanceEnabled ? reportPercent(r.present, r.confirmed) : 'Não habilitado'], ['Resumo', 'Sem primeiro credenciamento', report.attendanceEnabled ? r.absent : 'Não habilitado'], ['Reservas', 'Pendentes', r.pending], ['Reservas', 'Expiradas', r.expired], ['Reservas', 'Canceladas', r.cancelled]);
+  add('Categoria', report.categories, r.confirmed, r.present);
+  report.fields.forEach((field) => {
+    rows.push([field.label, 'Elegíveis / presentes elegíveis', field.eligible, report.attendanceEnabled ? field.presentEligible : 'Não habilitado'], [field.label, 'Não coletado nessa versão', field.notCollected], [field.label, 'Não se aplica', field.notApplicable]);
+    add(field.label, field.buckets, field.eligible, field.presentEligible);
+  });
+  (report.attendanceEnabled ? (report.firstCheckInByDay ?? []) : []).forEach((b) => rows.push(['Primeiro credenciamento por dia', b.label, b.count]));
+  (report.attendanceEnabled ? (report.firstCheckInByHour ?? []) : []).forEach((b) => rows.push(['Primeiro credenciamento por hora', b.label, b.count]));
+  if (report.payment) {
+    const p = report.payment;
+    rows.push(['Pagamentos', 'Pagos (checkout PAID)', p.paid], ['Pagamentos', 'Isentos', p.exempt], ['Pagamentos', 'Em revisão', p.review], ['Pagamentos', 'Sem confirmação de checkout', p.unverified], ['Pagamentos', 'Valor pago em centavos', p.receivedCents], ['Pagamentos', 'Preço de inscrições confirmadas em centavos', p.confirmedPriceCents]);
+    if (p.categories) {
+      rows.push(['Pagamentos por categoria', 'Categoria', 'Confirmadas', 'Pagas', 'Isentas', 'Em revisão', 'Sem confirmação de pagamento', 'Recebido em centavos', 'Previsto em centavos']);
+      p.categories.forEach((row) => rows.push(['Pagamentos por categoria', row.label, row.confirmed, row.paid, row.exempt, row.review, row.unverified, row.receivedCents, row.confirmedPriceCents]));
+    }
+  }
+  (report.visits?.byDay ?? []).forEach((row) => rows.push(['Visitas da página', row.label, row.count]));
+  if (report.visits) rows.push(['Visitas da página', 'Total', report.visits.total], ['Visitas da página', 'Critério', 'Quantidade agregada. Não identifica visitante.']);
+  (report.salesByDay ?? []).forEach((row) => rows.push(['Vendas no período', row.label, row.sales, row.receivedCents]));
+  if (report.salesByDay) rows.push(['Vendas no período', 'Critério', 'A soma dos dias equivale ao valor recebido. Checkout sem data de confirmação entra em Não informada. Não identifica comprador.']);
+  report.scientific?.submissions.forEach((b) => rows.push(['Científico', submissionStatusLabels[b.status] ?? b.status, b.count]));
+  report.limitations.forEach((text) => rows.push(['Como interpretar', text]));
+  return '\uFEFF' + rows.map((row) => row.map(reportCsvCell).join(';')).join('\r\n') + '\r\n';
+}
+
+
+===== apps/web/lib/post-event-report-options.ts | blob e2a4b79a75c0136dfd3cb981df1c91d4364fdea9 =====
+import { postEventReportCsv, reportCsvCell, reportPercent, submissionStatusLabels, type PostEventReport } from './post-event-report';
+
+export type ReportOption = { id: string; title: string; description: string; group: string };
+export function postEventReportOptions(report: PostEventReport): ReportOption[] {
+  const options: ReportOption[] = [
+    { id: 'all', title: 'Visão geral', description: 'Resumo e todos os relatórios disponíveis.', group: 'Visão geral' },
+    { id: 'registration', title: 'Inscrições por categoria', description: report.attendanceEnabled ? 'Inscrições confirmadas e credenciamento por categoria.' : 'Inscrições confirmadas por categoria.', group: 'Inscrições' },
+    { id: 'registration-status', title: 'Situação das inscrições e reservas', description: 'Confirmadas, pendentes, expiradas e canceladas.', group: 'Inscrições' },
+  ];
+  if (report.attendanceEnabled) options.push(
+    { id: 'attendance', title: 'Resumo do credenciamento', description: 'Primeiro credenciamento por dia e horário.', group: 'Credenciamento' },
+    { id: 'attendance-day', title: 'Credenciados por dia', description: 'Data do primeiro credenciamento de cada inscrição.', group: 'Credenciamento' },
+    { id: 'attendance-hour', title: 'Credenciados por horário', description: 'Primeiro credenciamento por hora, com filtro de dia.', group: 'Credenciamento' },
+  );
+  if (report.fields.length) options.push({ id: 'fields', title: 'Perfil dos participantes', description: 'Todos os campos estatísticos habilitados na ficha.', group: 'Perfil dos participantes' });
+  for (const field of report.fields) options.push({ id: 'field:' + field.code, title: field.label, description: report.attendanceEnabled ? 'Respostas e credenciamento neste campo.' : 'Distribuição das respostas neste campo.', group: 'Perfil dos participantes' });
+  if (report.payment) {
+    options.push({ id: 'payment', title: 'Resumo de pagamentos', description: 'Valores e situações dos pagamentos registrados.', group: 'Financeiro' });
+    if (Array.isArray(report.payment.categories)) options.push({ id: 'payment-category', title: 'Pagamentos por categoria', description: 'Quantidades e valores das inscrições confirmadas.', group: 'Financeiro' });
+  }
+  if (report.scientific) options.push({ id: 'scientific', title: 'Situação dos trabalhos científicos', description: 'Trabalhos agrupados pela situação registrada.', group: 'Científico' });
+  options.push(
+    { id: 'visits', title: 'Visitas da página', description: 'Aberturas agregadas da página pública, sem identificar visitantes.', group: 'Resultados' },
+    { id: 'sales', title: 'Vendas no período', description: 'Checkouts pagos por dia e valor recebido.', group: 'Resultados' },
+  );
+  return options;
+}
+
+export function selectedReportCsv(report: PostEventReport, id: string, day = 'all'): string {
+  const option = postEventReportOptions(report).find((item) => item.id === id);
+  if (!option) throw new Error('Este relatório não está disponível no evento.');
+  if (id === 'all') return postEventReportCsv(report);
+  const rows: unknown[][] = [
+    ['Evento', report.event.name], ['Relatório selecionado', option.title], ['Consulta em UTC', report.generatedAt],
+    ['Fuso do evento', report.event.timeZone], ['Revisão da ficha', report.formRevision],
+  ];
+  const distribution = (title: string, buckets: PostEventReport['categories'], eligible: number, present: number) => {
+    rows.push(['Relatório', 'Grupo', 'Inscrições confirmadas', 'Credenciados', '% inscritos elegíveis', '% credenciados elegíveis']);
+    for (const row of buckets ?? []) rows.push([title, row.label, row.registered, report.attendanceEnabled ? row.present : 'Não habilitado', reportPercent(row.registered, eligible), report.attendanceEnabled ? reportPercent(row.present, present) : 'Não habilitado']);
+    rows.push([title, 'População elegível', eligible, report.attendanceEnabled ? present : 'Não habilitado']);
+  };
+  const counted = (title: string, buckets: Array<{label: string; count: number}>) => {
+    rows.push(['Relatório', 'Grupo', 'Quantidade', 'Percentual']);
+    const total = buckets.reduce((sum, row) => sum + row.count, 0);
+    for (const row of buckets ?? []) rows.push([title, row.label, row.count, reportPercent(row.count, total)]);
+    rows.push([title, 'Total do recorte', total]);
+  };
+  if (id === 'registration') distribution(option.title, report.categories, report.registration.confirmed, report.registration.present);
+  if (id === 'registration-status') counted(option.title, [
+    {label:'Confirmadas', count:report.registration.confirmed}, {label:'Reservas pendentes', count:report.registration.pending},
+    {label:'Reservas expiradas', count:report.registration.expired}, {label:'Canceladas', count:report.registration.cancelled},
+  ]);
+  if (id.startsWith('attendance')) {
+    rows.push(['Dia selecionado', day === 'all' ? 'Todos os dias com registro' : day], ['Critério', 'Cada inscrição conta uma vez, no primeiro credenciamento. Não representa fluxo de entradas e saídas.']);
+    if (id !== 'attendance-hour') counted('Credenciados por dia', (report.firstCheckInByDay ?? []).filter((row) => day === 'all' || row.label === day));
+    if (id !== 'attendance-day') counted('Credenciados por horário', (report.firstCheckInByHour ?? []).filter((row) => day === 'all' || row.label.startsWith(day + ' ')));
+  }
+  if (id === 'fields' || id.startsWith('field:')) for (const field of report.fields.filter((field) => id === 'fields' || id === 'field:' + field.code)) {
+    rows.push(['Campo', field.label], ['Não coletados nesta versão', field.notCollected], ['Não se aplica', field.notApplicable]);
+    if (field.code === 'birth_date') rows.push(['Data de referência da idade', report.ageReferenceDay ?? 'Data não definida']);
+    if (field.multiple) rows.push(['Critério', 'Múltiplas escolhas: os percentuais podem ultrapassar 100%.']);
+    distribution(field.label, field.buckets, field.eligible, field.presentEligible);
+  }
+  if (id === 'payment' && report.payment) {
+    const p = report.payment;
+    counted(option.title, [{label:'Pagas',count:p.paid},{label:'Isentas',count:p.exempt},{label:'Em revisão',count:p.review},{label:'Sem confirmação de pagamento',count:p.unverified}]);
+    rows.push(['Valor recebido em centavos',p.receivedCents],['Valor previsto em centavos',p.confirmedPriceCents],['Critério','Somente inscrições confirmadas. Valor recebido é o valor de pagamentos confirmados no checkout; não representa caixa presencial ou receita líquida.']);
+  }
+  if (id === 'payment-category' && report.payment?.categories) {
+    rows.push(['Categoria','Confirmadas','Pagas','Isentas','Em revisão','Sem confirmação de pagamento','Valor recebido em centavos','Valor previsto em centavos']);
+    for (const row of report.payment.categories) rows.push([row.label,row.confirmed,row.paid,row.exempt,row.review,row.unverified,row.receivedCents,row.confirmedPriceCents]);
+    rows.push(['Critério','Somente inscrições confirmadas. Valores recebidos e preços previstos são distintos; não representam caixa presencial ou receita líquida.']);
+  }
+  if (id === 'visits') {
+    counted(option.title, report.visits?.byDay ?? []);
+    rows.push(['Total', report.visits?.total ?? 0], ['Critério', 'Quantidade agregada de aberturas da página pública. Não identifica pessoa, navegador, IP nem origem.']);
+  }
+  if (id === 'sales') {
+    rows.push(['Dia', 'Vendas', 'Valor recebido em centavos']);
+    for (const row of report.salesByDay ?? []) rows.push([row.label, row.sales, row.receivedCents]);
+    rows.push(['Critério', 'Checkout pago pela data de confirmação, no fuso do evento. Sem data, o dia é Não informada e a soma dos dias equivale ao valor recebido. Não identifica comprador, nem representa caixa presencial ou receita líquida.']);
+  }
+  if (id === 'scientific' && report.scientific) {
+    counted(option.title, report.scientific.submissions.map((row) => ({label:submissionStatusLabels[row.status] ?? row.status,count:row.count})));
+    rows.push(['Atividades planejadas',report.scientific.plannedActivities ?? 0],['Critério','Aceite e planejamento não comprovam apresentação ou presença.']);
+  }
+  return '\uFEFF' + rows.map((row) => row.map(reportCsvCell).join(';')).join('\r\n') + '\r\n';
+}
+
+
+===== apps/web/components/post-event-overview.tsx | blob 727a66d64d89c592d80831382726bedb7f1e2e6b =====
+import { postEventInsights, reportBarPercent, reportQuantity } from '../lib/post-event-insights';
+import { reportPercent, submissionStatusLabels, type PostEventReport } from '../lib/post-event-report';
+import styles from './post-event-reports.module.css';
+
+const count = (value: number) => new Intl.NumberFormat('pt-BR').format(value);
+function Bars({ title, rows, note }: { title: string; rows: Array<{ label: string; count: number }>; note: string }) {
+  const maximum = Math.max(0, ...rows.map((row) => row.count));
+  return <section className={styles.chart} aria-label={title}><h3>{title}</h3><p className={styles.help}>{note}</p>
+    {maximum > 0 ? <ul className={styles.bars}>{rows.map((row, index) => <li key={`${row.label}-${index}`}><div className={styles.barLabel}><span>{row.label}</span><strong>{count(row.count)}</strong></div><div className={styles.barTrack} aria-hidden="true"><span style={{ width: `${reportBarPercent(row.count, maximum)}%` }} /></div></li>)}</ul> : <p className={styles.chartEmpty}>Ainda não há registros para este gráfico.</p>}
+  </section>;
+}
+export default function PostEventOverview({ report }: { report: PostEventReport }) {
+  const r = report.registration;
+  const insights = postEventInsights(report);
+  const categories = (report.categories ?? []).slice().sort((a, b) => b.registered - a.registered || (a.label ?? '').localeCompare(b.label ?? '', 'pt-BR'));
+  const hours = report.attendanceEnabled ? (report.firstCheckInByHour ?? []).slice().sort((a, b) => b.count - a.count || (a.label ?? '').localeCompare(b.label ?? '')) : [];
+  return <section aria-labelledby="results-overview-title" className={styles.overview}>
+    <header className={styles.overviewHeading}><div><span className={styles.eyebrow}>VISÃO EXECUTIVA</span><h2 id="results-overview-title">Do registro ao resultado</h2><p>Uma leitura visual dos dados disponíveis neste evento.</p></div><span className={styles.overviewBadge}>Dados da consulta atual</span></header>
+    {report.attendanceEnabled && <section className={styles.attendanceOverview} aria-label="Credenciamento das inscrições confirmadas"><div><span>Taxa de credenciamento</span><strong>{reportPercent(r.present, r.confirmed)}</strong><p>{reportQuantity(r.present, 'inscrição credenciada', 'inscrições credenciadas')} de {reportQuantity(r.confirmed, 'inscrição confirmada', 'inscrições confirmadas')}</p></div><div className={styles.attendanceBar}><div className={styles.barTrack} aria-hidden="true"><span style={{ width: `${reportBarPercent(r.present, r.confirmed)}%` }} /></div><p>{r.confirmed ? `${reportQuantity(r.absent, 'inscrição', 'inscrições')} ainda sem primeiro credenciamento` : 'Sem inscrições confirmadas para calcular a taxa.'}</p></div></section>}
+    <div className={styles.chartGrid}>
+      <Bars title="Inscrições por categoria" rows={categories.slice(0, 8).map((row) => ({ label: row.label, count: row.registered }))} note={categories.length > 8 ? 'As oito maiores categorias. Todas estão na tabela e no CSV.' : 'Somente inscrições confirmadas. Comprimento relativo à maior categoria.'} />
+      {report.attendanceEnabled && <Bars title="Horários com mais primeiros credenciamentos" rows={hours.slice(0, 6)} note={`Até seis horários com mais registros, em ${report.event.timeZone}. Cada inscrição conta uma vez.`} />}
+      {Array.isArray(report.scientific?.submissions) && <Bars title="Situação dos trabalhos científicos" rows={report.scientific!.submissions.map((row) => ({ label: submissionStatusLabels[row.status] ?? row.status, count: row.count }))} note="Estados registrados nos trabalhos. Não representam apresentações realizadas." />}
+    </div>
+    {insights.length > 0 && <section className={styles.insightSection} aria-labelledby="eva-results-title"><div className={styles.evaHeader}><span className={styles.evaMark} aria-hidden="true">EVA</span><div><h3 id="eva-results-title">Síntese dos registros</h3><p>Cálculos a partir dos agregados desta consulta.</p></div></div><div className={styles.insights}>{insights.map((insight) => <article key={insight.title}><span>{insight.title}</span><strong>{insight.value}</strong><p>{insight.detail}</p></article>)}</div></section>}
+    <p className={styles.help}>Os detalhamentos abaixo preservam as populações e os critérios de cada relatório.</p>
+  </section>;
+}
