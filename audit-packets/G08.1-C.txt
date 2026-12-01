@@ -1,0 +1,377 @@
+EVOLVIA G08.1-C — Proxy, HTTP and rate limit
+Source HEAD: 23166b5e5aa195b1b0638644cec2c901867f620b
+Versioned configuration only; installed topology unverified.
+
+===== apps/api/src/trusted-proxy-policy.ts | blob ee287c46b446fb64b714609daeb5a4d0edd0641d =====
+import { isIP } from 'node:net';
+import { URL } from 'node:url';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+
+// Canonicalize IPv6 and mapped IPv4, including the form emitted by Node sockets.
+function canonicalIp(value: string): string | null {
+  if (value.includes('%')) return null;
+  const family = isIP(value);
+  if (family === 4) return value;
+  if (family !== 6) return null;
+  const address = new URL('http://[' + value + ']/').hostname.slice(1, -1);
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(address);
+  if (!mapped) return address;
+  const hi = parseInt(mapped[1], 16);
+  const lo = parseInt(mapped[2], 16);
+  return [hi >> 8, hi & 255, lo >> 8, lo & 255].join('.');
+}
+
+/** Explicit exact peer addresses only. Empty configuration trusts no proxy. */
+export function trustedProxyPolicy(raw: string | undefined): (address: string, hop: number) => boolean {
+  const configured = raw?.trim() ?? '';
+  const peers = new Set<string>();
+  if (configured) {
+    for (const item of configured.split(',')) {
+      const address = canonicalIp(item.trim());
+      if (!address || address === '0.0.0.0' || address === '::') {
+        throw new Error('EVOLVIA_TRUSTED_PROXY_IPS deve conter somente IPs individuais válidos.');
+      }
+      peers.add(address);
+    }
+  }
+  // Only the socket peer, never another address supplied in a forwarded chain.
+  return (address, hop) => hop === 0 && peers.has(canonicalIp(address) ?? '');
+}
+
+export function configureTrustedProxy(app: Pick<NestExpressApplication, 'set'>, raw: string | undefined): void {
+  app.set('trust proxy', trustedProxyPolicy(raw));
+}
+
+/** Only the already resolved Express IP (or socket fallback) is used. Invalid
+ * values share a single restrictive bucket; never hash arbitrary header text. */
+export function masterRateLimitOrigin(ip: string | undefined, socketIp: string | undefined): string {
+  return canonicalIp(ip ?? socketIp ?? '') ?? 'unknown';
+}
+
+
+===== apps/api/src/main.ts | blob 036ebbdca1c06d3333cd33644187d946513a0453 =====
+import { ValidationPipe } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { AppModule } from './app.module';
+import { GlobalExceptionFilter } from './global-exception.filter';
+import { configureHttpBodyParsers } from './http-body-policy';
+import { validationExceptionFactory } from './validation-errors';
+import { configureTrustedProxy } from './trusted-proxy-policy';
+
+async function bootstrap(): Promise<void> {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    bodyParser: false,
+  });
+  configureTrustedProxy(app, process.env.EVOLVIA_TRUSTED_PROXY_IPS);
+  configureHttpBodyParsers(app);
+  app.useGlobalFilters(new GlobalExceptionFilter());
+  app.useGlobalPipes(new ValidationPipe({
+    whitelist: true,
+    transform: true,
+    forbidNonWhitelisted: true,
+    exceptionFactory: validationExceptionFactory,
+  }));
+  await app.listen(Number(process.env.PORT ?? 4000), '0.0.0.0');
+}
+bootstrap();
+
+
+===== apps/api/src/auth/password-recovery-rate-limiter.ts | blob 0c24a3bd2bda8194a313f4824bdd635881dd809f =====
+import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../prisma.service';
+
+export const PASSWORD_RECOVERY_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+export const PASSWORD_RECOVERY_ORIGIN_LIMIT = 5;
+export const PASSWORD_RECOVERY_IDENTITY_LIMIT = 3;
+
+const MAX_SERIALIZABLE_ATTEMPTS = 3;
+const SAFE_KEY_HASH = /^[a-f0-9]{64}$/u;
+
+export class PasswordRecoveryRateLimitExceededError extends Error {
+  readonly retryAfterMs: number;
+
+  constructor(retryAfterMs: number) {
+    super('Limite temporário de solicitações de recuperação atingido.');
+    this.name = 'PasswordRecoveryRateLimitExceededError';
+    this.retryAfterMs = Math.max(0, retryAfterMs);
+  }
+}
+
+export interface PasswordRecoveryRateLimiter {
+  assertAllowed(
+    input: Readonly<{
+      originKey: string;
+      identityKey: string;
+    }>,
+    now?: Date,
+  ): Promise<void>;
+}
+
+@Injectable()
+export class PrismaPasswordRecoveryRateLimiter implements PasswordRecoveryRateLimiter {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async assertAllowed(
+    input: Readonly<{
+      originKey: string;
+      identityKey: string;
+    }>,
+    now = new Date(),
+  ): Promise<void> {
+    this.assertSafeKey(input.originKey);
+    this.assertSafeKey(input.identityKey);
+
+    const windowStartedAt = new Date(
+      Math.floor(now.getTime() / PASSWORD_RECOVERY_RATE_LIMIT_WINDOW_MS) *
+        PASSWORD_RECOVERY_RATE_LIMIT_WINDOW_MS,
+    );
+    const expiresAt = new Date(
+      windowStartedAt.getTime() + PASSWORD_RECOVERY_RATE_LIMIT_WINDOW_MS,
+    );
+    const buckets = [
+      {
+        dimension: 'ORIGIN',
+        keyHash: input.originKey,
+        limit: PASSWORD_RECOVERY_ORIGIN_LIMIT,
+      },
+      {
+        dimension: 'IDENTITY',
+        keyHash: input.identityKey,
+        limit: PASSWORD_RECOVERY_IDENTITY_LIMIT,
+      },
+    ] as const;
+
+    for (let attempt = 1; attempt <= MAX_SERIALIZABLE_ATTEMPTS; attempt += 1) {
+      try {
+        await this.prisma.$transaction(
+          async (tx) => {
+            await tx.passwordRecoveryRateLimitBucket.deleteMany({
+              where: { expiresAt: { lte: now } },
+            });
+
+            for (const bucket of buckets) {
+              const current = await tx.passwordRecoveryRateLimitBucket.findUnique({
+                where: {
+                  dimension_keyHash_windowStartedAt: {
+                    dimension: bucket.dimension,
+                    keyHash: bucket.keyHash,
+                    windowStartedAt,
+                  },
+                },
+                select: { requestCount: true },
+              });
+
+              if (current && current.requestCount >= bucket.limit) {
+                throw new PasswordRecoveryRateLimitExceededError(
+                  expiresAt.getTime() - now.getTime(),
+                );
+              }
+            }
+
+            for (const bucket of buckets) {
+              await tx.passwordRecoveryRateLimitBucket.upsert({
+                where: {
+                  dimension_keyHash_windowStartedAt: {
+                    dimension: bucket.dimension,
+                    keyHash: bucket.keyHash,
+                    windowStartedAt,
+                  },
+                },
+                create: {
+                  dimension: bucket.dimension,
+                  keyHash: bucket.keyHash,
+                  windowStartedAt,
+                  requestCount: 1,
+                  expiresAt,
+                },
+                update: {
+                  requestCount: { increment: 1 },
+                  expiresAt,
+                },
+              });
+            }
+          },
+          { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+        );
+        return;
+      } catch (reason) {
+        if (reason instanceof PasswordRecoveryRateLimitExceededError) {
+          throw reason;
+        }
+        if (!this.isSerializableConflict(reason) || attempt === MAX_SERIALIZABLE_ATTEMPTS) {
+          throw reason;
+        }
+      }
+    }
+
+    throw new Error('A transação do rate limiter de recuperação não foi concluída.');
+  }
+
+  private assertSafeKey(value: string): void {
+    if (!SAFE_KEY_HASH.test(value)) {
+      throw new Error('A chave do rate limit deve ser um HMAC SHA-256 sanitizado.');
+    }
+  }
+
+  private isSerializableConflict(reason: unknown): boolean {
+    return (
+      typeof reason === 'object' &&
+      reason !== null &&
+      'code' in reason &&
+      (reason as { code?: unknown }).code === 'P2034'
+    );
+  }
+}
+
+
+===== infra/nginx/evolvia-https.conf | blob 126439a3a8d99f3baf54610e1dd3575180168de6 =====
+server {
+    server_tokens off;
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name _;
+    return 444;
+}
+
+server {
+    server_tokens off;
+    listen 80;
+    listen [::]:80;
+    server_name homologacao.evolviatecnologia.com;
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+        default_type "text/plain";
+        try_files $uri =404;
+    }
+
+    location / {
+        return 301 https://homologacao.evolviatecnologia.com$request_uri;
+    }
+}
+
+server {
+    server_tokens off;
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name homologacao.evolviatecnologia.com;
+    client_max_body_size 7m;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+
+    ssl_certificate /etc/letsencrypt/live/homologacao.evolviatecnologia.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/homologacao.evolviatecnologia.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 10m;
+    ssl_session_tickets off;
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:4000/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header Forwarded "";
+        proxy_set_header X-Forwarded-Proto https;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_hide_header Strict-Transport-Security;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header Referrer-Policy;
+        proxy_hide_header X-Frame-Options;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header Forwarded "";
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+}
+
+
+===== apps/api/tests/trusted-proxy-policy.test.mjs | blob 296e4344c4176cd002926f5b91439639c32e53dd =====
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Module } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { configureTrustedProxy, trustedProxyPolicy, masterRateLimitOrigin } from '../dist/trusted-proxy-policy.js';
+
+test('por padrão nenhum peer é confiável; configuração inválida falha fechada', () => {
+  for (const raw of [undefined, '', '  ']) {
+    assert.equal(trustedProxyPolicy(raw)('127.0.0.1', 0), false);
+  }
+  for (const raw of ['true', '1', '*', '10.0.0.0/8', 'localhost', '0.0.0.0', '::', '127.0.0.1,']) {
+    assert.throws(() => trustedProxyPolicy(raw), /somente IPs individuais/);
+  }
+});
+
+test('somente IP exato e primeiro salto; normaliza IPv4 mapeado e IPv6', () => {
+  const trust = trustedProxyPolicy('172.18.0.1, 2001:db8::1');
+  assert.equal(trust('::ffff:172.18.0.1', 0), true);
+  assert.equal(trust('::ffff:ac12:1', 0), true);
+  assert.equal(trust('2001:0db8:0:0:0:0:0:1', 0), true);
+  assert.equal(trust('172.18.0.2', 0), false);
+  assert.equal(trust('172.18.0.1', 1), false);
+});
+
+test('Nest/Express real ignora cabeçalhos de peer não confiável e só aceita o salto imediato', async () => {
+  for (const configured of ['', '127.0.0.1']) {
+    class ProbeModule {}
+    Module({})(ProbeModule);
+    const app = await NestFactory.create(ProbeModule, { logger: false });
+    configureTrustedProxy(app, configured);
+    app.getHttpAdapter().getInstance().get('/ip-probe', (req, res) => res.json({ ip: req.ip }));
+    try {
+      const server = await app.listen(0, '127.0.0.1');
+      const address = server.address();
+      const request = async (forwarded) => {
+        const response = await fetch('http://127.0.0.1:' + address.port + '/ip-probe', {
+          headers: { 'x-forwarded-for': forwarded },
+        });
+        assert.equal(response.status, 200);
+        return (await response.json()).ip;
+      };
+      assert.equal(await request('203.0.113.8, 198.51.100.7'), configured ? '198.51.100.7' : '127.0.0.1');
+      assert.equal(await request('198.51.100.9'), configured ? '198.51.100.9' : '127.0.0.1');
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test('origem Master normaliza IPs equivalentes sem confiar em texto arbitrário', () => {
+  assert.equal(masterRateLimitOrigin('::ffff:192.0.2.1', undefined), '192.0.2.1');
+  assert.equal(masterRateLimitOrigin('::ffff:c000:201', undefined), '192.0.2.1');
+  assert.equal(masterRateLimitOrigin('2001:0db8:0:0:0:0:0:1', undefined), '2001:db8::1');
+  assert.equal(masterRateLimitOrigin(undefined, '192.0.2.1'), '192.0.2.1');
+  assert.equal(masterRateLimitOrigin('forged, 192.0.2.1', '192.0.2.2'), 'unknown');
+  assert.equal(masterRateLimitOrigin(undefined, undefined), 'unknown');
+  assert.notEqual(masterRateLimitOrigin('192.0.2.1', undefined), masterRateLimitOrigin('192.0.2.2', undefined));
+});
+
+
+===== docs/governance/decisions/2026-11-30-master-trusted-proxy.md | blob de8aaae834f68372a0025cc146e70b23d2feb8b6 =====
+# Decisão — confiança restrita no proxy HTTP (#740)
+A API não confia em encaminhamentos por padrão. EVOLVIA_TRUSTED_PROXY_IPS aceita somente IPs individuais do peer imediato, separados por vírgula; valores inválidos abortam o bootstrap. Não aceita nomes, CIDR, wildcard ou número de saltos como configuração. IPv4 mapeado e IPv6 são normalizados. O Nginx de homologação, como borda direta, substitui X-Forwarded-For pelo remote_addr e fixa X-Forwarded-Proto e X-Forwarded-Host; não propaga Forwarded fornecido pelo cliente.
+
+**Implantação condicionada:** API publicada somente em loopback no host; no Docker o socket observado pela API pode ser o gateway da bridge, não 127.0.0.1. O responsável pelo ambiente deve verificar o peer efetivo por requisição via Nginx e a impossibilidade de acesso não confiável através desse mesmo peer antes de configurar seu IP exato no .env do Compose. Não presumir gateway, não confiar em toda a subnet; se outros processos não confiáveis alcançam a API com o mesmo peer, isolar a comunicação proxy/API antes de habilitar. Sem valor configurado, a API continua usando o socket, podendo agrupar usuários atrás do proxy; isso não constitui aceite do rate limit por origem. Nenhuma mudança de rede ativa é feita por esta PR.
+
+**Aceite:** confirmar nginx -t, configuração efetiva de cabeçalhos e bind loopback; provar dois clientes distintos e uma requisição com X-Forwarded-For forjado pela borda, além de acesso direto não confiável. Confirmar chaves de rate limit distintas por origem, sem divulgar IP bruto ou segredo. Revalidar após mudança de topologia. CI local descartável não substitui homologação.
+
+Rollback: remover EVOLVIA_TRUSTED_PROXY_IPS, recriar API e restaurar configuração anterior revisada se necessário; suspender inscrição Master enquanto a resolução de IP real não estiver demonstrada.
