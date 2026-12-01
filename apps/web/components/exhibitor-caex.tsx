@@ -214,7 +214,7 @@ function CaexDesk({ eventId }: { eventId: string }) {
           <button className={styles.secondary} type="button" onClick={() => { setQuery(''); setKind('ALL'); }}>Limpar filtros</button>
         </form>
         {home.listLimited?.credentials && <p role="status" className={styles.note}>Esta lista apresenta apenas uma parte das credenciais do evento. Para localizar todas as credenciais de uma empresa, abra a busca de empresas em {audience === 'PROVIDER' ? 'Prestadores' : 'Expositores'}.</p>}
-        <p role="status">{credentials.length} {credentials.length === 1 ? 'credencial nesta lista' : 'credenciais nesta lista'}.</p>
+        <p role="status">{credentials.length} {credentials.length === 1 ? 'credencial nesta lista' : 'credenciais nesta lista'}{home.listLimited?.credentials && ` (de ${audience === 'PROVIDER' ? home.summary.providers.credentials : home.summary.exhibitors.credentials} credenciais cadastradas neste público, antes dos filtros)`}.</p>
         <div className={styles.tableWrap} tabIndex={0} role="region" aria-label="Lista com rolagem horizontal">
           <table>
             <caption>Listagem de credenciais</caption>
