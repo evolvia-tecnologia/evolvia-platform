@@ -1,0 +1,947 @@
+EVOLVIA | source snapshots
+PR759 9fbdc919db524c82702643af2ae33a2e790134ff
+Develop ec8d7fb4fade09e7c04bab04ea45c5f7c84c356d
+
+===== apps/api/src/registration-reservations.controller.ts | b8bdcd7df416b47ed11d9875e66b2fe34c9e2b57 =====
+import { Body, Controller, Get, Headers, Param, Post, Res, Req } from '@nestjs/common';
+import { assertAccessRate, type AccessShieldRequest } from './access-shield';
+import { PublicRegistrationInput } from './registration-reservations-policy';
+import { PublicRegistrationOrderInput } from './registration-order-policy';
+import { RegistrationCategoryProofService } from './registration-category-proof.service';
+import { RegistrationReservationsService } from './registration-reservations.service';
+import { RegistrationTermsDocumentService } from './registration-terms-document.service';
+
+@Controller('public/events/:slug/registration')
+export class RegistrationReservationsController {
+  constructor(
+    private readonly reservations: RegistrationReservationsService,
+    private readonly termsDocuments: RegistrationTermsDocumentService,
+    private readonly categoryProofs: RegistrationCategoryProofService,
+  ) {}
+
+  @Get()
+  getOptions(@Param('slug') slug: string) {
+    return this.reservations.getOptions(slug);
+  }
+
+  @Get('terms')
+  async terms(
+    @Param('slug') slug: string,
+    @Res() response: { setHeader(name: string, value: string | number): void; end(body: Buffer): void },
+  ) {
+    const result = await this.termsDocuments.readPublic(slug);
+    const headers = this.termsDocuments.headers();
+    for (const [name, value] of Object.entries(headers)) response.setHeader(name, value);
+    response.setHeader('Content-Length', result.bytes.length);
+    response.end(result.bytes);
+  }
+
+  // Somente prévia: nenhuma inscrição ou pagamento é criado nesta rota.
+  @Post('orders/preview')
+  previewOrder(
+    @Req() request: AccessShieldRequest,
+    @Param('slug') slug: string,
+    @Body() input: PublicRegistrationOrderInput,
+  ) {
+    // Limite próprio: prévias repetidas não devem consumir a cota de checkout real.
+    assertAccessRate(request, 'public-checkout-preview', 20);
+    return this.reservations.previewOrder(slug, input);
+  }
+
+  @Post('orders')
+  reserveOrder(
+    @Req() request: AccessShieldRequest,
+    @Param('slug') slug: string,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Body() input: PublicRegistrationOrderInput,
+  ) {
+    assertAccessRate(request, 'public-checkout', 20);
+    return this.reservations.reserveOrder(slug, input, idempotencyKey);
+  }
+
+  @Post('reservations')
+  reserve(
+    @Param('slug') slug: string,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Body() input: PublicRegistrationInput,
+  ) {
+    return this.reservations.reserve(slug, input, idempotencyKey);
+  }
+
+  @Post('reservations/:protocol/category-proof')
+  attachCategoryProof(
+    @Param('slug') slug: string,
+    @Param('protocol') protocol: string,
+    @Body() input: unknown,
+  ) {
+    return this.categoryProofs.attach(slug, protocol, input);
+  }
+}
+
+
+===== apps/api/src/registration-reservations-policy.ts | 9ebe156fc44d14f2691614ea24b3bb259ce9e4f7 =====
+import { normalizeRegistrationPhone } from './registration-phone.ts';
+export type PublicRegistrationAnswer = string | number | boolean | string[];
+export type PublicRegistrationInput = {
+  categoryId: string;
+  lotId: string;
+  benefitCode?: string;
+  answers: Record<string, PublicRegistrationAnswer>;
+  billing?: BillingDeclaration;
+};
+
+export type BillingParty = { kind: 'PERSON' | 'COMPANY'; name: string; document: string; email: string };
+export type BillingDeclaration = { payer: BillingParty; recipient: BillingParty };
+
+export class RegistrationReservationPolicyError extends Error {}
+
+const REQUIRED_CODES = ['full_name', 'preferred_name', 'identity_document', 'email', 'phone'] as const;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
+const SAFE_ID = /^[A-Za-z0-9_-]{8,64}$/u;
+const SAFE_BENEFIT = /^[A-Z0-9][A-Z0-9_-]{2,31}$/u;
+const SAFE_KEY = /^[A-Za-z0-9._:-]{16,128}$/u;
+
+function formTextHasInjection(value: string): boolean {
+  return /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(value) || /[<>`]|\$\{|javascript\s*:/iu.test(value);
+}
+
+function requiredString(answers: Record<string, PublicRegistrationAnswer>, code: string, max: number): string {
+  const value = answers[code];
+  if (typeof value !== 'string' || value.trim().length < 2 || value.trim().length > max) {
+    throw new RegistrationReservationPolicyError(`Preencha corretamente o campo obrigatório: ${code}.`);
+  }
+  return value.trim();
+}
+
+export function normalizeIdempotencyKey(value: string | undefined): string {
+  const normalized = value?.trim() ?? '';
+  if (!SAFE_KEY.test(normalized)) {
+    throw new RegistrationReservationPolicyError('Envie uma chave Idempotency-Key válida com 16 a 128 caracteres.');
+  }
+  return normalized;
+}
+
+function normalizeBillingParty(value: BillingParty, label: string): BillingParty {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !['PERSON', 'COMPANY'].includes(value.kind)) {
+    throw new RegistrationReservationPolicyError(`Informe o tipo do ${label}.`);
+  }
+  const name = typeof value.name === 'string' ? value.name.trim().replace(/\s+/gu, ' ') : '';
+  if (formTextHasInjection(name)) throw new RegistrationReservationPolicyError(`Preencha nome, documento e e-mail válidos do ${label}.`);
+  const document = typeof value.document === 'string' ? value.document.replace(/[^A-Za-z0-9]/gu, '').toUpperCase() : '';
+  const email = typeof value.email === 'string' ? value.email.trim().toLowerCase() : '';
+  if (name.length < 2 || name.length > 180 || document.length < 5 || document.length > 40 || !EMAIL.test(email) || email.length > 254) {
+    throw new RegistrationReservationPolicyError(`Preencha nome, documento e e-mail válidos do ${label}.`);
+  }
+  if (value.kind === 'COMPANY' && !/^\d{14}$/u.test(document)) {
+    throw new RegistrationReservationPolicyError(`Informe o CNPJ de 14 dígitos do ${label}.`);
+  }
+  return { kind: value.kind, name, document, email };
+}
+
+export function normalizePublicRegistration(input: PublicRegistrationInput): PublicRegistrationInput {
+  if (!input || typeof input !== 'object' || !SAFE_ID.test(input.categoryId ?? '') || !SAFE_ID.test(input.lotId ?? '')) {
+    throw new RegistrationReservationPolicyError('Selecione uma categoria e um lote válidos.');
+  }
+  if (!input.answers || typeof input.answers !== 'object' || Array.isArray(input.answers)) {
+    throw new RegistrationReservationPolicyError('A ficha de inscrição é obrigatória.');
+  }
+  const answers: Record<string, PublicRegistrationAnswer> = {};
+  const entries = Object.entries(input.answers);
+  if (entries.length > 80) throw new RegistrationReservationPolicyError('A ficha excede o limite de campos.');
+  for (const [code, value] of entries) {
+    if (!/^[a-z][a-z0-9_]{1,63}$/u.test(code)) throw new RegistrationReservationPolicyError('A ficha contém um campo inválido.');
+    if (typeof value === 'string') {
+      if (value.length > 2_000) throw new RegistrationReservationPolicyError('Um campo da ficha excede o limite permitido.');
+      const normalized = value.trim().replace(/\s+/gu, ' ');
+      if (formTextHasInjection(normalized)) throw new RegistrationReservationPolicyError('Um campo da ficha contém conteúdo não permitido.');
+      answers[code] = normalized;
+    } else if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) {
+      answers[code] = value;
+    } else if (Array.isArray(value) && value.length <= 50 && value.every((item) => typeof item === 'string' && item.length <= 200)) {
+      const normalized = value.map((item) => item.trim());
+      if (normalized.some((item) => formTextHasInjection(item))) throw new RegistrationReservationPolicyError('Um campo da ficha contém conteúdo não permitido.');
+      answers[code] = normalized;
+    } else {
+      throw new RegistrationReservationPolicyError('A ficha contém um valor inválido.');
+    }
+  }
+  for (const code of REQUIRED_CODES) requiredString(answers, code, code === 'email' ? 254 : 180);
+  const email = String(answers.email).toLowerCase();
+  if (!EMAIL.test(email)) throw new RegistrationReservationPolicyError('Informe um e-mail válido.');
+  answers.email = email;
+  try { answers.phone = normalizeRegistrationPhone(String(answers.phone)); }
+  catch (error) { throw new RegistrationReservationPolicyError(error instanceof Error ? error.message : 'Informe um telefone válido.'); }
+  const rawIdentity = String(answers.identity_document);
+  if (!/^[A-Za-z0-9 .\/-]{5,50}$/u.test(rawIdentity)) {
+    throw new RegistrationReservationPolicyError('Informe um CPF ou documento estrangeiro válido.');
+  }
+  const identity = rawIdentity.replace(/[ .\/-]/gu, '').toUpperCase();
+  if (identity.length < 5 || identity.length > 40) {
+    throw new RegistrationReservationPolicyError('Informe um CPF ou documento estrangeiro válido.');
+  }
+  if (/^[0-9]{11}$/u.test(identity)) {
+    if (/^(\d)\1{10}$/u.test(identity) || [9, 10].some((size) => {
+      const sum = Array.from(identity.slice(0, size)).reduce((total, digit, index) => total + Number(digit) * (size + 1 - index), 0);
+      const remainder = (sum * 10) % 11;
+      return Number(identity[size]) !== (remainder === 10 ? 0 : remainder);
+    })) {
+      throw new RegistrationReservationPolicyError('Informe um CPF válido.');
+    }
+  }
+  answers.identity_document = identity;
+  if (answers.terms_acceptance !== true) throw new RegistrationReservationPolicyError('Aceite os termos e a Política de Privacidade para continuar.');
+  const benefitCode = input.benefitCode?.trim().toUpperCase() || undefined;
+  if (benefitCode && !SAFE_BENEFIT.test(benefitCode)) throw new RegistrationReservationPolicyError('Informe um código de benefício válido.');
+  if (input.billing !== undefined && (!input.billing || typeof input.billing !== 'object' || Array.isArray(input.billing))) {
+    throw new RegistrationReservationPolicyError('Informe os dados de cobrança válidos.');
+  }
+  const billing = input.billing === undefined ? undefined : {
+    payer: normalizeBillingParty(input.billing.payer, 'pagador'),
+    recipient: normalizeBillingParty(input.billing.recipient, 'tomador'),
+  };
+  return { categoryId: input.categoryId, lotId: input.lotId, benefitCode, answers, billing };
+}
+
+export function calculateRegistrationPrice(basePriceCents: number, discountPercent: number): number {
+  if (!Number.isInteger(basePriceCents) || basePriceCents < 0 || !Number.isInteger(discountPercent) || discountPercent < 0 || discountPercent > 100) {
+    throw new RegistrationReservationPolicyError('Preço ou desconto inválido.');
+  }
+  return Math.round(basePriceCents * (100 - discountPercent) / 100);
+}
+
+const TICKET_EVENT_TYPES = new Set(['Show ou entretenimento', 'Festival']);
+const NON_TICKET_PROFILES = new Set([
+  'SCIENTIFIC_EVENT',
+  'CORPORATE_TRAINING',
+  'FAIR_EXHIBITION',
+  'SOCIAL_COMMUNITY',
+]);
+
+export function isPublicTicketOffer(
+  profileCode?: string | null,
+  eventType?: string | null,
+): boolean {
+  if (profileCode === 'ENTERTAINMENT') return true;
+  if (profileCode && NON_TICKET_PROFILES.has(profileCode)) return false;
+  return TICKET_EVENT_TYPES.has(eventType ?? '');
+}
+
+export function publicOfferCategories<T extends { lots: Array<{ priceCents: number }> }>(
+  categories: T[],
+  input: { registrationMode: string; profileCode?: string | null; eventType?: string | null },
+): T[] {
+  const paidLotsExist = categories.some((category) => category.lots.some((lot) => lot.priceCents > 0));
+  if (input.registrationMode !== 'PAID' || !paidLotsExist || !isPublicTicketOffer(input.profileCode, input.eventType)) {
+    return categories;
+  }
+  return categories
+    .map((category) => ({ ...category, lots: category.lots.filter((lot) => lot.priceCents > 0) }))
+    .filter((category) => category.lots.length > 0);
+}
+
+
+
+===== apps/api/src/check-in.service.ts | 486a330a998bc0011551db3171b9004d30f35569 =====
+import { BadRequestException, GoneException, Injectable, NotFoundException } from '@nestjs/common';
+import { CapabilityStatus, EventStatus, MembershipRole, Prisma, RegistrationReservationStatus } from '@prisma/client';
+import { createHash } from 'node:crypto';
+import { AuthorizationService } from './authorization.service';
+import { verifyCredentialScan, issueCheckInCode, issueBarcodeValue } from './check-in-policy';
+import { activeCheckedInAt, recordCheckIn } from './check-in-record';
+import { printedCredential } from './credential-label';
+import { categoryLabelTemplates, categoryBadgeItems } from './credential-category-template.policy';
+import {
+  DeskPolicyError,
+  deskDisplayName,
+  labelText,
+  normalizeSelfServiceRequest,
+  readLabelConfig,
+  readSelfServiceMethods,
+  type SelfServiceMethod,
+} from './event-desk-policy';
+import { assessTotemAccess } from './totem-link-policy';
+import { PrismaService } from './prisma.service';
+import {
+  CHECK_IN_REPEATED_ACTION,
+  classifyEntranceCode,
+  hashSecret,
+} from './show-entrance.policy';
+
+const STAFF_ROLES = [MembershipRole.OWNER, MembershipRole.ADMIN, MembershipRole.MANAGER, MembershipRole.OPERATOR];
+const INVALID_CODE = 'Credencial inválida para este evento.';
+
+@Injectable()
+export class CheckInService {
+  constructor(private readonly prisma: PrismaService, private readonly authorization: AuthorizationService) {}
+
+  async checkIn(userId: string, eventId: string, input: { code?: unknown }) {
+    const event = await this.prisma.event.findFirst({
+      where: { id: eventId, status: EventStatus.PUBLISHED, organizationId: { not: null } },
+      select: { organizationId: true },
+    });
+    if (!event?.organizationId) throw new NotFoundException('Evento não encontrado.');
+    await this.authorization.requireRole(userId, event.organizationId, STAFF_ROLES);
+    const classified = classifyEntranceCode(input?.code);
+    if (classified.kind === 'INVALID') throw new BadRequestException(INVALID_CODE);
+    if (classified.kind === 'STAFF') return this.checkInStaff(userId, eventId, event.organizationId, classified.code);
+    return this.checkInTicket(userId, eventId, event.organizationId, classified.code);
+  }
+
+  private async checkInStaff(userId: string, eventId: string, organizationId: string, code: string) {
+    const credential = await this.prisma.eventStaffCredential.findFirst({
+      where: { codeHash: hashSecret(code), eventId, organizationId, active: true, revokedAt: null },
+      select: { id: true, displayName: true, duty: true },
+    });
+    if (!credential) throw new BadRequestException(INVALID_CODE);
+    const previous = await this.prisma.eventStaffAccess.count({
+      where: { credentialId: credential.id, eventId, organizationId },
+    });
+    const access = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.eventStaffAccess.create({
+        data: { organizationId, eventId, credentialId: credential.id, actorUserId: userId },
+      });
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          eventId,
+          actorUserId: userId,
+          action: 'show.staff_entered',
+          entityType: 'EventStaffCredential',
+          entityId: credential.id,
+          metadata: { duty: credential.duty, repeated: previous > 0 } satisfies Prisma.InputJsonObject,
+        },
+      });
+      return created;
+    });
+    return {
+      kind: 'STAFF' as const,
+      displayName: credential.displayName,
+      duty: credential.duty,
+      checkedInAt: access.accessedAt.toISOString(),
+      repeated: previous > 0,
+    };
+  }
+
+  private async checkInTicket(userId: string, eventId: string, organizationId: string, code: string) {
+    const reservationId = verifyCredentialScan(eventId, code, process.env.JWT_SECRET ?? '');
+    if (!reservationId) throw new BadRequestException(INVALID_CODE);
+
+    const scope = { reservationId, eventId, organizationId };
+    const reservation = await this.prisma.eventRegistrationReservation.findUnique({
+      where: { id_eventId_organizationId: { id: reservationId, eventId, organizationId } },
+      select: { protocol: true, status: true },
+    });
+    if (!reservation || reservation.status !== RegistrationReservationStatus.CONFIRMED) {
+      throw new BadRequestException('Inscrição não confirmada ou credencial inválida.');
+    }
+
+    const checkIn = await this.prisma.$transaction((tx) => recordCheckIn(
+      tx,
+      scope,
+      userId,
+      {},
+      CHECK_IN_REPEATED_ACTION,
+    ));
+    return {
+      kind: 'TICKET' as const,
+      protocol: reservation.protocol,
+      checkedInAt: checkIn.checkedInAt.toISOString(),
+      alreadyCheckedIn: checkIn.alreadyCheckedIn,
+    };
+  }
+
+  async selfCheckIn(slug: string, code: unknown) {
+    const event = await this.prisma.event.findFirst({
+      where: { slug: slug.trim().toLowerCase(), status: EventStatus.PUBLISHED, organizationId: { not: null } },
+      select: {
+        id: true,
+        organizationId: true,
+        capabilities: { where: { status: CapabilityStatus.ACTIVE, code: 'access_control' }, select: { code: true } },
+      },
+    });
+    if (!event?.organizationId || event.capabilities.length === 0) throw new NotFoundException('Evento não encontrado.');
+    const reservationId = verifyCredentialScan(event.id, code, process.env.JWT_SECRET ?? '');
+    if (!reservationId) throw new BadRequestException('Credencial inválida para este evento.');
+    const reservation = await this.prisma.eventRegistrationReservation.findFirst({
+      where: { id: reservationId, eventId: event.id, organizationId: event.organizationId },
+      select: { protocol: true, status: true, registrationData: true },
+    });
+    if (!reservation || reservation.status !== RegistrationReservationStatus.CONFIRMED) {
+      throw new BadRequestException('Inscrição não confirmada ou credencial inválida.');
+    }
+    const name = deskDisplayName(reservation.registrationData);
+    const scope = { reservationId, eventId: event.id, organizationId: event.organizationId };
+    const created = await this.prisma.$transaction((tx) => recordCheckIn(tx, scope, null, { source: 'self' }));
+    return {
+      outcome: created.alreadyCheckedIn ? 'already' as const : 'entered' as const,
+      name,
+      protocol: reservation.protocol,
+      checkedInAt: created.checkedInAt.toISOString(),
+    };
+  }
+
+  private async publishedCredentialEvent(slug: string) {
+    const event = await this.prisma.event.findFirst({
+      where: { slug: slug.trim().toLowerCase(), status: EventStatus.PUBLISHED, organizationId: { not: null } },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        organizationId: true,
+        capabilities: { where: { status: CapabilityStatus.ACTIVE, code: 'credential' }, select: { config: true } },
+        eventPublication: { select: { logoAsset: { select: { altText: true, state: true, usage: true } } } },
+      },
+    });
+    if (!event?.organizationId || event.capabilities.length === 0) throw new NotFoundException('Evento não encontrado.');
+    return event;
+  }
+
+  async selfServiceContext(slug: string, accessToken?: string) {
+    const event = await this.publishedCredentialEvent(slug);
+    this.assertTotemAccess(event.capabilities[0]?.config, accessToken);
+    const logo = event.eventPublication?.logoAsset;
+    const logoReady = logo?.state === 'ACTIVE' && logo.usage === 'LOGO';
+    return {
+      eventName: event.name,
+      logoUrl: logoReady ? `/api/public/events/${encodeURIComponent(event.slug)}/media/LOGO` : null,
+      logoAlt: logoReady ? logo.altText : null,
+      methods: readSelfServiceMethods(event.capabilities[0]?.config),
+    };
+  }
+
+  async selfServicePreview(slug: string, input: unknown, accessToken?: string) {
+    const located = await this.locateSelfService(slug, input, accessToken);
+    const text = labelText(
+      located.reservation.registrationData,
+      located.reservation.category.name,
+      readLabelConfig(located.event.capabilities[0]?.config),
+    );
+    const existing = await this.prisma.eventRegistrationCheckIn.findFirst({
+      where: {
+        reservationId: located.reservation.id,
+        eventId: located.event.id,
+        organizationId: located.event.organizationId!,
+      },
+      select: { checkedInAt: true, reversedAt: true },
+    });
+    return {
+      name: text.name ?? deskDisplayName(located.reservation.registrationData),
+      category: located.reservation.category.name,
+      company: text.company,
+      alreadyCheckedIn: Boolean(activeCheckedInAt(existing)),
+    };
+  }
+
+  async selfServicePrint(slug: string, input: unknown, accessToken?: string) {
+    const { event, request, reservation } = await this.locateSelfService(slug, input, accessToken);
+    const label = printedCredential(
+      event.name,
+      reservation.registrationData,
+      reservation.category.name,
+      reservation.protocol,
+      event.id,
+      reservation.id,
+      process.env.JWT_SECRET ?? '',
+      readLabelConfig(event.capabilities[0]?.config),
+    );
+    const categoryTemplate = categoryLabelTemplates(event.capabilities[0]?.config)
+      .find((item) => item.categoryId === reservation.category.id);
+    const printLabel = categoryTemplate ? {
+      ...label, name: null, company: null, lines: [], category: null,
+      orderedContent: categoryBadgeItems(reservation.registrationData, categoryTemplate.fields, categoryTemplate.styles),
+      qr: categoryTemplate.fields.includes('qr')
+        ? issueCheckInCode(event.id, reservation.id, process.env.JWT_SECRET ?? '') : null,
+      barcode: categoryTemplate.fields.includes('barcode')
+        ? issueBarcodeValue(event.id, reservation.id, process.env.JWT_SECRET ?? '') : null,
+    } : label;
+    const scope = { reservationId: reservation.id, eventId: event.id, organizationId: event.organizationId! };
+    const created = await this.prisma.$transaction((tx) => recordCheckIn(
+      tx,
+      scope,
+      null,
+      { source: 'self-service', method: request.method },
+    ));
+    return { ...printLabel, checkedInAt: created.checkedInAt.toISOString(), alreadyCheckedIn: created.alreadyCheckedIn };
+  }
+
+  private assertTotemAccess(config: unknown, accessToken: string | undefined) {
+    if (accessToken === undefined) return;
+    const access = assessTotemAccess(config, accessToken, new Date());
+    if (access === 'expired') throw new GoneException('Este link de autoatendimento expirou.');
+    if (access !== 'valid') throw new NotFoundException('Este link de autoatendimento não é válido.');
+  }
+
+  private async locateSelfService(slug: string, input: unknown, accessToken?: string) {
+    const event = await this.publishedCredentialEvent(slug);
+    this.assertTotemAccess(event.capabilities[0]?.config, accessToken);
+    const methods = readSelfServiceMethods(event.capabilities[0]?.config);
+    let request: { method: SelfServiceMethod; value: string };
+    try { request = normalizeSelfServiceRequest(input); } catch (error) {
+      if (error instanceof DeskPolicyError) throw new BadRequestException(error.message);
+      throw error;
+    }
+    if (!methods.includes(request.method)) throw new BadRequestException('Esta forma de identificação não está disponível neste totem.');
+    const reservation = await this.reservationForSelfService(event, request.method, request.value);
+    return { event, request, reservation };
+  }
+
+  private async reservationForSelfService(
+    event: { id: string; organizationId: string | null },
+    method: SelfServiceMethod,
+    value: string,
+  ) {
+    const select = {
+      id: true,
+      protocol: true,
+      registrationData: true,
+      category: { select: { id: true, name: true } },
+    } as const;
+    const scope = { eventId: event.id, organizationId: event.organizationId!, status: RegistrationReservationStatus.CONFIRMED };
+    if (method === 'PROTOCOL') {
+      const reservation = await this.prisma.eventRegistrationReservation.findFirst({
+        where: { ...scope, protocol: value },
+        select,
+      });
+      if (!reservation) throw new BadRequestException('Não encontramos uma inscrição confirmada com esses dados.');
+      return reservation;
+    }
+    if (method === 'QR') {
+      const reservationId = verifyCredentialScan(event.id, value, process.env.JWT_SECRET ?? '');
+      if (!reservationId) throw new BadRequestException('QR Code inválido para este evento.');
+      const reservation = await this.prisma.eventRegistrationReservation.findFirst({
+        where: { ...scope, id: reservationId },
+        select,
+      });
+      if (!reservation) throw new BadRequestException('Não encontramos uma inscrição confirmada com esses dados.');
+      return reservation;
+    }
+    const hash = createHash('sha256').update(value).digest('hex');
+    const where = method === 'CPF' ? { ...scope, identityHash: hash } : { ...scope, emailHash: hash };
+    const found = await this.prisma.eventRegistrationReservation.findMany({ where, select, take: 2 });
+    if (found.length > 1) throw new BadRequestException(method === 'CPF'
+      ? 'Encontramos mais de uma inscrição para este documento. Use o QR Code ou o número da inscrição.'
+      : 'Encontramos mais de uma inscrição para este e-mail. Use o CPF, o passaporte ou o código.');
+    if (found.length === 0) throw new BadRequestException('Não encontramos uma inscrição confirmada com esses dados.');
+    return found[0];
+  }
+}
+
+
+
+
+===== apps/api/src/operator-capability.guard.ts | e634d76afc0aac56e88ddad62320a89a878543ec =====
+import { CanActivate, ExecutionContext, ForbiddenException, Injectable, NotFoundException, SetMetadata } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { decidirRota, ehRotaDoBalcao } from './operator-capability-enforcement.ts';
+import { OperatorCapabilityRepository } from './operator-capability.repository.ts';
+import type { RotaDoBalcao } from './operator-capability-enforcement.ts';
+
+export const CHAVE_DA_ROTA_DO_BALCAO = 'evolvia:rota-do-balcao';
+
+/**
+ * Declara qual rota do balcão o método atende. O guard usa isso para saber qual
+ * ação exigir; sem a marca, ele NEGA.
+ */
+export const RotaDoBalcaoMarcada = (rota: RotaDoBalcao): MethodDecorator =>
+  SetMetadata(CHAVE_DA_ROTA_DO_BALCAO, rota);
+
+interface RequisicaoDoBalcao {
+  user?: { id: string };
+  params?: Record<string, unknown>;
+  body?: unknown;
+}
+
+/**
+ * Impõe as capacidades do operador por evento (G10.10).
+ *
+ * Roda depois do `AuthGuard`, que já colocou `request.user`. Não substitui
+ * nenhuma verificação do `EventDeskService`: as de lá continuam valendo, e este
+ * guard apenas nega antes — defesa em profundidade.
+ *
+ * Falha fechada em três pontos, e é daí que vem a segurança:
+ *   1. método sem `@RotaDoBalcaoMarcada(...)` é negado;
+ *   2. rota que não existe no mapa é negada (inclusive para OWNER);
+ *   3. qualquer motivo de negativa não previsto cai em 403, nunca em "deixa
+ *      passar".
+ *
+ * Códigos: 404 quando revelar a existência do evento já seria vazamento (não é
+ * membro, ou a capacidade do evento está inativa), com a MESMA mensagem que o
+ * service usa hoje; 403 quando a pessoa pertence ao evento mas não tem a
+ * concessão. Essa distinção é deliberada: quem não é do evento não deve
+ * descobrir que ele existe, e quem é do evento merece saber que o problema é
+ * permissão.
+ */
+@Injectable()
+export class OperatorCapabilityGuard implements CanActivate {
+  constructor(
+    private readonly reflector: Reflector,
+    private readonly repositorio: OperatorCapabilityRepository,
+  ) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const requisicao = context.switchToHttp().getRequest<RequisicaoDoBalcao>();
+
+    const userId = requisicao.user?.id;
+    if (typeof userId !== 'string' || userId.length === 0) {
+      throw new NotFoundException('Evento não encontrado.');
+    }
+
+    const eventId = requisicao.params?.eventId;
+    if (typeof eventId !== 'string' || eventId.length === 0) {
+      throw new NotFoundException('Evento não encontrado.');
+    }
+
+    const rota = this.reflector.get<unknown>(CHAVE_DA_ROTA_DO_BALCAO, context.getHandler());
+    if (!ehRotaDoBalcao(rota)) {
+      // Rota do balcão sem permissão declarada: nega, não libera.
+      throw new ForbiddenException('Operação sem permissão declarada.');
+    }
+
+    const contexto = await this.repositorio.contextoDoAtor(userId, eventId);
+    if (!contexto) throw new NotFoundException('Evento não encontrado.');
+
+    const jaImprimiu = rota === 'POST /badge' ? await this.jaImprimiu(eventId, requisicao.body) : false;
+
+    const decisao = decidirRota(rota, {
+      papel: contexto.papel,
+      organizationId: contexto.organizationId,
+      eventId,
+      userId,
+      capacidadesDoEvento: contexto.capacidadesDoEvento,
+      concessoes: contexto.concessoes,
+      jaImprimiu,
+    });
+
+    if (decisao.permitido) return true;
+
+    if (decisao.motivo === 'papel_sem_acesso_ao_balcao' || decisao.motivo === 'capacidade_do_evento_inativa') {
+      throw new NotFoundException('Evento não encontrado.');
+    }
+    throw new ForbiddenException('Sem permissão para esta operação neste evento.');
+  }
+
+  private async jaImprimiu(eventId: string, corpo: unknown): Promise<boolean> {
+    const reservationId = (corpo as { reservationId?: unknown } | null | undefined)?.reservationId;
+    if (typeof reservationId !== 'string' || reservationId.length === 0) return false;
+    return this.repositorio.jaImprimiu(eventId, reservationId);
+  }
+}
+
+
+===== apps/api/src/operator-capability.repository.ts | 80f7dc75d080cd12d81890048c40465659371c6c =====
+import { Injectable } from '@nestjs/common';
+import { PrismaService } from './prisma.service.ts';
+import { conferirPlano, ehCorridaDeConcessao, planejarConcessao, planejarRevogacao, proximaSequencia } from './operator-capability-transaction.ts';
+import { identidadeDoEventoParaOperador } from './operator-event-identity.ts';
+import type { AcaoDeOperador, Concessao, PapelNaOrganizacao } from './operator-capability-policy.ts';
+import type { IdentidadeDoEventoParaOperador } from './operator-event-identity.ts';
+
+/**
+ * O que `contextoDoAtor` precisa do Prisma. Existe para que o MESMO método
+ * sirva o cliente normal e o cliente de transação: ler o contexto dentro da
+ * transação que grava é o que faz uma revogação concorrente valer.
+ */
+export type LeitorDeContexto = Pick<PrismaService, 'event' | 'organizationMembership' | 'eventOperatorGrant'>;
+
+/** Contexto que a decisão de autorização precisa. */
+export interface ContextoDoAtor {
+  readonly organizationId: string;
+  readonly papel: PapelNaOrganizacao;
+  readonly capacidadesDoEvento: readonly string[];
+  readonly concessoes: readonly Concessao[];
+  /**
+   * Identidade mínima do evento, para a interface do operador (CL01-B). Lista
+   * branca de dois textos, nunca o registro do evento: ver
+   * `operator-event-identity.ts`.
+   */
+  readonly evento: IdentidadeDoEventoParaOperador;
+}
+
+export interface PedidoDeGestaoNoBanco {
+  readonly organizationId: string;
+  readonly eventId: string;
+  readonly targetUserId: string;
+  readonly actorUserId: string;
+  readonly reason: string;
+  readonly acoes: readonly AcaoDeOperador[];
+}
+
+export interface ResultadoDaGestao {
+  readonly aplicadas: AcaoDeOperador[];
+  readonly semEfeito: AcaoDeOperador[];
+}
+
+/**
+ * Adaptador Prisma das capacidades do operador.
+ *
+ * De propósito fino: quem decide O QUE escrever é
+ * `operator-capability-transaction.ts`, em função pura e testada. Aqui só se
+ * executa o plano. Essa separação existe porque o Node não parseia decorators,
+ * logo este arquivo não pode ser conferido na sessão que o escreveu — então ele
+ * carrega o mínimo possível de decisão.
+ *
+ * Isolamento multi-tenant: nenhuma consulta recebe `organizationId` do
+ * chamador. A organização é sempre a DO EVENTO, lida do próprio evento. Um id
+ * vindo do token ou do corpo da requisição não amplia o alcance de nada.
+ */
+@Injectable()
+export class OperatorCapabilityRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Papel, capacidades do evento e concessões ativas. `null` quando o evento
+   * não existe, não tem organização, ou a pessoa não é membro ativo dela —
+   * indistinguíveis de propósito, para que o chamador responda 404 sem revelar
+   * que o evento existe.
+   */
+  async contextoDoAtor(
+    userId: string,
+    eventId: string,
+    cliente: LeitorDeContexto = this.prisma,
+  ): Promise<ContextoDoAtor | null> {
+    const evento = await cliente.event.findUnique({
+      where: { id: eventId },
+      select: {
+        organizationId: true,
+        name: true,
+        organization: { select: { name: true } },
+        capabilities: { where: { status: 'ACTIVE' }, select: { code: true } },
+      },
+    });
+    if (!evento || !evento.organizationId) return null;
+    const organizationId = evento.organizationId;
+
+    const membership = await cliente.organizationMembership.findUnique({
+      where: { organizationId_userId: { organizationId, userId } },
+      select: { role: true, status: true },
+    });
+    if (!membership || String(membership.status) !== 'ACTIVE') return null;
+
+    const ativas = await cliente.eventOperatorGrant.findMany({
+      where: { eventId, organizationId, targetUserId: userId },
+      select: { action: true },
+    });
+
+    return {
+      organizationId,
+      papel: String(membership.role) as PapelNaOrganizacao,
+      capacidadesDoEvento: evento.capabilities.map((c) => c.code),
+      evento: identidadeDoEventoParaOperador(evento),
+      concessoes: ativas.map((c) => ({
+        organizationId,
+        eventId,
+        userId,
+        acao: c.action,
+        revogadaEm: null,
+      })),
+    };
+  }
+
+  /** Ações ativas de uma pessoa, já como lista de códigos. */
+  async acoesAtivas(organizationId: string, eventId: string, targetUserId: string): Promise<string[]> {
+    const linhas = await this.prisma.eventOperatorGrant.findMany({
+      where: { organizationId, eventId, targetUserId },
+      select: { action: true },
+    });
+    return linhas.map((l) => l.action);
+  }
+
+  /**
+   * Se já houve impressão CONCLUÍDA. Conta apenas `CONFIRMED`: uma tentativa
+   * não gasta a primeira impressão de ninguém nem passa a exigir reimpressão.
+   */
+  async jaImprimiu(eventId: string, reservationId: string): Promise<boolean> {
+    if (!reservationId) return false;
+    const total = await this.prisma.eventCredentialPrint.count({
+      where: { eventId, reservationId, kind: 'CONFIRMED' },
+    });
+    return total > 0;
+  }
+
+  /**
+   * Registra a emissão da etiqueta como TENTATIVA e devolve a posição ocupada.
+   * Em corrida, a unicidade (evento, inscrição, tipo, sequência) faz a segunda
+   * inserção falhar; o laço reconsulta em vez de ocupar a mesma posição.
+   */
+  async registrarTentativaDeImpressao(dados: {
+    organizationId: string;
+    eventId: string;
+    reservationId: string;
+    actorUserId: string;
+  }): Promise<number> {
+    let ultimoErro: unknown = null;
+    for (let i = 0; i < 5; i += 1) {
+      const anteriores = await this.prisma.eventCredentialPrint.count({
+        where: { eventId: dados.eventId, reservationId: dados.reservationId, kind: 'ISSUED' },
+      });
+      const sequence = proximaSequencia(anteriores);
+      try {
+        await this.prisma.eventCredentialPrint.create({ data: { ...dados, kind: 'ISSUED', sequence } });
+        return sequence;
+      } catch (erro) {
+        ultimoErro = erro;
+        if (!this.ehConflitoDeUnicidade(erro)) throw erro;
+      }
+    }
+    throw ultimoErro instanceof Error ? ultimoErro : new Error('Não foi possível registrar a impressão.');
+  }
+
+  /** Confirma que a etiqueta saiu impressa. Só isto conta como impressão. */
+  async confirmarImpressao(dados: {
+    organizationId: string;
+    eventId: string;
+    reservationId: string;
+    actorUserId: string;
+    sequence: number;
+  }): Promise<void> {
+    try {
+      await this.prisma.eventCredentialPrint.create({ data: { ...dados, kind: 'CONFIRMED' } });
+    } catch (erro) {
+      // Confirmar a mesma tentativa duas vezes é idempotente, não erro.
+      if (!this.ehConflitoDeUnicidade(erro)) throw erro;
+    }
+  }
+
+  private ehConflitoDeUnicidade(erro: unknown): boolean {
+    return typeof erro === 'object' && erro !== null && (erro as { code?: unknown }).code === 'P2002';
+  }
+
+  /**
+   * Concede numa única transação: projeção e razão mudam juntas ou nenhuma
+   * muda. O plano vem da função pura e é conferido ANTES de abrir a transação —
+   * plano inconsistente aborta sem tocar o banco, nunca no meio.
+   */
+  async conceder(dados: PedidoDeGestaoNoBanco): Promise<ResultadoDaGestao> {
+    return this.gerir(planejarConcessao, dados);
+  }
+
+  /**
+   * Revoga na mesma transação. A linha sai da projeção, o que invalida a
+   * permissão imediatamente, e a revogação entra na razão como registro NOVO.
+   */
+  async revogar(dados: PedidoDeGestaoNoBanco): Promise<ResultadoDaGestao> {
+    return this.gerir(planejarRevogacao, dados);
+  }
+
+  /**
+   * Lê o estado vigente, planeja, confere e executa — com UMA repetição em caso
+   * de corrida. Se outra conexão escreveu a mesma concessão no intervalo entre
+   * a leitura e a escrita, o banco recusa (P2002 na criação, P2025 na remoção);
+   * na segunda passada o estado lido já é o final, o plano sai vazio e a
+   * operação vira `semEfeito`. Assim a corrida não estoura para quem chamou, e
+   * continua sendo impossível duplicar.
+   */
+  private async gerir(
+    planejar: typeof planejarConcessao,
+    dados: PedidoDeGestaoNoBanco,
+  ): Promise<ResultadoDaGestao> {
+    let ultimoErro: unknown = null;
+    for (let tentativa = 0; tentativa < 2; tentativa += 1) {
+      const ativas = await this.acoesAtivas(dados.organizationId, dados.eventId, dados.targetUserId);
+      const plano = planejar(dados.acoes, ativas);
+      const problemas = conferirPlano(plano, dados.acoes);
+      if (problemas.length > 0) throw new Error(`Plano inconsistente: ${problemas.join('; ')}`);
+      try {
+        await this.executar(dados, plano);
+        return { aplicadas: plano.passos.map((p) => p.projecao.acao), semEfeito: [...plano.semEfeito] };
+      } catch (erro) {
+        ultimoErro = erro;
+        if (!ehCorridaDeConcessao(erro)) throw erro;
+      }
+    }
+    throw ultimoErro instanceof Error ? ultimoErro : new Error('Não foi possível concluir a gestão da concessão.');
+  }
+
+  /** Executa os pares do plano. Cada passo escreve projeção E razão. */
+  private async executar(
+    dados: {
+      organizationId: string;
+      eventId: string;
+      targetUserId: string;
+      actorUserId: string;
+      reason: string;
+    },
+    plano: ReturnType<typeof planejarConcessao>,
+  ): Promise<void> {
+    if (plano.passos.length === 0) return;
+    await this.prisma.$transaction(async (tx) => {
+      for (const passo of plano.passos) {
+        if (passo.projecao.tipo === 'criar') {
+          await tx.eventOperatorGrant.create({
+            data: {
+              organizationId: dados.organizationId,
+              eventId: dados.eventId,
+              targetUserId: dados.targetUserId,
+              action: passo.projecao.acao,
+              grantedByUserId: dados.actorUserId,
+            },
+          });
+        } else {
+          await tx.eventOperatorGrant.delete({
+            where: {
+              eventId_targetUserId_action: {
+                eventId: dados.eventId,
+                targetUserId: dados.targetUserId,
+                action: passo.projecao.acao,
+              },
+            },
+          });
+        }
+        await tx.eventOperatorGrantEvent.create({
+          data: {
+            organizationId: dados.organizationId,
+            eventId: dados.eventId,
+            targetUserId: dados.targetUserId,
+            actorUserId: dados.actorUserId,
+            action: passo.razao.acao,
+            reason: dados.reason,
+            kind: passo.razao.kind,
+          },
+        });
+      }
+    });
+  }
+
+  /** Concessões ativas de todas as pessoas do evento, para a tela do organizador. */
+  async concessoesDoEvento(organizationId: string, eventId: string) {
+    return this.prisma.eventOperatorGrant.findMany({
+      where: { organizationId, eventId },
+      select: { targetUserId: true, action: true, grantedAt: true, grantedByUserId: true },
+      orderBy: [{ targetUserId: 'asc' }, { action: 'asc' }],
+    });
+  }
+
+  /** Histórico append-only do evento, mais recente primeiro. */
+  async historico(organizationId: string, eventId: string, limite: number) {
+    return this.prisma.eventOperatorGrantEvent.findMany({
+      where: { organizationId, eventId },
+      select: {
+        kind: true,
+        action: true,
+        targetUserId: true,
+        actorUserId: true,
+        reason: true,
+        occurredAt: true,
+      },
+      orderBy: { occurredAt: 'desc' },
+      take: Math.min(Math.max(Math.trunc(limite) || 1, 1), 500),
+    });
+  }
+
+  /** Um membro específico da organização, para resolver o alvo da concessão. */
+  async membro(organizationId: string, userId: string) {
+    return this.prisma.organizationMembership.findUnique({
+      where: { organizationId_userId: { organizationId, userId } },
+      select: { userId: true, role: true, status: true },
+    });
+  }
+
+  /** Membros da organização do evento que podem receber concessão. */
+  async operadoresDaOrganizacao(organizationId: string) {
+    return this.prisma.organizationMembership.findMany({
+      where: { organizationId, status: 'ACTIVE' },
+      select: { userId: true, role: true, user: { select: { name: true } } },
+      orderBy: { createdAt: 'asc' },
+    });
+  }
+}
