@@ -9,18 +9,19 @@ const asModule = (source) => 'data:text/javascript;base64,' + Buffer.from(source
 const compile = (p) => ts.transpileModule(readFileSync(new URL(p, import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
+const code128Module = asModule(compile('../lib/code128.ts'));
 const dependencies = {
   react: asModule('export const useEffect=()=>{}; export const useRef=v=>({current:v}); export const useState=v=>[v,()=>{}];'),
   'react/jsx-runtime': asModule('export const Fragment=Symbol.for("react.fragment");export const jsx=(type,props)=>({type,props});export const jsxs=jsx;'),
   './print-surface': asModule('export default "print-surface";'),
   './credential-barcode': asModule('export default "barcode";'),
   './credential-qr': asModule('export default "qr";'),
+  '../lib/code128': code128Module,
   '../lib/credential-label-layout': (() => {
     const metrics = asModule(compile('../lib/label-text-metrics.ts'));
-    const code128 = asModule(compile('../lib/code128.ts'));
     return asModule(compile('../lib/credential-label-layout.ts')
       .replace(/from ['"]\.\/label-text-metrics['"]/g, `from ${JSON.stringify(metrics)}`)
-      .replace(/from ['"]\.\/code128['"]/g, `from ${JSON.stringify(code128)}`));
+      .replace(/from ['"]\.\/code128['"]/g, `from ${JSON.stringify(code128Module)}`));
   })(),
 };
 const source = readFileSync(new URL('../components/credential-label.tsx', import.meta.url), 'utf8');

@@ -10,7 +10,7 @@
  * overflow:hidden para esconder conteúdo.
  */
 
-import { code128Modules } from './code128';
+import { CODE128_QUIET_ZONE_MODULES, code128Modules } from './code128';
 import { measureTextBlockHeightMm, type LabelFontFamily, type MeasureOpts } from './label-text-metrics';
 
 export type CredentialLabelFieldStyle = {
@@ -98,6 +98,7 @@ const TYPO = {
 export type CredentialLabelLayout = ReturnType<typeof credentialLabelLayout>;
 
 function barcodeModuleUnits(value: string): number | null {
+  if (value.length > 80) return null;
   try {
     return [...code128Modules(value)].reduce((sum, digit) => sum + Number(digit), 0);
   } catch {
@@ -186,14 +187,13 @@ function resolveCodesGeometry(input: {
   const innerWidth = Math.max(0, label.widthMm - LABEL_PAD_MM * 2);
   const codesInnerWidth = Math.max(0, innerWidth - LABEL_CODES_PAD_X_MM * 2);
 
-  const barcodeHeight = !showBarcode
-    ? 0
-    : Math.min(5.5, Math.max(3.2, label.heightMm * 0.12));
-
   // Altura útil para o QR quando compartilha a faixa inferior com barras.
   const codesBudget = Math.max(0, label.heightMm - LABEL_PAD_MM * 2 - LABEL_SHEET_GAP_MM);
+  const barcodeNominalHeightMm = showBarcode
+    ? Math.min(5.5, Math.max(3.2, label.heightMm * 0.12))
+    : 0;
   const qrCap = bothCodes
-    ? Math.min(14, label.widthMm * 0.28, Math.max(barcodeHeight, codesBudget * 0.55))
+    ? Math.min(14, label.widthMm * 0.28, Math.max(barcodeNominalHeightMm, codesBudget * 0.55))
     : Math.min(sideQr ? 24 : 16, label.widthMm * (sideQr ? 0.36 : 0.34), codesBudget);
 
   const qrSize = showQr ? Math.max(0, qrCap) : 0;
@@ -203,7 +203,8 @@ function resolveCodesGeometry(input: {
   const fitQrSize = ordered ? orderedQrSize : qrSize;
 
   const modules = showBarcode && label.barcode ? barcodeModuleUnits(label.barcode) : null;
-  const opticalBarcodeWidth = modules != null ? modules * MIN_BARCODE_MODULE_MM : 0;
+  const symbolModules = modules == null ? null : modules + CODE128_QUIET_ZONE_MODULES * 2;
+  const opticalBarcodeWidth = symbolModules != null ? symbolModules * MIN_BARCODE_MODULE_MM : 0;
 
   let barcodeWidthMm = 0;
   if (showBarcode) {
@@ -213,19 +214,45 @@ function resolveCodesGeometry(input: {
     barcodeWidthMm = Math.max(0, available);
   }
 
+  // The actual SVG box follows its viewBox aspect ratio. A valid 0.25 mm
+  // module therefore requires at least 10 mm of rendered bar height.
+  const barcodeEffectiveHeightMm = showBarcode && symbolModules != null && symbolModules > 0
+    ? barcodeWidthMm * 40 / symbolModules
+    : 0;
+  const barcodeContainerHeightMm = showBarcode
+    ? Math.max(barcodeNominalHeightMm, barcodeEffectiveHeightMm)
+    : 0;
   const codesRowHeight = bottomCodes
-    ? Math.max(bothCodes ? fitQrSize : 0, barcodeHeight) + (bothCodes || showBarcode ? 0.5 : 0)
+    ? Math.max(bothCodes ? fitQrSize : 0, barcodeContainerHeightMm) + (bothCodes || showBarcode ? 0.5 : 0)
     : 0;
 
+  const barcodeModuleWidthMm = symbolModules != null && symbolModules > 0
+    ? Math.min(barcodeWidthMm / symbolModules, barcodeContainerHeightMm / 40)
+    : 0;
+  const barcodeQuietZoneMm = barcodeModuleWidthMm * CODE128_QUIET_ZONE_MODULES;
+  const barcodeFitsHeight = !showBarcode
+    || (barcodeEffectiveHeightMm >= MIN_BARCODE_MODULE_MM * 40
+      && barcodeContainerHeightMm <= codesBudget
+      && codesRowHeight <= codesBudget);
   const barcodeFitsOptically = !showBarcode
-    || (modules != null && barcodeWidthMm + 1e-6 >= opticalBarcodeWidth);
+    || (symbolModules != null
+      && barcodeWidthMm + 1e-6 >= opticalBarcodeWidth
+      && barcodeModuleWidthMm + 1e-6 >= MIN_BARCODE_MODULE_MM
+      && barcodeQuietZoneMm + 1e-6 >= CODE128_QUIET_ZONE_MODULES * MIN_BARCODE_MODULE_MM
+      && barcodeFitsHeight);
 
   return {
     qrSize,
     orderedQrSize,
     fitQrSize,
-    barcodeHeight,
+    barcodeNominalHeightMm,
+    barcodeEffectiveHeightMm,
+    barcodeContainerHeightMm,
     barcodeWidthMm,
+    barcodeModuleWidthMm,
+    barcodeQuietZoneMm,
+    barcodeSymbolModules: symbolModules,
+    barcodeAvailableHeightMm: codesBudget,
     codesRowHeight,
     opticalBarcodeWidth,
     barcodeFitsOptically,
@@ -269,7 +296,10 @@ function totalHeightAtScale(input: {
   return LABEL_PAD_MM * 2 + copyHeight;
 }
 
-export function credentialLabelLayout(label: CredentialLabelData) {
+export function credentialLabelLayout(input: CredentialLabelData) {
+  const dimensionsValid = Number.isFinite(input.widthMm) && input.widthMm > 0
+    && Number.isFinite(input.heightMm) && input.heightMm > 0;
+  const label = dimensionsValid ? input : { ...input, widthMm: 0, heightMm: 0 };
   const lines = Array.isArray(label.lines) ? label.lines : [];
   const ordered = Array.isArray(label.orderedContent) ? label.orderedContent : null;
   const emptyOrdered = Boolean(ordered && ordered.length === 0);
@@ -330,7 +360,7 @@ export function credentialLabelLayout(label: CredentialLabelData) {
 
   const measuredHeight = heightAt(scale);
   const fitRatio = measuredHeight > 0 ? Math.min(1, label.heightMm / measuredHeight) : 1;
-  const fitWarning = emptyOrdered || missingOrderedQr || missingOrderedBarcode || missingLegacyQr || missingLegacyBarcode
+  const fitWarning = !dimensionsValid || emptyOrdered || missingOrderedQr || missingOrderedBarcode || missingLegacyQr || missingLegacyBarcode
     || scale < MIN_LEGIBLE_SCALE
     || measuredHeight > label.heightMm + 0.05
     || (showQr && codes.fitQrSize < MIN_QR_MM)
@@ -355,10 +385,19 @@ export function credentialLabelLayout(label: CredentialLabelData) {
     scale,
     qrSize: codes.qrSize,
     orderedQrSize: codes.orderedQrSize,
-    barcodeHeight: codes.barcodeHeight,
+    barcodeHeight: codes.barcodeContainerHeightMm,
+    barcodeNominalHeightMm: codes.barcodeNominalHeightMm,
+    barcodeEffectiveHeightMm: codes.barcodeEffectiveHeightMm,
     barcodeWidthMm: codes.barcodeWidthMm,
+    barcodeModuleWidthMm: codes.barcodeModuleWidthMm,
+    barcodeQuietZoneMm: codes.barcodeQuietZoneMm,
+    barcodeSymbolModules: codes.barcodeSymbolModules,
+    barcodeRequiredWidthMm: codes.opticalBarcodeWidth,
+    barcodeAvailableHeightMm: codes.barcodeAvailableHeightMm,
     codesRowHeight: codes.codesRowHeight,
     invalidBarcode: codes.invalidBarcode,
+    dimensionsValid,
+    barcodeFitsOptically: codes.barcodeFitsOptically,
     measuredHeightMm: measuredHeight,
     estimatedFitRatio: fitRatio,
     fitWarning,

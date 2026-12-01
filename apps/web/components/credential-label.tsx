@@ -6,8 +6,10 @@ import CredentialBarcode from './credential-barcode';
 import CredentialQr from './credential-qr';
 import {
   credentialLabelLayout,
+  MIN_BARCODE_MODULE_MM,
   type CredentialLabelData,
 } from '../lib/credential-label-layout';
+import { CODE128_QUIET_ZONE_MODULES } from '../lib/code128';
 import styles from './credential-label.module.css';
 
 export type { CredentialLabelData } from '../lib/credential-label-layout';
@@ -18,6 +20,9 @@ const SAFE_FONTS = { sans: 'Arial, Helvetica, sans-serif', serif: 'Georgia, Time
 export default function CredentialLabel({ label, preview = false }: { label: CredentialLabelData; preview?: boolean }) {
   const lines = Array.isArray(label.lines) ? label.lines : [];
   const layout = credentialLabelLayout(label);
+  if (!layout.dimensionsValid) {
+    return preview ? <p role="alert">As dimensões da etiqueta são inválidas. Revise a configuração antes de imprimir.</p> : null;
+  }
   const {
     ordered, emptyOrdered, firstTextIndex, codesMode, sideQr, bottomCodes, bothCodes,
     missingOrderedQr, missingOrderedBarcode, missingLegacyQr, missingLegacyBarcode,
@@ -108,7 +113,8 @@ export default function CredentialLabel({ label, preview = false }: { label: Cre
   </section>;
 
   return preview ? <>
-    {fitWarning && <p role="alert">{emptyOrdered
+    {fitWarning && <>
+      <p role="alert">{emptyOrdered
       ? 'A etiqueta está sem campos preenchidos. Adicione um campo ou QR antes de imprimir.'
       : layout.invalidBarcode ? 'Código de barras inválido. Atualize a credencial antes de imprimir.'
       : missingOrderedQr
@@ -116,7 +122,22 @@ export default function CredentialLabel({ label, preview = false }: { label: Cre
       : missingOrderedBarcode ? 'O código de barras da categoria não está disponível. Não imprima esta etiqueta; tente novamente após atualizar a inscrição.'
       : missingLegacyQr ? 'O código QR exigido na configuração não está disponível. Não imprima esta etiqueta; tente novamente após atualizar a inscrição.'
       : missingLegacyBarcode ? 'O código de barras exigido na configuração não está disponível. Não imprima esta etiqueta; tente novamente após atualizar a inscrição.'
-      : 'Atenção: mesmo com “Reduzir para caber”, o conteúdo não fica legível nesta dimensão. Aumente a etiqueta ou reduza campos e tamanho da fonte.'}</p>}
+      : !layout.barcodeFitsOptically
+      ? 'As dimensões atuais não comportam os códigos com a legibilidade necessária. Ajuste as dimensões da etiqueta ou revise a distribuição dos elementos.'
+      : 'Atenção: mesmo com “Reduzir para caber”, o conteúdo não fica legível nesta dimensão. Aumente a etiqueta ou reduza campos e tamanho da fonte.'}</p>
+      {!layout.invalidBarcode && layout.showBarcode && !layout.barcodeFitsOptically && <details>
+        <summary>Detalhes técnicos do código de barras</summary>
+        <p>
+          Code 128 requer módulo mínimo de {MIN_BARCODE_MODULE_MM.toFixed(2)} mm e zona silenciosa de
+          {' '}{(CODE128_QUIET_ZONE_MODULES * MIN_BARCODE_MODULE_MM).toFixed(2)} mm por lado.
+          Este layout calcula módulo de {layout.barcodeModuleWidthMm.toFixed(2)} mm,
+          zona de {layout.barcodeQuietZoneMm.toFixed(2)} mm por lado, largura requerida de
+          {' '}{layout.barcodeRequiredWidthMm.toFixed(2)} mm frente a {layout.barcodeWidthMm.toFixed(2)} mm disponíveis,
+          e altura de {layout.barcodeEffectiveHeightMm.toFixed(2)} mm frente a
+          {' '}{layout.barcodeAvailableHeightMm.toFixed(2)} mm disponíveis.
+        </p>
+      </details>}
+    </>}
     {sheet}
   </> : fitWarning ? null : <PrintSurface widthMm={label.widthMm} heightMm={label.heightMm}>{sheet}</PrintSurface>;
 }

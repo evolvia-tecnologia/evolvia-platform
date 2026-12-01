@@ -5,7 +5,7 @@ import ts from 'typescript';
 const url=s=>'data:text/javascript;base64,'+Buffer.from(s).toString('base64');
 const compile=p=>ts.transpileModule(readFileSync(new URL(p,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const layoutModule=(()=>{const metrics=url(compile('../lib/label-text-metrics.ts'));const code128=url(compile('../lib/code128.ts'));return url(compile('../lib/credential-label-layout.ts').replace(/from ['"]\.\/label-text-metrics['"]/g,`from ${JSON.stringify(metrics)}`).replace(/from ['"]\.\/code128['"]/g,`from ${JSON.stringify(code128)}`));})();
-const modules={react:url('export const useEffect=()=>{}; export const useRef=v=>({current:v}); export const useState=v=>[typeof v==="function"?v():v,()=>{}];'),'react/jsx-runtime':url('export const Fragment=Symbol.for("react.fragment");export const jsx=(type,props)=>({type,props});export const jsxs=jsx;'),'./print-surface':url('export default "print-surface";'),'./credential-barcode':url('export default "barcode";'),'./credential-qr':url('export default "qr";'),'./credential-label':url('export default "label";'),'../lib/api':url('export const api=(...args)=>globalThis.__labelSaveApi(...args);'),'../lib/credential-label-layout':layoutModule};
+const modules={react:url('export const useEffect=()=>{}; export const useRef=v=>({current:v}); export const useState=v=>[typeof v==="function"?v():v,()=>{}];'),'react/jsx-runtime':url('export const Fragment=Symbol.for("react.fragment");export const jsx=(type,props)=>({type,props});export const jsxs=jsx;'),'./print-surface':url('export default "print-surface";'),'./credential-barcode':url('export default "barcode";'),'./credential-qr':url('export default "qr";'),'./credential-label':url('export default "label";'),'../lib/api':url('export const api=(...args)=>globalThis.__labelSaveApi(...args);'),'../lib/credential-label-layout':layoutModule,'../lib/code128':url(compile('../lib/code128.ts'))};
 async function load(p,css){return (await import(url(compile(p).replace(/from ['"]([^'"]+)['"]/g,(_,name)=>'from '+JSON.stringify(name===css?url('export default new Proxy({},{get:(_,key)=>key});'):modules[name]??name))))).default;}
 const Label=await load('../components/credential-label.tsx','./credential-label.module.css');
 const {credentialLabelLayout,LABEL_SIZE_PRESETS}=await import(modules['../lib/credential-label-layout']);
@@ -169,16 +169,53 @@ test('9×4 cm com ambos os códigos limita a largura das barras e preserva propo
   assert.match(css,/\.codesRow\[data-codes="both"\]/u);
   assert.match(css,/--label-barcode-width/u);
   assert.doesNotMatch(css,/\.barcode \{[^}]*grid-column:\s*1\s*\/\s*-1/u,'barras não ocupam a grade inteira');
+  assert.match(css,/\.barcode \{[^}]*min-height:\s*3\.2mm/u,'a altura nominal mínima continua como proteção defensiva');
   assert.match(barcodeSrc,/preserveAspectRatio="xMidYMid meet"/u);
+  assert.match(barcodeSrc,/CODE128_QUIET_ZONE_MODULES/u);
   assert.doesNotMatch(barcodeSrc,/preserveAspectRatio="none"/u);
   const both={...base,barcode:'EVB1.demo',widthMm:90,heightMm:40};
   const sheet=nodes(Label({label:both,preview:true})).find(n=>n.type==='section');
   const barcodeW=Number.parseFloat(sheet.props.style['--label-barcode-width']);
   const qrW=Number.parseFloat(sheet.props.style['--label-qr-size']);
   const barH=Number.parseFloat(sheet.props.style['--label-barcode-height']);
+  const layout=credentialLabelLayout(both);
   assert.ok(barcodeW < 90 - qrW,'largura das barras deixa espaço ao QR e às margens');
-  assert.ok(barH <= 5.5,'altura das barras não domina a etiqueta 9×4');
+  assert.equal(barH,Math.max(layout.barcodeNominalHeightMm,layout.barcodeEffectiveHeightMm));
+  assert.equal(layout.barcodeModuleWidthMm,
+    Math.min(barcodeW/layout.barcodeSymbolModules,barH/40),
+    'escala do módulo coincide com a transformação SVG meet');
+  assert.ok(layout.barcodeModuleWidthMm>=0.25,'módulos nunca ficam abaixo do piso óptico');
+  assert.ok(layout.barcodeQuietZoneMm>=2.5,'cada zona silenciosa mantém 10 módulos de 0,25 mm');
+  assert.ok(layout.codesRowHeight<=40-1.5*2-1,'faixa de códigos cabe na altura física restante');
   assert.ok(qrW >= 12 && qrW <= 14,'QR em modo ambos fica na faixa legível sem exagero');
+});
+
+test('aviso óptico mantém os dois códigos e detalhes técnicos expansíveis sem recomendar removê-los', () => {
+  const label={...base,widthMm:80,heightMm:30,barcode:'EVB1.clx2z4q6m8n0p1r3t5v7x9b.0123456789abcdef',
+    qr:'EVQ1.demo',codeMode:'BOTH'};
+  const tree=Label({label,preview:true});
+  const alert=nodes(tree).find(node=>node.props?.role==='alert');
+  const details=nodes(tree).find(node=>node.type==='details');
+  const row=nodes(tree).find(node=>node.props?.className==='codesRow');
+  assert.equal(text(alert),'As dimensões atuais não comportam os códigos com a legibilidade necessária. Ajuste as dimensões da etiqueta ou revise a distribuição dos elementos.');
+  assert.ok(details);
+  assert.match(text(details),/0\.25 mm/u);
+  assert.match(text(details),/zona de/u);
+  assert.ok(row);
+  assert.equal(row.props['data-codes'],'both');
+  assert.deepEqual(row.props.children.filter(Boolean).map(node=>node.props.className),['codes','barcode']);
+});
+
+test('dimensões não finitas falham fechadas e métricas expostas ao aviso permanecem finitas', () => {
+  const label={...base,widthMm:Infinity,heightMm:NaN,barcode:'EVB1.demo'};
+  const layout=credentialLabelLayout(label);
+  assert.equal(layout.dimensionsValid,false);
+  assert.equal(layout.fitWarning,true);
+  for(const [key,value] of Object.entries(layout)) {
+    if(typeof value==='number') assert.ok(Number.isFinite(value),`${key} precisa ser finito`);
+  }
+  assert.equal(Label({label,preview:false}),null);
+  assert.match(text(Label({label,preview:true})),/dimensões da etiqueta são inválidas/u);
 });
 
 test('todos os presets oficiais cobrem QR, barras, ambos e nenhum sem corte silencioso', () => {
