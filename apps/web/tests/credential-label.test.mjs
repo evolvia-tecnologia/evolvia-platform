@@ -268,3 +268,9 @@ test('código incompatível com Code128 mantém a prévia acessível e bloqueia 
     assert.equal(Label({ label }), null);
   }
 });
+
+test('label default typography matches measured sans and preview border does not consume paper width',()=>{
+ const css=readFileSync(new URL('../components/credential-label.module.css',import.meta.url),'utf8');
+ assert.match(css,/\.sheet, \.preview \{[^}]*font-family: Arial, Helvetica, sans-serif;/u);
+ assert.match(css,/\.preview \{ outline: 1px solid/u);
+});
