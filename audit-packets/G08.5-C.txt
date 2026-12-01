@@ -1,0 +1,317 @@
+EVOLVIA G08.5-C — Aggregation policy, registration operations routes and report catalog
+Develop: ec8d7fb4fade09e7c04bab04ea45c5f7c84c356d
+Static audit only. Cross-reference G08.5-A/B and G08.3/4.
+
+===== apps/api/src/post-event-report-policy.ts | blob 18baaa992c492b540c458a1756f9fab046322e39 =====
+import type { RegistrationField } from './registration-forms.service';
+
+export type ReportRegistration = {
+  status: string; expiresAt: Date | null; categoryId: string;
+  category: { name: string }; finalPriceCents: number;
+  registrationData: unknown; registrationFormVersion: number | null;
+  checkIn: { checkedInAt: Date } | null;
+  checkout: { status: string; amountCents: number; paidAt?: Date | null } | null;
+};
+type Bucket = { label: string; registered: number; present: number };
+type PaymentCategory = { label: string; confirmed: number; paid: number; exempt: number; review: number; unverified: number; receivedCents: number; confirmedPriceCents: number };
+export const UNSPECIFIED_SALE_DAY = 'Não informada';
+const STATISTICAL_TEXT = new Set(['institution', 'job_title', 'practice_area', 'profession', 'professional_city', 'professional_state', 'professional_country', 'city', 'state', 'country', 'interest_area', 'interest_topic', 'specialty', 'education_level', 'educational_institution']);
+const STRUCTURED = new Set(['SELECT', 'RADIO', 'CHECKBOX', 'CONSENT']);
+const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+export function reportFields(value: unknown): RegistrationField[] {
+  return Array.isArray(value) ? value.filter((field) => field && !Array.isArray(field) && typeof field === 'object' && typeof field.id === 'string' && field.id.trim().length > 0 && typeof field.code === 'string' && typeof field.label === 'string') : [];
+}
+export function reportingTimeZone(value: string | null): string {
+  try { new Intl.DateTimeFormat('pt-BR', { timeZone: value || 'UTC' }); return value || 'UTC'; }
+  catch { return 'UTC'; }
+}
+export function eventReportDay(date: Date, zone: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
+  const part = (key: string) => parts.find((p) => p.type === key)?.value;
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+function confirmedSaleDay(paidAt: Date | null | undefined, zone: string): string {
+  if (!(paidAt instanceof Date) || Number.isNaN(paidAt.getTime())) return UNSPECIFIED_SALE_DAY;
+  return eventReportDay(paidAt, zone);
+}
+export function ageBandAtEvent(value: unknown, referenceDay: string | null): string {
+  if (!referenceDay) return 'Data do evento não definida';
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(value)) return 'Não informado';
+  const parsed = new Date(`${value}T12:00:00Z`);
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value || value > referenceDay) return 'Data inválida';
+  const [year, month, day] = value.split('-').map(Number);
+  const [refYear, refMonth, refDay] = referenceDay.split('-').map(Number);
+  const age = refYear - year - (refMonth < month || (refMonth === month && refDay < day) ? 1 : 0);
+  if (age < 0 || age > 120) return 'Data inválida';
+  if (age < 18) return 'Até 17 anos';
+  if (age < 25) return '18 a 24 anos';
+  if (age < 35) return '25 a 34 anos';
+  if (age < 45) return '35 a 44 anos';
+  if (age < 55) return '45 a 54 anos';
+  if (age < 65) return '55 a 64 anos';
+  return '65 anos ou mais';
+}
+function applies(field: RegistrationField, row: ReportRegistration, answers: Record<string, unknown>, schema: RegistrationField[], seen = new Set<string>()) {
+  if (field.enabled === false || seen.has(field.id)) return false;
+  seen.add(field.id);
+  if (field.appliesToCategoryIds?.length && !field.appliesToCategoryIds.includes(row.categoryId)) return false;
+  if (!field.condition) return true;
+  const parent = schema.find((f) => f.id === field.condition?.fieldId || f.code === field.condition?.fieldId);
+  if (!parent || !applies(parent, row, answers, schema, seen)) return false;
+  const value = answers[parent.code];
+  const matches = Array.isArray(value) ? value.includes(field.condition.value) : String(value ?? '') === field.condition.value;
+  return field.condition.operator === 'NOT_EQUALS' ? !matches : matches;
+}
+function labels(field: RegistrationField, value: unknown, referenceDay: string | null): string[] {
+  if (field.code === 'birth_date') return [ageBandAtEvent(value, referenceDay)];
+  if (value === undefined || value === null || value === '' || (Array.isArray(value) && !value.length)) return ['Não informado'];
+  if (field.type === 'CONSENT') return [value === true ? 'Sim' : value === false ? 'Não' : 'Resposta inválida'];
+  if (STRUCTURED.has(field.type)) {
+    const values = Array.isArray(value) ? [...new Set(value)] : [value];
+    return [...new Set(values.map((item) => field.options?.find((option) => option.id === item)?.label ?? 'Opção não reconhecida'))];
+  }
+  return [typeof value === 'string' ? value.trim().slice(0, 160) || 'Não informado' : 'Resposta inválida'];
+}
+export class PostEventReportAccumulator {
+  readonly registered = { confirmed: 0, present: 0, absent: 0, pending: 0, expired: 0, cancelled: 0 };
+  readonly payment = { paid: 0, exempt: 0, review: 0, unverified: 0, receivedCents: 0, confirmedPriceCents: 0 };
+  private readonly categories = new Map<string, Bucket>();
+  private readonly paymentCategories = new Map<string, PaymentCategory>();
+  private readonly days = new Map<string, number>();
+  private readonly sales = new Map<string, { sales: number; receivedCents: number }>();
+  private readonly hours = new Map<string, number>();
+  private readonly dimensions: Array<{ field: RegistrationField; eligible: number; presentEligible: number; notCollected: number; notApplicable: number; buckets: Map<string, Bucket> }>;
+  constructor(private readonly fields: RegistrationField[], private readonly versions: Map<number, RegistrationField[]>, private readonly referenceDay: string | null, private readonly zone: string, private readonly now: Date) {
+    this.dimensions = fields.filter((f) => f.enabled !== false && (f.code === 'birth_date' || STRUCTURED.has(f.type) || (STATISTICAL_TEXT.has(f.code) && !f.sensitive))).map((field) => ({ field, eligible: 0, presentEligible: 0, notCollected: 0, notApplicable: 0, buckets: new Map() }));
+  }
+  add(row: ReportRegistration) {
+    const status = row.status === 'PENDING_PAYMENT' && row.expiresAt && row.expiresAt <= this.now ? 'EXPIRED' : row.status;
+    if (status !== 'CONFIRMED') {
+      if (status === 'PENDING_PAYMENT') this.registered.pending++;
+      else if (status === 'EXPIRED') this.registered.expired++;
+      else if (status === 'CANCELLED') this.registered.cancelled++;
+      return;
+    }
+    this.registered.confirmed++;
+    const present = Boolean(row.checkIn);
+    this.registered[present ? 'present' : 'absent']++;
+    this.payment.confirmedPriceCents += row.finalPriceCents;
+    const paymentKey = this.paymentCategories.has(row.categoryId) || this.paymentCategories.size < 200 ? row.categoryId : '__other__';
+    const paymentCategory = this.paymentCategories.get(paymentKey) ?? { label: paymentKey === '__other__' ? 'Outras categorias' : (row.category?.name ?? 'Sem categoria'), confirmed: 0, paid: 0, exempt: 0, review: 0, unverified: 0, receivedCents: 0, confirmedPriceCents: 0 };
+    paymentCategory.confirmed++;
+    paymentCategory.confirmedPriceCents += row.finalPriceCents;
+    if (row.finalPriceCents === 0) paymentCategory.exempt++;
+    else if (row.checkout?.status === 'PAID') { paymentCategory.paid++; paymentCategory.receivedCents += row.checkout.amountCents; }
+    else if (row.checkout?.status === 'PAID_REVIEW') paymentCategory.review++;
+    else paymentCategory.unverified++;
+    this.paymentCategories.set(paymentKey, paymentCategory);
+    if (row.finalPriceCents === 0) this.payment.exempt++;
+    else if (row.checkout?.status === 'PAID') {
+      this.payment.paid++;
+      this.payment.receivedCents += row.checkout.amountCents;
+      const day = confirmedSaleDay(row.checkout.paidAt, this.zone);
+      const bucket = this.sales.get(day) ?? { sales: 0, receivedCents: 0 };
+      bucket.sales += 1;
+      bucket.receivedCents += row.checkout.amountCents;
+      this.sales.set(day, bucket);
+    }
+    else if (row.checkout?.status === 'PAID_REVIEW') this.payment.review++;
+    else this.payment.unverified++;
+    this.increment(this.categories, row.categoryId, (row.category?.name ?? 'Sem categoria'), present);
+    if (row.checkIn) {
+      const date = row.checkIn.checkedInAt;
+      const day = eventReportDay(date, this.zone);
+      const hour = new Intl.DateTimeFormat('en-GB', { timeZone: this.zone, hour: '2-digit', hourCycle: 'h23' }).formatToParts(date).find((part) => part.type === 'hour')?.value ?? '00';
+      this.days.set(day, (this.days.get(day) ?? 0) + 1);
+      this.hours.set(`${day} ${hour}:00`, (this.hours.get(`${day} ${hour}:00`) ?? 0) + 1);
+    }
+    const answers = object(row.registrationData);
+    const schema = row.registrationFormVersion === null ? this.fields : this.versions.get(row.registrationFormVersion);
+    for (const dimension of this.dimensions) {
+      const field = schema?.find((f) => f.code === dimension.field.code && f.enabled !== false);
+      if (!field) { dimension.notCollected++; continue; }
+      if (!applies(field, row, answers, schema ?? [])) { dimension.notApplicable++; continue; }
+      dimension.eligible++;
+      if (present) dimension.presentEligible++;
+      for (const label of labels(field, answers[field.code], this.referenceDay)) this.increment(dimension.buckets, label.toLocaleLowerCase('pt-BR'), label, present);
+    }
+  }
+  private increment(map: Map<string, Bucket>, key: string, label: string, present: boolean) {
+    // Bound free-text cardinality; configured choices are kept alongside a tail.
+    const safeKey = map.has(key) || map.size < 200 ? key : '__other__';
+    const row = map.get(safeKey) ?? { label: safeKey === '__other__' ? 'Outros valores' : label, registered: 0, present: 0 };
+    row.registered++; if (present) row.present++; map.set(safeKey, row);
+  }
+  finish() {
+    const sort = (map: Map<string, Bucket>) => [...map.values()].sort((a, b) => b.registered - a.registered || a.label.localeCompare(b.label, 'pt-BR'));
+    return {
+      registration: { ...this.registered, attendancePercent: this.registered.confirmed ? 100 * this.registered.present / this.registered.confirmed : null },
+      payment: { ...this.payment, categories: [...this.paymentCategories.values()].sort((a, b) => b.confirmed - a.confirmed || a.label.localeCompare(b.label, 'pt-BR')) },
+      categories: sort(this.categories),
+      salesByDay: [...this.sales].sort(([a], [b]) => Number(a === UNSPECIFIED_SALE_DAY) - Number(b === UNSPECIFIED_SALE_DAY) || a.localeCompare(b)).map(([label, row]) => ({ label, sales: row.sales, receivedCents: row.receivedCents })),
+      firstCheckInByDay: [...this.days].sort(([a], [b]) => a.localeCompare(b)).map(([label, count]) => ({ label, count })),
+      firstCheckInByHour: [...this.hours].sort(([a], [b]) => a.localeCompare(b)).map(([label, count]) => ({ label, count })),
+      fields: this.dimensions.map((d) => ({ code: d.field.code, label: d.field.code === 'birth_date' ? 'Faixa etária' : d.field.label, multiple: d.field.type === 'CHECKBOX', eligible: d.eligible, presentEligible: d.presentEligible, notCollected: d.notCollected, notApplicable: d.notApplicable, buckets: sort(d.buckets) })),
+    };
+  }
+}
+
+
+===== apps/api/src/registration-operations.controller.ts | blob 0484bb514a47871ee36f7ef487419bcae20fadb9 =====
+import { Body, Controller, Get, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { AuthGuard, AuthenticatedRequest } from './auth.guard';
+import { OperatorCapabilityGuard, RotaDoBalcaoMarcada } from './operator-capability.guard';
+import { RegistrationCategoryProofService } from './registration-category-proof.service';
+import { RegistrationOperationsService } from './registration-operations.service';
+
+/**
+ * Operacoes de inscricao do organizador (CL01).
+ *
+ * `OperatorCapabilityGuard` entrou aqui porque este controller tinha APENAS
+ * `AuthGuard`, e o service autorizava por papel com uma lista que incluia
+ * OPERATOR. Efeito medido lendo o codigo: operador com concessao apenas de
+ * leitura alterava categoria de inscricao de fato, e baixava o arquivo do
+ * comprovante de categoria.
+ *
+ * O guard falha fechado: metodo sem `@RotaDoBalcaoMarcada(...)` e NEGADO, e
+ * rota fora de `ROTAS_IMPOSTAS` tambem. Entao acrescentar rota aqui sem
+ * registrar a exigencia la a faz nascer inacessivel, nao liberada.
+ *
+ * Todas as seis rotas estao marcadas como `organizador`. Nao e desleixo de
+ * granularidade: nao existe concessao definida para alterar categoria nem para
+ * revisar comprovante, e inventar uma seria criar politica por conta propria.
+ * Operador que precise LER inscricao usa as rotas do balcao, que sao
+ * concediveis e escopadas por evento.
+ */
+@UseGuards(AuthGuard, OperatorCapabilityGuard)
+@Controller('events/:eventId/registration-operations')
+export class RegistrationOperationsController {
+  constructor(
+    private readonly operations: RegistrationOperationsService,
+    private readonly categoryProofs: RegistrationCategoryProofService,
+  ) {}
+
+  @Get()
+  @RotaDoBalcaoMarcada('GET /registration-operations')
+  list(
+    @Req() request: AuthenticatedRequest,
+    @Param('eventId') eventId: string,
+    @Query() query: { page?: string; status?: string; protocol?: string; presence?: string },
+  ) {
+    return this.operations.list(request.user!.id, eventId, {
+      page: query.page, status: query.status, protocol: query.protocol, presence: query.presence,
+    });
+  }
+
+  @Post('search')
+  @RotaDoBalcaoMarcada('POST /registration-operations/search')
+  search(
+    @Req() request: AuthenticatedRequest,
+    @Param('eventId') eventId: string,
+    @Body() filters: Parameters<RegistrationOperationsService['list']>[2],
+  ) {
+    return this.operations.list(request.user!.id, eventId, filters);
+  }
+
+  @Get(':protocol/category-options')
+  @RotaDoBalcaoMarcada('GET /registration-operations/:protocol/category-options')
+  categoryOptions(
+    @Req() request: AuthenticatedRequest,
+    @Param('eventId') eventId: string,
+    @Param('protocol') protocol: string,
+  ) {
+    return this.operations.categoryOptions(request.user!.id, eventId, protocol);
+  }
+
+  @Post(':protocol/category')
+  @RotaDoBalcaoMarcada('POST /registration-operations/:protocol/category')
+  changeCategory(
+    @Req() request: AuthenticatedRequest,
+    @Param('eventId') eventId: string,
+    @Param('protocol') protocol: string,
+    @Body() input: unknown,
+  ) {
+    return this.operations.changeCategory(request.user!.id, eventId, protocol, input);
+  }
+
+  @Post(':protocol/category-proof')
+  @RotaDoBalcaoMarcada('POST /registration-operations/:protocol/category-proof')
+  reviewCategoryProof(
+    @Req() request: AuthenticatedRequest,
+    @Param('eventId') eventId: string,
+    @Param('protocol') protocol: string,
+    @Body() input: unknown,
+  ) {
+    return this.categoryProofs.review(request.user!.id, eventId, protocol, input);
+  }
+
+  @Get(':protocol/category-proof/file')
+  @RotaDoBalcaoMarcada('GET /registration-operations/:protocol/category-proof/file')
+  async categoryProofFile(
+    @Req() request: AuthenticatedRequest,
+    @Param('eventId') eventId: string,
+    @Param('protocol') protocol: string,
+    @Res() response: { setHeader(name: string, value: string | number): void; end(body: Buffer): void },
+  ) {
+    const result = await this.categoryProofs.readForOrganizer(request.user!.id, eventId, protocol);
+    for (const [name, value] of Object.entries(this.categoryProofs.headers())) response.setHeader(name, value);
+    response.setHeader('X-Proof-Checksum', result.checksumSha256);
+    response.setHeader('Content-Length', result.bytes.length);
+    response.end(result.bytes);
+  }
+}
+
+
+===== apps/web/components/post-event-report-catalog.tsx | blob 6d6c6519a56738c59e65fad888169b5a4bbdc97d =====
+'use client';
+
+import Link from 'next/link';
+import { useState } from 'react';
+import type { ReportOption } from '../lib/post-event-report-options';
+import type { ReportModuleLink } from '../lib/event-report-links';
+import styles from './post-event-reports.module.css';
+
+const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');
+
+export default function ReportCatalog({ options, selected, onSelect, links = [] }: {
+  options: ReportOption[]; selected: string; onSelect: (id: string) => void; links?: ReportModuleLink[];
+}) {
+  const [query, setQuery] = useState('');
+  const [expanded, setExpanded] = useState<Record<string, Record<string, boolean>>>({});
+  const expansionContext = `${selected}\0${query.trim()}`;
+  const groupOpen = (key: string, fallback: boolean) => expanded[expansionContext]?.[key] ?? (Boolean(query.trim()) || fallback);
+  const toggleGroup = (key: string, open: boolean) => {
+    setExpanded((previous) => previous[expansionContext]?.[key] === open ? previous : {
+      ...previous, [expansionContext]: { ...previous[expansionContext], [key]: open },
+    });
+  };
+  const matches = (item: { title: string; description: string; group: string }) => normalize(item.group + ' ' + item.title + ' ' + item.description).includes(normalize(query.trim()));
+  const available = options.filter(matches);
+  const destinations = links.filter(matches);
+  const groups = [...new Set(available.map((option) => option.group))];
+  const moduleGroups = [...new Set(destinations.map((option) => option.group))];
+  return <section className={styles.catalog} aria-labelledby="report-catalog-title">
+    <h2 id="report-catalog-title">Relatórios por assunto</h2>
+    <p className={styles.help}>As consultas e exportações seguem os recursos e os campos habilitados neste evento.</p>
+    <label className={styles.reportSearch}>Buscar relatório
+      <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Ex.: categoria, pagamentos, trabalhos" />
+    </label>
+    <p role="status" className={styles.help}>{available.length} consultas nesta página e {destinations.length} acessos aos módulos.</p>
+    {groups.map((group) => <details key={group} open={groupOpen(`report:${group}`, available.some((option) => option.group === group && option.id === selected))} onToggle={(event) => toggleGroup(`report:${group}`, event.currentTarget.open)}><summary className={styles.reportOption}><strong>{group}</strong><span>Ver relatórios deste assunto</span></summary><div className={styles.reportOptions}>{available.filter((option) => option.group === group).map((option) => <button type="button" key={option.id} className={styles.reportOption} aria-pressed={selected === option.id} onClick={() => onSelect(option.id)}><strong>{option.title}</strong><span>{option.description}</span><small>Consultar e exportar CSV</small></button>)}</div></details>)}
+    {moduleGroups.length > 0 && <div className={styles.moduleReports}><h2>Consultas nos módulos</h2><p className={styles.help}>Abra o módulo para consultar os registros e as exportações disponíveis ao seu acesso.</p>
+      {moduleGroups.map((group) => <details key={group} open={groupOpen(`module:${group}`, false)} onToggle={(event) => toggleGroup(`module:${group}`, event.currentTarget.open)}><summary className={styles.reportOption}><strong>{group}</strong><span>Ver consultas deste assunto</span></summary><div className={styles.reportOptions}>{destinations.filter((item) => item.group === group).map((item) => <Link key={item.id} href={item.href} className={styles.reportOption}><strong>{item.title}</strong><span>{item.description}</span><small>Abrir consulta →</small></Link>)}</div></details>)}
+    </div>}
+    {!available.length && !destinations.length && <p className={styles.notice}>Nenhum relatório corresponde à busca. Tente outro termo ou limpe o campo.</p>}
+  </section>;
+}
+
+
+
+===== apps/web/app/eventos/[id]/painel/inscricoes/page.tsx | blob 279e7eee6202b392de7b26f50963b7559e9d527c =====
+import RegistrationOperations from '../../../../../components/registration-operations';
+import EventWorkspace from '../../../../../components/event-workspace';
+
+export default async function RegistrationOperationsPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  return <EventWorkspace eventId={id} section="registrations" contentTag="div"><RegistrationOperations eventId={id} /></EventWorkspace>;
+}
