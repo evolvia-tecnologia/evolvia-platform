@@ -935,10 +935,10 @@ export class RegistrationReservationsService {
             select: { id: true, organizationId: true, status: true, profileCode: true, eventType: true },
           });
           if (event?.organizationId && event.status === EventStatus.PUBLISHED) {
-            const winner = await this.prisma.eventRegistrationReservation.findFirst({
-              where: { eventId: event.id, organizationId: event.organizationId, idempotencyKeyHash },
+            const winner = await this.prisma.eventRegistrationReservation.findUnique({
+              where: { eventId_idempotencyKeyHash: { eventId: event.id, idempotencyKeyHash } },
             });
-            if (winner) {
+            if (winner && winner.organizationId === event.organizationId) {
               if (winner.payloadHash !== payloadHash) {
                 throw new ConflictException('A chave de idempotência já foi usada com dados diferentes.');
               }

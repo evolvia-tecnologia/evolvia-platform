@@ -15,15 +15,15 @@ const event = { id:'event_001', organizationId:'org_001', status:'PUBLISHED', pr
 function fixture(mode) {
   let notifications = 0;
   let reads = 0;
-  const winner = { protocol:'EVO-0123456789ABCDEF', status:'CONFIRMED', basePriceCents:15000,
+  const winner = { organizationId: mode === 'foreign' ? 'org_other' : event.organizationId, protocol:'EVO-0123456789ABCDEF', status:'CONFIRMED', basePriceCents:15000,
     discountPercent:100, finalPriceCents:0, expiresAt:null, confirmedAt:new Date('2026-12-01T00:00:00Z'),
     payloadHash: mode === 'different' ? 'different' : hash(canonicalPayload(normalizePublicRegistration(input))) };
   const prisma = {
     $transaction: async () => { throw new Prisma.PrismaClientKnownRequestError('unique', { code:'P2002', clientVersion:'6.19.3' }); },
     event: { findUnique: async ({where}) => { assert.equal(where.slug,'evento-teste'); return event; } },
-    eventRegistrationReservation: { findFirst: async ({where}) => {
+    eventRegistrationReservation: { findUnique: async ({where}) => {
       reads++;
-      assert.deepEqual(where,{eventId:event.id,organizationId:event.organizationId,idempotencyKeyHash:hash(key)});
+      assert.deepEqual(where,{eventId_idempotencyKeyHash:{eventId:event.id,idempotencyKeyHash:hash(key)}});
       return mode === 'missing' ? null : winner;
     }},
   };
@@ -37,7 +37,7 @@ test('individual P2002 replays scoped winner without notification', async () => 
   assert.equal(result.finalPriceCents,0);
   assert.deepEqual(f.counts(),{notifications:0,reads:1});
 });
-for (const mode of ['different','missing']) {
+for (const mode of ['different','missing','foreign']) {
   test('individual P2002 rejects '+mode+' winner', async () => {
     const f = fixture(mode);
     await assert.rejects(()=>f.service.reserve('evento-teste',input,key),error=>error.getStatus?.()===409);
