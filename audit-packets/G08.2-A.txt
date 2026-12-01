@@ -1,0 +1,1820 @@
+EVOLVIA G08.2-A — Event editing and lifecycle
+Develop: ec8d7fb4fade09e7c04bab04ea45c5f7c84c356d
+
+===== apps/api/src/event-wizard.service.ts | blob bbc7f37ccdbbaf86baf01f1733aec4418ff3bb08 =====
+import { randomBytes } from 'node:crypto';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  CapabilityStatus,
+  EventFormat,
+  EventStatus,
+  MembershipStatus,
+  Prisma,
+  RegistrationMode,
+  WizardSessionStatus,
+} from '@prisma/client';
+import { AuthorizationService } from './authorization.service';
+import { SaveEventWizardDto, StartEventWizardDto } from './dto';
+import { EventMutationPolicy } from './event-mutation-policy.service';
+import { EVENT_EDITOR_ROLES } from './membership-policy';
+import { PrismaService } from './prisma.service';
+import { eventPublicSlug } from './slug';
+import {
+  CAPABILITY_CATALOG,
+  CANONICAL_EVENT_TYPE_PROFILES,
+  WIZARD_FLOW_VERSION,
+  capabilityStatus,
+  getRecommendedCapabilities,
+  getWizardCompletion,
+  getWizardCompletionIssues,
+  isWizardStep,
+  normalizeWizardAnswers,
+  publicWizardSession,
+  type WizardAnswers,
+} from './wizard-policy';
+import {
+  agendaResultante,
+  getAgendaSaveIssues,
+  getWizardSaveIssues,
+  subjectAreasToPersist,
+  type AgendaResultante,
+} from './wizard-save-policy';
+
+@Injectable()
+export class EventWizardService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly authorization: AuthorizationService,
+    private readonly mutationPolicy: EventMutationPolicy,
+  ) {}
+
+  async start(userId: string, dto: StartEventWizardDto) {
+    const organizationId = await this.resolveOrganization(userId, dto.organizationId);
+    const eventType = dto.eventType?.trim();
+    if (!eventType || !CANONICAL_EVENT_TYPE_PROFILES.some((profile) => profile.eventType === eventType)) {
+      throw new BadRequestException('Escolha um tipo de evento disponível.');
+    }
+    const answers = normalizeWizardAnswers({
+      organizationId,
+      eventType,
+      capabilitiesCustomized: false,
+    });
+
+    const event = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.event.create({
+        data: {
+          ownerId: userId,
+          createdById: userId,
+          organizationId,
+          name: 'Novo evento',
+          slug: `rascunho-${randomBytes(12).toString('hex')}`,
+          eventType,
+          profileCode: answers.profileCode,
+          format: EventFormat.IN_PERSON,
+          registrationMode: RegistrationMode.FREE,
+          status: EventStatus.DRAFT,
+        },
+      });
+
+      await tx.eventWizardSession.create({
+        data: {
+          eventId: created.id,
+          flowVersion: WIZARD_FLOW_VERSION,
+          currentStep: 'format',
+          answers: answers as Prisma.InputJsonValue,
+          completionPercent: getWizardCompletion(answers),
+          status: WizardSessionStatus.ACTIVE,
+        },
+      });
+
+      await this.syncCapabilities(tx, created.id, answers.capabilities ?? []);
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId: userId,
+          eventId: created.id,
+          action: 'event.wizard_started',
+          entityType: 'EventWizardSession',
+          entityId: created.id,
+          metadata: { flowVersion: WIZARD_FLOW_VERSION, profileCode: answers.profileCode },
+        },
+      });
+
+      return created;
+    });
+
+    return this.get(userId, event.id);
+  }
+
+  async get(userId: string, eventId: string) {
+    const event = await this.requireReadableEvent(userId, eventId);
+    let session = await this.prisma.eventWizardSession.findUnique({
+      where: { eventId_flowVersion: { eventId, flowVersion: WIZARD_FLOW_VERSION } },
+    });
+
+    if (!session) session = await this.bootstrapExistingEvent(userId, event);
+
+    const stored = session.answers && typeof session.answers === 'object' && !Array.isArray(session.answers)
+      ? session.answers as Record<string, unknown>
+      : {};
+    // Datas/local/fuso e áreas vêm do Event quando gravados: o rascunho parcial
+    // na sessão não pode apagar o que o organizador já confirmou no banco.
+    const answers = normalizeWizardAnswers({
+      ...stored,
+      startDate: event.startDate?.toISOString() ?? stored.startDate ?? null,
+      endDate: event.endDate?.toISOString() ?? stored.endDate ?? null,
+      timeZone: event.timeZone ?? stored.timeZone,
+      datesPending: event.startDate ? false : stored.datesPending,
+      venue: event.venue ?? stored.venue ?? null,
+      venuePending: event.venue ? false : stored.venuePending,
+      subjectAreas: event.subjectAreas.length > 0 ? event.subjectAreas : stored.subjectAreas,
+    });
+    const selected = new Set(answers.capabilities ?? []);
+
+    return {
+      event: {
+        id: event.id,
+        name: event.name,
+        slug: event.slug,
+        status: event.status,
+        profileCode: event.profileCode,
+        format: event.format,
+        organizationId: event.organizationId,
+        organization: event.organization,
+        updatedAt: event.updatedAt,
+      },
+      session: publicWizardSession(session),
+      answers,
+      capabilityCatalog: CAPABILITY_CATALOG.map((item) => ({
+        ...item,
+        selected: selected.has(item.code),
+        recommended: getRecommendedCapabilities(
+          answers.profileCode,
+          answers.registrationMode,
+          answers.eventType,
+        ).includes(item.code),
+      })),
+    };
+  }
+
+  async save(userId: string, eventId: string, dto: SaveEventWizardDto) {
+    if (!isWizardStep(dto.currentStep)) throw new BadRequestException('Etapa do Wizard inválida.');
+
+    const event = await this.requireReadableEvent(userId, eventId);
+    this.mutationPolicy.assertFoundationMutable(event.status);
+    const answers = this.normalizeAnswersForEvent(event, dto.answers);
+    // Corpo parcial: validar e gravar o intervalo RESULTANTE, não só o pedido.
+    const agenda = agendaResultante(answers, event);
+    const saveIssues = getAgendaSaveIssues(agenda);
+    if (saveIssues.length > 0) throw new BadRequestException(saveIssues);
+
+    await this.prisma.$transaction(async (tx) => {
+      await this.persistEventData(tx, event.id, answers, agenda);
+      await this.auditTimeZoneChange(tx, userId, event, answers);
+      await this.syncCapabilities(tx, event.id, answers.capabilities ?? []);
+
+      const updated = await tx.eventWizardSession.updateMany({
+        where: {
+          eventId,
+          flowVersion: WIZARD_FLOW_VERSION,
+          revision: dto.revision,
+          status: { in: [WizardSessionStatus.ACTIVE, WizardSessionStatus.COMPLETED] },
+        },
+        data: {
+          currentStep: dto.currentStep,
+          answers: answers as Prisma.InputJsonValue,
+          completionPercent: getWizardCompletion(answers),
+          status: WizardSessionStatus.ACTIVE,
+          lastSavedAt: new Date(),
+          revision: { increment: 1 },
+        },
+      });
+
+      if (updated.count !== 1) {
+        throw new ConflictException({
+          code: 'VERSION_CONFLICT',
+          message: 'Este rascunho foi atualizado em outra sessão. Recarregue para continuar com a versão mais recente.',
+        });
+      }
+    });
+
+    return this.get(userId, eventId);
+  }
+
+  async complete(userId: string, eventId: string, dto: SaveEventWizardDto) {
+    const event = await this.requireReadableEvent(userId, eventId);
+    const nextStatus = this.mutationPolicy.statusAfterFoundationCompletion(event.status);
+    const answers = this.normalizeAnswersForEvent(event, dto.answers);
+    const agenda = agendaResultante(answers, event);
+    const issues = [...new Set([
+      ...getWizardCompletionIssues(answers),
+      ...getWizardSaveIssues(agenda),
+    ])];
+    if (issues.length > 0) throw new BadRequestException(issues);
+
+    await this.prisma.$transaction(async (tx) => {
+      await this.persistEventData(tx, event.id, answers, agenda, true);
+      await this.auditTimeZoneChange(tx, userId, event, answers);
+      await this.syncCapabilities(tx, event.id, answers.capabilities ?? []);
+
+      const updated = await tx.eventWizardSession.updateMany({
+        where: {
+          eventId,
+          flowVersion: WIZARD_FLOW_VERSION,
+          revision: dto.revision,
+          status: { in: [WizardSessionStatus.ACTIVE, WizardSessionStatus.COMPLETED] },
+        },
+        data: {
+          currentStep: 'review',
+          answers: answers as Prisma.InputJsonValue,
+          completionPercent: 100,
+          status: WizardSessionStatus.COMPLETED,
+          lastSavedAt: new Date(),
+          revision: { increment: 1 },
+        },
+      });
+
+      if (updated.count !== 1) {
+        throw new ConflictException({
+          code: 'VERSION_CONFLICT',
+          message: 'Este rascunho foi atualizado em outra sessão. Recarregue para concluir com segurança.',
+        });
+      }
+
+      if (nextStatus !== event.status) {
+        await tx.event.update({ where: { id: event.id }, data: { status: nextStatus } });
+      }
+
+      await tx.auditLog.create({
+        data: {
+          organizationId: event.organizationId!,
+          actorUserId: userId,
+          eventId: event.id,
+          action: 'event.wizard_completed',
+          entityType: 'EventWizardSession',
+          entityId: event.id,
+          metadata: {
+            flowVersion: WIZARD_FLOW_VERSION,
+            profileCode: answers.profileCode,
+            previousStatus: event.status,
+            resultingStatus: nextStatus,
+            capabilities: answers.capabilities ?? [],
+          },
+        },
+      });
+    });
+
+    return this.get(userId, eventId);
+  }
+
+  private normalizeAnswersForEvent(
+    event: Awaited<ReturnType<EventWizardService['requireReadableEvent']>>,
+    value: unknown,
+  ): WizardAnswers {
+    const requested = normalizeWizardAnswers(value);
+    const canonical = CANONICAL_EVENT_TYPE_PROFILES.find(
+      (profile) => profile.eventType === requested.eventType,
+    );
+    if (!canonical && requested.eventType !== event.eventType) {
+      throw new BadRequestException('Escolha um tipo de evento disponível.');
+    }
+
+    return normalizeWizardAnswers({
+      ...requested,
+      organizationId: event.organizationId ?? undefined,
+      profileCode: canonical?.profileCode ?? event.profileCode ?? undefined,
+      // Corpo sem áreas NÃO pede apagamento (rota dedicada /subject-areas).
+      subjectAreas: subjectAreasToPersist(requested.subjectAreas, event.subjectAreas),
+    });
+  }
+
+  private async resolveOrganization(userId: string, requestedId?: string) {
+    if (requestedId) {
+      await this.authorization.requireRole(userId, requestedId, EVENT_EDITOR_ROLES);
+      return requestedId;
+    }
+
+    const membership = await this.prisma.organizationMembership.findFirst({
+      where: {
+        userId,
+        status: MembershipStatus.ACTIVE,
+        role: { in: [...EVENT_EDITOR_ROLES] },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    if (!membership) throw new NotFoundException('Nenhuma organização disponível para criar o evento.');
+    return membership.organizationId;
+  }
+
+  private async requireReadableEvent(userId: string, eventId: string) {
+    const event = await this.prisma.event.findUnique({
+      where: { id: eventId },
+      include: {
+        organization: { select: { id: true, name: true, slug: true, status: true } },
+        capabilities: {
+          where: { status: CapabilityStatus.ACTIVE },
+          select: { code: true },
+          orderBy: { code: 'asc' },
+        },
+      },
+    });
+
+    if (!event) throw new NotFoundException('Evento não encontrado.');
+
+    if (event.organizationId) {
+      await this.authorization.requireRole(userId, event.organizationId, EVENT_EDITOR_ROLES);
+    } else if (event.ownerId !== userId) {
+      throw new NotFoundException('Evento não encontrado.');
+    }
+
+    return event;
+  }
+
+  private async bootstrapExistingEvent(
+    userId: string,
+    event: Awaited<ReturnType<EventWizardService['requireReadableEvent']>>,
+  ) {
+    const existingCodes = event.capabilities.map((capability) => capability.code);
+    const answers = normalizeWizardAnswers({
+      organizationId: event.organizationId ?? undefined,
+      eventType: event.eventType,
+      profileCode: event.profileCode ?? undefined,
+      format: event.format,
+      name: event.name,
+      startDate: event.startDate?.toISOString() ?? null,
+      endDate: event.endDate?.toISOString() ?? null,
+      timeZone: event.timeZone ?? undefined,
+      datesPending: !event.startDate,
+      venue: event.venue,
+      venuePending: !event.venue,
+      estimatedAudience: event.estimatedAudience,
+      audiencePending: !event.estimatedAudience,
+      registrationMode: event.registrationMode,
+      capabilities: existingCodes.length > 0
+        ? existingCodes
+        : getRecommendedCapabilities(
+          event.profileCode ?? undefined,
+          event.registrationMode,
+          event.eventType ?? undefined,
+        ),
+      capabilitiesCustomized: existingCodes.length > 0,
+      subjectAreas: event.subjectAreas,
+    });
+    const completed = event.status !== EventStatus.DRAFT;
+
+    return this.prisma.$transaction(async (tx) => {
+      // A leitura de um evento legado pode criar apenas a sessão de apoio do Wizard.
+      // Capabilities nunca são alteradas por GET, especialmente em eventos publicados
+      // ou encerrados; a persistência ocorre somente em save/complete com estado mutável.
+      const session = await tx.eventWizardSession.upsert({
+        where: { eventId_flowVersion: { eventId: event.id, flowVersion: WIZARD_FLOW_VERSION } },
+        create: {
+          eventId: event.id,
+          flowVersion: WIZARD_FLOW_VERSION,
+          currentStep: completed ? 'review' : 'profile',
+          answers: answers as Prisma.InputJsonValue,
+          completionPercent: completed ? 100 : getWizardCompletion(answers),
+          status: completed ? WizardSessionStatus.COMPLETED : WizardSessionStatus.ACTIVE,
+        },
+        update: {},
+      });
+
+      if (event.organizationId) {
+        await tx.auditLog.create({
+          data: {
+            organizationId: event.organizationId,
+            actorUserId: userId,
+            eventId: event.id,
+            action: 'event.wizard_bootstrapped',
+            entityType: 'EventWizardSession',
+            entityId: session.id,
+            metadata: { flowVersion: WIZARD_FLOW_VERSION, profileCode: answers.profileCode },
+          },
+        });
+      }
+      return session;
+    });
+  }
+
+  private async persistEventData(
+    tx: Prisma.TransactionClient,
+    eventId: string,
+    answers: WizardAnswers,
+    agenda: AgendaResultante,
+    publishSlug = false,
+  ) {
+    const data: Prisma.EventUpdateInput = {};
+    if (answers.eventType) data.eventType = answers.eventType;
+    if (answers.profileCode) data.profileCode = answers.profileCode;
+    if (answers.format) data.format = answers.format;
+    if (answers.name) {
+      data.name = answers.name;
+      if (publishSlug) {
+        const current = await tx.event.findUnique({ where: { id: eventId }, select: { slug: true } });
+        if (current?.slug.startsWith('rascunho-')) {
+          data.slug = eventPublicSlug(answers.name, randomBytes(6).toString('hex'));
+        }
+      }
+    }
+    if (agenda.gravaStartDate) data.startDate = agenda.startDate ? new Date(agenda.startDate) : null;
+    if (agenda.gravaEndDate) data.endDate = agenda.endDate ? new Date(agenda.endDate) : null;
+    if (answers.timeZone) data.timeZone = answers.timeZone;
+    if (answers.venue !== undefined || answers.venuePending) data.venue = answers.venue ?? null;
+    if (answers.estimatedAudience !== undefined || answers.audiencePending) {
+      data.estimatedAudience = answers.estimatedAudience ?? null;
+    }
+    if (answers.registrationMode) data.registrationMode = answers.registrationMode;
+    data.subjectAreas = answers.subjectAreas ?? [];
+    await tx.event.update({ where: { id: eventId }, data });
+  }
+
+  private async auditTimeZoneChange(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    event: Awaited<ReturnType<EventWizardService['requireReadableEvent']>>,
+    answers: WizardAnswers,
+  ) {
+    if (!event.organizationId || !answers.timeZone || answers.timeZone === event.timeZone) return;
+
+    await tx.auditLog.create({
+      data: {
+        organizationId: event.organizationId,
+        actorUserId: userId,
+        eventId: event.id,
+        action: 'event.time_zone_changed',
+        entityType: 'Event',
+        entityId: event.id,
+        metadata: {
+          previousTimeZone: event.timeZone,
+          nextTimeZone: answers.timeZone,
+          datesAlreadyConfigured: Boolean(event.startDate || event.endDate),
+          instantsReinterpreted: false,
+        },
+      },
+    });
+  }
+
+  private async syncCapabilities(tx: Prisma.TransactionClient, eventId: string, selectedCodes: string[]) {
+    const selected = new Set(selectedCodes);
+    await Promise.all(
+      CAPABILITY_CATALOG.map((definition) =>
+        tx.eventCapability.upsert({
+          where: { eventId_code: { eventId, code: definition.code } },
+          create: {
+            eventId,
+            code: definition.code,
+            status: capabilityStatus(selected.has(definition.code)),
+            schemaVersion: 1,
+            config: {},
+          },
+          update: { status: capabilityStatus(selected.has(definition.code)) },
+        }),
+      ),
+    );
+  }
+}
+
+
+===== apps/api/src/wizard-save-policy.ts | blob cce86b4f38831b43625911bb4d61568e37046203 =====
+/**
+ * Invariantes do SALVAMENTO do Wizard, em módulo sem dependências.
+ *
+ * Separado de `wizard-policy.ts` por um motivo concreto: aquele arquivo importa
+ * `./event-publication/public-discovery.policy` sem extensão, e o Node não
+ * resolve import relativo extensionless ao executar TypeScript com
+ * `--experimental-strip-types`. Isso tornava impossível exercitar estas regras
+ * sem build — e regra de validação que só roda depois de compilar é regra que
+ * ninguém roda enquanto escreve.
+ *
+ * Aqui não há import nenhum, nem de tipo: os tipos são estruturais e mínimos,
+ * de propósito. Assim este arquivo roda direto no harness de testes.
+ */
+
+/**
+ * Data vinda do corpo (ISO) ou do banco (`Date` do Prisma). As duas formas
+ * aparecem porque a regra compara o que foi pedido com o que já está gravado.
+ */
+export type ValorDeData = Date | string | null | undefined;
+
+/** Só o que estas regras precisam ler. Mínimo de propósito. */
+export type DatasDoWizard = {
+  startDate?: ValorDeData;
+  endDate?: ValorDeData;
+};
+
+/** O corpo do PATCH, já normalizado. */
+export type PedidoDeDatas = DatasDoWizard & { datesPending?: boolean };
+
+/** O que está gravado no Event. */
+export type AgendaGravada = DatasDoWizard;
+
+/**
+ * Como o evento FICA depois deste salvamento, e quais campos serão escritos.
+ *
+ * Os dois `grava*` existem para que a validação e a escrita usem a mesma
+ * decisão. Sem eles, a escrita voltaria a decidir sozinha — foi exatamente
+ * essa divergência que deixou passar o intervalo invertido.
+ */
+export type AgendaResultante = {
+  startDate: ValorDeData;
+  endDate: ValorDeData;
+  gravaStartDate: boolean;
+  gravaEndDate: boolean;
+};
+
+/**
+ * Espelho exato das guardas de `persistEventData`.
+ *
+ * Lá a escrita é:
+ *
+ * ```ts
+ * if (answers.startDate || answers.datesPending)
+ *   data.startDate = answers.startDate ? new Date(answers.startDate) : null;
+ * ```
+ *
+ * Ou seja: pedido com valor manda; sem valor, `datesPending` limpa; sem os
+ * dois, o campo nem entra no update e o que está gravado permanece. Essa
+ * terceira linha é a que faltava na validação — ela lia só o corpo, então
+ * "mandei apenas o término" passava com o início antigo intacto.
+ *
+ * Preserva o valor original quando o campo não é tocado (devolve o `Date` do
+ * Prisma, não um ISO reconstruído) para que a escrita continue não mexendo em
+ * precisão que ninguém pediu para mexer.
+ */
+export function agendaResultante(
+  pedido: PedidoDeDatas,
+  gravado: AgendaGravada | null | undefined,
+): AgendaResultante {
+  const datasPendentes = pedido.datesPending === true;
+  const gravaStartDate = Boolean(pedido.startDate) || datasPendentes;
+  const gravaEndDate = Boolean(pedido.endDate) || datasPendentes;
+
+  return {
+    startDate: gravaStartDate ? (pedido.startDate ?? null) : (gravado?.startDate ?? null),
+    endDate: gravaEndDate ? (pedido.endDate ?? null) : (gravado?.endDate ?? null),
+    gravaStartDate,
+    gravaEndDate,
+  };
+}
+
+/**
+ * Invariantes que valem em TODO salvamento, não só na conclusão.
+ *
+ * A ordem das datas estava só em `getWizardCompletionIssues`, chamada apenas
+ * por `complete()`. O `save()` ia direto gravar, então um PATCH com término
+ * anterior ao início persistia o intervalo invertido e respondia 200.
+ *
+ * Comparar com `<` e não `<=` é deliberado: evento que começa e termina no
+ * mesmo instante é legítimo. Há teste de fronteira para isso.
+ *
+ * Rascunho com uma data só continua podendo ser salvo: a regra exige as duas
+ * para comparar, e obrigatoriedade é assunto de `complete()`, não de salvar.
+ */
+export function getWizardSaveIssues(answers: DatasDoWizard): string[] {
+  const issues: string[] = [];
+  if (
+    answers.startDate
+    && answers.endDate
+    && new Date(answers.endDate) < new Date(answers.startDate)
+  ) {
+    issues.push('A data de término não pode ser anterior à data de início.');
+  }
+  return issues;
+}
+
+/**
+ * A mesma regra, aplicada ao RESULTADO e só quando o salvamento mexe em data.
+ *
+ * Por que não cobrar sempre: evento gravado antes desta correção pode ter
+ * intervalo invertido no banco. Validar o resultado em todo salvamento
+ * deixaria esse organizador sem conseguir nem corrigir o nome do evento —
+ * trocaria um defeito de dado por uma tela travada, e "preservar dados durante
+ * erros" não é isso.
+ *
+ * Quem MEXE numa data responde pelo resultado inteiro, nos dois sentidos:
+ * mandar só o término anterior ao início gravado é recusado, e mandar só o
+ * início posterior ao término gravado também. Quem não mexe em data nenhuma
+ * não piora o intervalo, porque nenhum dos dois campos entra no update.
+ *
+ * `complete()` NÃO usa esta versão: concluir é o portão da publicação, e lá um
+ * intervalo invertido já gravado tem de barrar mesmo que o corpo não toque nas
+ * datas. A assimetria é deliberada.
+ */
+export function getAgendaSaveIssues(agenda: AgendaResultante): string[] {
+  if (!agenda.gravaStartDate && !agenda.gravaEndDate) return [];
+  return getWizardSaveIssues(agenda);
+}
+
+/**
+ * Ausência no corpo NÃO é pedido de apagamento.
+ *
+ * `normalizeWizardAnswers` devolve `[]` tanto para "o cliente mandou lista
+ * vazia" quanto para "o cliente nem mandou o campo", e `persistEventData`
+ * escrevia esse `[]` direto. Resultado: qualquer salvamento parcial zerava as
+ * áreas de atuação do evento — inclusive as definidas pela rota dedicada
+ * `PATCH /events/:eventId/subject-areas`.
+ *
+ * Zero áreas nunca foi estado válido no resto do sistema: `parseSubjectAreas`
+ * recusa lista vazia e a conclusão do Wizard exige ao menos uma. Logo,
+ * preservar o que está gravado é a leitura coerente de um corpo sem o campo.
+ *
+ * `current` aceita ausente. No banco o campo é `String[] @default([])`, então
+ * um Event real SEMPRE traz array — mas quem chama nem sempre é um Event
+ * completo, e estourar por isso trocaria um defeito de dado por um defeito de
+ * disponibilidade. Ausente significa "nada gravado", que é o mesmo que vazio.
+ *
+ * Devolve CÓPIA de propósito: quem chama não pode acabar segurando a mesma
+ * referência que veio do banco.
+ */
+export function subjectAreasToPersist(
+  requested: readonly string[] | undefined | null,
+  current: readonly string[] | undefined | null,
+): string[] {
+  if (requested && requested.length > 0) return [...requested];
+  return current ? [...current] : [];
+}
+
+
+===== apps/api/src/wizard-policy.ts | blob 039b2b90934ab074d9912424466d5c962b51e67c =====
+import {
+  CapabilityStatus,
+  EventFormat,
+  EventProfileCode,
+  RegistrationMode,
+  WizardSessionStatus,
+} from '@prisma/client';
+import { PUBLIC_SUBJECT_AREAS } from './event-publication/public-discovery.policy';
+import { normalizeEventTimeZone } from './time-zone-policy';
+import { getWizardSaveIssues, subjectAreasToPersist } from './wizard-save-policy';
+
+export { getWizardSaveIssues, subjectAreasToPersist };
+
+export const PUBLIC_SUBJECT_AREA_IDS = PUBLIC_SUBJECT_AREAS.map((area) => area.id);
+
+export const WIZARD_FLOW_VERSION = 'v2';
+
+export const WIZARD_STEPS = [
+  'profile',
+  'format',
+  'identity',
+  'location',
+  'registration',
+  'capabilities',
+  'review',
+] as const;
+
+export type WizardStep = (typeof WIZARD_STEPS)[number];
+
+export type WizardAnswers = {
+  organizationId?: string;
+  eventType?: string;
+  profileCode?: EventProfileCode;
+  format?: EventFormat;
+  name?: string;
+  startDate?: string | null;
+  endDate?: string | null;
+  timeZone?: string;
+  datesPending?: boolean;
+  estimatedAudience?: number | null;
+  audiencePending?: boolean;
+  venue?: string | null;
+  venuePending?: boolean;
+  registrationMode?: RegistrationMode;
+  capabilities?: string[];
+  capabilitiesCustomized?: boolean;
+  subjectAreas?: string[];
+};
+
+export const MAX_SUBJECT_AREAS = 3;
+
+export function normalizeSubjectAreas(value: unknown): string[] {
+  const source = Array.isArray(value)
+    ? value
+    : value && typeof value === 'object' && Array.isArray((value as { subjectAreas?: unknown }).subjectAreas)
+      ? (value as { subjectAreas: unknown[] }).subjectAreas
+      : [];
+  const allowed = new Set<string>(PUBLIC_SUBJECT_AREA_IDS);
+  return [...new Set(source.filter((item): item is string => typeof item === 'string' && allowed.has(item)))].slice(0, MAX_SUBJECT_AREAS);
+}
+
+export type SubjectAreasParseResult = { subjectAreas: string[] } | { error: string };
+
+/**
+ * Leitura estrita para escrita direta da área: diferente do Wizard, que normaliza
+ * respostas parciais, aqui um valor desconhecido ou excedente é recusado em vez de descartado.
+ */
+export function parseSubjectAreas(value: unknown): SubjectAreasParseResult {
+  if (!Array.isArray(value)) return { error: 'Informe as áreas de atuação em uma lista.' };
+  const allowed = new Set<string>(PUBLIC_SUBJECT_AREA_IDS);
+  if (value.some((item) => typeof item !== 'string' || !allowed.has(item))) {
+    return { error: 'Escolha somente áreas de atuação do catálogo.' };
+  }
+  const subjectAreas = [...new Set(value as string[])];
+  if (subjectAreas.length === 0) return { error: 'Escolha ao menos uma área de atuação.' };
+  if (subjectAreas.length > MAX_SUBJECT_AREAS) {
+    return { error: `Escolha no máximo ${MAX_SUBJECT_AREAS} áreas de atuação.` };
+  }
+  return { subjectAreas };
+}
+
+export type CapabilityDefinition = {
+  code: string;
+  label: string;
+  shortLabel: string;
+  description: string;
+  value: string;
+  category: 'Essencial' | 'Experiência' | 'Operação' | 'Conteúdo';
+  required?: boolean;
+};
+
+export const CAPABILITY_CATALOG: readonly CapabilityDefinition[] = [
+  { code: 'registration', label: 'Inscrições e participantes', shortLabel: 'Inscrições', description: 'Cadastros, categorias, confirmações e gestão da base de participantes.', value: 'Organiza a jornada desde o primeiro cadastro.', category: 'Essencial', required: true },
+  { code: 'payment', label: 'Pagamentos', shortLabel: 'Pagamentos', description: 'Preparação para cobrança, conciliação e regras financeiras do evento.', value: 'Reduz controles manuais e falhas financeiras.', category: 'Essencial' },
+  { code: 'communication', label: 'Comunicação com participantes', shortLabel: 'Comunicação', description: 'Mensagens transacionais, avisos e histórico de comunicação.', value: 'Mantém o público informado em cada etapa.', category: 'Experiência' },
+  { code: 'credential', label: 'Credenciamento e crachás', shortLabel: 'Credenciamento', description: 'QR Code, credenciais, impressão e atendimento de chegada.', value: 'Agiliza a recepção e melhora a primeira impressão.', category: 'Operação' },
+  { code: 'access_control', label: 'Controle de acesso', shortLabel: 'Acessos', description: 'Leitura de QR, pontos de acesso e registros de entrada.', value: 'Traz segurança e dados confiáveis de presença.', category: 'Operação' },
+  { code: 'scientific_submission', label: 'Trabalhos científicos', shortLabel: 'Trabalhos', description: 'Submissão, avaliação, pareceres e acompanhamento de autores.', value: 'Centraliza o fluxo científico do evento.', category: 'Conteúdo' },
+  { code: 'certificate', label: 'Certificados', shortLabel: 'Certificados', description: 'Emissão por participação, atividade, autoria e apresentação.', value: 'Entrega reconhecimento com rastreabilidade.', category: 'Experiência' },
+  { code: 'exhibitor', label: 'Área do expositor', shortLabel: 'Expositores', description: 'Formulários, credenciais, serviços e acompanhamento de estandes.', value: 'Organiza a relação comercial e operacional da feira.', category: 'Operação' },
+  { code: 'material_delivery', label: 'Entrega de materiais e kits', shortLabel: 'Materiais', description: 'Controle de retirada, protocolos e rastreabilidade de kits.', value: 'Evita duplicidades e melhora o controle de estoque.', category: 'Operação' },
+] as const;
+
+const capabilityCodes = new Set(CAPABILITY_CATALOG.map((item) => item.code));
+
+function normalizeText(value: unknown, maxLength = 240): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value.trim().slice(0, maxLength);
+  return normalized.length > 0 ? normalized : undefined;
+}
+
+function normalizeNullableText(value: unknown, maxLength = 240): string | null | undefined {
+  if (value === null) return null;
+  return normalizeText(value, maxLength);
+}
+
+function normalizeIsoDate(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  if (typeof value !== 'string' || value.length > 40) return undefined;
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString();
+}
+
+function normalizeEstimatedAudience(value: unknown): number | null | undefined {
+  if (value === null) return null;
+
+  const numeric = typeof value === 'number'
+    ? value
+    : typeof value === 'string' && /^\d{1,7}$/.test(value.trim())
+      ? Number(value.trim())
+      : Number.NaN;
+
+  if (!Number.isSafeInteger(numeric) || numeric < 1 || numeric > 1_000_000) {
+    return undefined;
+  }
+
+  return numeric;
+}
+
+function profileKey(eventType?: string): string {
+  return (eventType ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+export const CANONICAL_EVENT_TYPE_PROFILES = [
+  { eventType: 'Congresso ou evento científico', profileCode: EventProfileCode.SCIENTIFIC_EVENT },
+  { eventType: 'Simpósio científico', profileCode: EventProfileCode.SCIENTIFIC_EVENT },
+  { eventType: 'Jornada científica', profileCode: EventProfileCode.SCIENTIFIC_EVENT },
+  { eventType: 'Seminário acadêmico', profileCode: EventProfileCode.SCIENTIFIC_EVENT },
+  { eventType: 'Conferência científica', profileCode: EventProfileCode.SCIENTIFIC_EVENT },
+  { eventType: 'Evento corporativo ou treinamento', profileCode: EventProfileCode.CORPORATE_TRAINING },
+  { eventType: 'Convenção empresarial', profileCode: EventProfileCode.CORPORATE_TRAINING },
+  { eventType: 'Treinamento', profileCode: EventProfileCode.CORPORATE_TRAINING },
+  { eventType: 'Workshop', profileCode: EventProfileCode.CORPORATE_TRAINING },
+  { eventType: 'Curso ou palestra', profileCode: EventProfileCode.CORPORATE_TRAINING },
+  { eventType: 'Networking ou meetup', profileCode: EventProfileCode.CORPORATE_TRAINING },
+  { eventType: 'Feira ou exposição', profileCode: EventProfileCode.FAIR_EXHIBITION },
+  { eventType: 'Exposição', profileCode: EventProfileCode.FAIR_EXHIBITION },
+  { eventType: 'Show ou entretenimento', profileCode: EventProfileCode.ENTERTAINMENT },
+  { eventType: 'Festival', profileCode: EventProfileCode.ENTERTAINMENT },
+  { eventType: 'Evento social ou comunitário', profileCode: EventProfileCode.SOCIAL_COMMUNITY },
+  { eventType: 'Evento religioso ou beneficente', profileCode: EventProfileCode.SOCIAL_COMMUNITY },
+  { eventType: 'Evento esportivo ou torneio', profileCode: EventProfileCode.SOCIAL_COMMUNITY },
+  { eventType: 'Corrida', profileCode: EventProfileCode.SOCIAL_COMMUNITY },
+  { eventType: 'Outro tipo de evento', profileCode: EventProfileCode.OTHER },
+] as const;
+
+const canonicalEventTypeProfiles = new Map<string, EventProfileCode>(
+  CANONICAL_EVENT_TYPE_PROFILES.map((item) => [item.eventType, item.profileCode]),
+);
+
+export function getRequiredCapabilities(profileCode?: EventProfileCode): string[] {
+  const required = new Set<string>(['registration']);
+
+  // Em entretenimento, ingresso e operação de entrada nascem juntos. A
+  // customização de outras capabilities não pode remover o controle de acesso.
+  if (profileCode === EventProfileCode.ENTERTAINMENT) required.add('access_control');
+
+  return CAPABILITY_CATALOG.map((item) => item.code).filter((code) => required.has(code));
+}
+
+export function inferEventProfileCode(eventType?: string): EventProfileCode {
+  if (typeof eventType === 'string') {
+    const catalogProfile = canonicalEventTypeProfiles.get(eventType.trim());
+    if (catalogProfile) return catalogProfile;
+  }
+
+  const profile = profileKey(eventType);
+
+  // Fallback conservador para rótulos legados. Marcadores explícitos têm
+  // precedência para evitar classificar, por exemplo, uma "Conferência
+  // corporativa" como evento científico apenas pela palavra conferência.
+  if (/(corporativ|empresarial|treinamento|convencao|work ?shop|curso|palestra|networking|meet ?up)/.test(profile)) {
+    return EventProfileCode.CORPORATE_TRAINING;
+  }
+  if (/(feira|exposicao)/.test(profile)) return EventProfileCode.FAIR_EXHIBITION;
+  if (/(show|festival|entretenimento)/.test(profile)) return EventProfileCode.ENTERTAINMENT;
+  if (/(social|comunitario|religios|retiro|beneficente|esportiv|torneio|competicao|jogos)/.test(profile)) {
+    return EventProfileCode.SOCIAL_COMMUNITY;
+  }
+
+  if (/(cientific|congresso|simposio|academi)/.test(profile)) {
+    return EventProfileCode.SCIENTIFIC_EVENT;
+  }
+
+  const scientificContext = /(cientific|academi|tecnic|pesquis|saude|medic)/;
+  const scientificFormat = /(jornada|seminario|conferencia|coloquio|encontro|forum|semana)/;
+  if (scientificContext.test(profile) && scientificFormat.test(profile)) {
+    return EventProfileCode.SCIENTIFIC_EVENT;
+  }
+
+  return EventProfileCode.OTHER;
+}
+
+export function getRecommendedCapabilities(
+  profileCode?: EventProfileCode,
+  registrationMode?: RegistrationMode,
+  eventType?: string,
+): string[] {
+  const selected = new Set<string>(['registration', 'communication']);
+
+  switch (profileCode) {
+    case EventProfileCode.SCIENTIFIC_EVENT:
+      selected.add('credential');
+      selected.add('access_control');
+      selected.add('scientific_submission');
+      selected.add('certificate');
+      break;
+    case EventProfileCode.CORPORATE_TRAINING:
+      selected.add('credential');
+      selected.add('access_control');
+      selected.add('certificate');
+      selected.add('material_delivery');
+      break;
+    case EventProfileCode.FAIR_EXHIBITION:
+      selected.add('credential');
+      selected.add('access_control');
+      selected.add('exhibitor');
+      break;
+    case EventProfileCode.ENTERTAINMENT:
+      selected.add('credential');
+      selected.add('access_control');
+      break;
+    case EventProfileCode.SOCIAL_COMMUNITY:
+      selected.add('credential');
+      // Sugestão só do tipo Corrida. Social, religioso e esportivo geral
+      // continuam sem entrega de material. O recurso não é obrigatório.
+      if (eventType?.trim() === 'Corrida') selected.add('material_delivery');
+      break;
+    default:
+      break;
+  }
+
+  if (registrationMode === RegistrationMode.PAID) selected.add('payment');
+  for (const code of getRequiredCapabilities(profileCode)) selected.add(code);
+  return CAPABILITY_CATALOG.map((item) => item.code).filter((code) => selected.has(code));
+}
+
+export function normalizeCapabilities(
+  value: unknown,
+  profileCode?: EventProfileCode,
+): string[] {
+  const selected = Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+  const normalized = new Set(selected.map((item) => item.trim()).filter((item) => capabilityCodes.has(item)));
+  for (const code of getRequiredCapabilities(profileCode)) normalized.add(code);
+  return CAPABILITY_CATALOG.map((item) => item.code).filter((code) => normalized.has(code));
+}
+
+export function normalizeWizardAnswers(value: unknown): WizardAnswers {
+  const source = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+  const format = Object.values(EventFormat).includes(source.format as EventFormat) ? (source.format as EventFormat) : undefined;
+  const registrationMode = Object.values(RegistrationMode).includes(source.registrationMode as RegistrationMode) ? (source.registrationMode as RegistrationMode) : undefined;
+  const eventType = normalizeText(source.eventType, 120);
+  const profileCode = Object.values(EventProfileCode).includes(source.profileCode as EventProfileCode)
+    ? (source.profileCode as EventProfileCode)
+    : inferEventProfileCode(eventType);
+  const customized = source.capabilitiesCustomized === true;
+  const recommended = getRecommendedCapabilities(profileCode, registrationMode, eventType);
+  const capabilities = customized
+    ? normalizeCapabilities(source.capabilities, profileCode)
+    : normalizeCapabilities(recommended, profileCode);
+  const estimatedAudience = normalizeEstimatedAudience(source.estimatedAudience);
+  const audiencePending = (estimatedAudience === undefined || estimatedAudience === null)
+    && source.audiencePending === true;
+
+  return {
+    organizationId: normalizeText(source.organizationId, 64),
+    eventType,
+    profileCode,
+    format,
+    name: normalizeText(source.name, 120),
+    startDate: normalizeIsoDate(source.startDate),
+    endDate: normalizeIsoDate(source.endDate),
+    timeZone: normalizeEventTimeZone(source.timeZone),
+    datesPending: source.datesPending === true,
+    estimatedAudience,
+    audiencePending,
+    venue: normalizeNullableText(source.venue, 240),
+    venuePending: source.venuePending === true,
+    registrationMode,
+    capabilities,
+    capabilitiesCustomized: customized,
+    subjectAreas: normalizeSubjectAreas(source.subjectAreas),
+  };
+}
+
+export function getWizardCompletion(answers: WizardAnswers): number {
+  const checks = [
+    Boolean(answers.eventType && answers.profileCode && answers.subjectAreas?.length),
+    Boolean(answers.format),
+    Boolean(answers.name && answers.timeZone && (answers.startDate || answers.datesPending)),
+    Boolean(answers.venue || answers.venuePending),
+    Boolean(answers.registrationMode),
+    Boolean(answers.registrationMode && answers.capabilities?.length),
+  ];
+  return Math.round((checks.filter(Boolean).length / checks.length) * 92);
+}
+
+export function getWizardCompletionIssues(answers: WizardAnswers): string[] {
+  const issues: string[] = [];
+  if (!answers.eventType || !answers.profileCode) issues.push('Escolha o perfil do evento.');
+  if (!answers.subjectAreas?.length) issues.push('Escolha ao menos uma área de atuação.');
+  if (!answers.format) issues.push('Escolha o formato do evento.');
+  if (!answers.name || answers.name.trim().length < 3) issues.push('Informe um nome com pelo menos 3 caracteres.');
+  if (!answers.startDate && !answers.datesPending) issues.push('Informe a data de início ou marque que será definida depois.');
+  if (!answers.timeZone) issues.push('Escolha o fuso horário do evento.');
+  issues.push(...getWizardSaveIssues(answers));
+  if (!answers.venue && !answers.venuePending) issues.push('Informe o local ou marque que será definido depois.');
+  if (!answers.registrationMode) issues.push('Escolha o modelo de inscrição.');
+  if (!answers.capabilities?.includes('registration')) issues.push('A capacidade de inscrições é obrigatória.');
+  if (
+    answers.profileCode === EventProfileCode.ENTERTAINMENT
+    && !answers.capabilities?.includes('access_control')
+  ) {
+    issues.push('Controle de acesso é obrigatório para eventos de show ou entretenimento.');
+  }
+  return issues;
+}
+
+export function isWizardStep(value: string): value is WizardStep {
+  return (WIZARD_STEPS as readonly string[]).includes(value);
+}
+
+export function publicWizardSession<T extends { completionPercent: number; status: WizardSessionStatus }>(session: T): T & { completionPercent: number } {
+  return { ...session, completionPercent: session.status === WizardSessionStatus.COMPLETED ? 100 : session.completionPercent };
+}
+
+export function capabilityStatus(selected: boolean): CapabilityStatus {
+  return selected ? CapabilityStatus.ACTIVE : CapabilityStatus.DISABLED;
+}
+
+
+===== apps/api/src/event-mutation-policy.service.ts | blob cbbbea8233461bbe0e1f4a12c6712724c13f292a =====
+import { ConflictException, Injectable } from '@nestjs/common';
+import { EventStatus } from '@prisma/client';
+
+const FOUNDATION_MUTABLE_STATUSES = new Set<EventStatus>([
+  EventStatus.DRAFT,
+  EventStatus.SETUP,
+]);
+
+@Injectable()
+export class EventMutationPolicy {
+  assertFoundationMutable(status: EventStatus): void {
+    if (FOUNDATION_MUTABLE_STATUSES.has(status)) return;
+
+    throw new ConflictException({
+      code: 'INVALID_EVENT_STATE',
+      message: 'A fundação não pode ser alterada no estado atual do evento.',
+      context: { eventStatus: status },
+    });
+  }
+
+  statusAfterFoundationCompletion(currentStatus: EventStatus): EventStatus {
+    this.assertFoundationMutable(currentStatus);
+    return currentStatus === EventStatus.DRAFT ? EventStatus.SETUP : currentStatus;
+  }
+}
+
+
+===== apps/api/src/event-publication/event-publication.policy.ts | blob f1a8ae23c39872a2a934f70b92cfcd7896c80402 =====
+import { EventStatus, MembershipRole } from '@prisma/client';
+
+export type EventPublicationMutation =
+  | 'UPDATE_EDITORIAL'
+  | 'UPDATE_SECTIONS'
+  | 'UPDATE_THEME'
+  | 'PREPARE_PREVIEW';
+
+export type EventPublicationPolicyInput = {
+  role: MembershipRole;
+  eventStatus: EventStatus;
+  mutation: EventPublicationMutation;
+};
+
+export type EventPublicationTransitionInput = {
+  role: MembershipRole;
+  fromStatus: EventStatus;
+  toStatus: EventStatus;
+};
+
+export type EventPublicationRepeatTransitionInput = {
+  role: MembershipRole;
+  status: EventStatus;
+};
+
+const MUTATING_ROLES = new Set<MembershipRole>([
+  MembershipRole.OWNER,
+  MembershipRole.ADMIN,
+  MembershipRole.MANAGER,
+]);
+
+const APPROVER_ROLES = new Set<MembershipRole>([
+  MembershipRole.OWNER,
+  MembershipRole.ADMIN,
+]);
+
+const EDITABLE_EVENT_STATUSES = new Set<EventStatus>([
+  EventStatus.DRAFT,
+  EventStatus.SETUP,
+  EventStatus.PUBLISHED,
+  EventStatus.SUSPENDED,
+  EventStatus.FINISHED,
+  EventStatus.CANCELLED,
+]);
+
+const PREVIEWABLE_EVENT_STATUSES = new Set<EventStatus>([
+  EventStatus.DRAFT,
+  EventStatus.SETUP,
+  EventStatus.HOMOLOGATION,
+  EventStatus.READY_TO_PUBLISH,
+  EventStatus.PUBLISHED,
+  EventStatus.SUSPENDED,
+  EventStatus.FINISHED,
+]);
+
+/**
+ * Policy deliberadamente deny-by-default para o agregado editorial da Divulgação.
+ *
+ * Regras importantes:
+ * - VIEWER e OPERATOR não recebem mutação editorial por inferência de papel;
+ * - organizadores autorizados editam a Divulgação antes, durante e após o evento;
+ * - HOMOLOGATION congela o conteúdo para revisão e READY_TO_PUBLISH congela o
+ *   conteúdo aprovado; correções exigem regressão explícita de estado pelo fluxo
+ *   administrativo, evitando alteração silenciosa depois do Gate;
+ * - editar conteúdo não muda o estado, não republica evento cancelado e não
+ *   modifica registros financeiros, inscrições ou documentos já emitidos;
+ * - preview é leitura derivada e pode ser preparado em estados não editáveis,
+ *   mas nunca em evento cancelado;
+ * - autorização de tenant/evento continua obrigatória antes desta policy;
+ * - mutações desconhecidas são sempre negadas, mesmo em papel/estado permitidos.
+ */
+export function canMutateEventPublication(input: EventPublicationPolicyInput): boolean {
+  if (!MUTATING_ROLES.has(input.role)) return false;
+
+  switch (input.mutation) {
+    case 'PREPARE_PREVIEW':
+      return PREVIEWABLE_EVENT_STATUSES.has(input.eventStatus);
+    case 'UPDATE_EDITORIAL':
+    case 'UPDATE_SECTIONS':
+    case 'UPDATE_THEME':
+      return EDITABLE_EVENT_STATUSES.has(input.eventStatus);
+    default:
+      return false;
+  }
+}
+
+/**
+ * Uma repetição da mesma intenção já concluída é uma leitura idempotente:
+ * não altera estado, não incrementa revisão e não duplica auditoria.
+ *
+ * A autorização permanece equivalente à ação que alcança cada destino.
+ */
+export function canRepeatEventPublicationTransition(
+  input: EventPublicationRepeatTransitionInput,
+): boolean {
+  if (input.status === EventStatus.SETUP || input.status === EventStatus.HOMOLOGATION) {
+    return MUTATING_ROLES.has(input.role);
+  }
+  if (input.status === EventStatus.READY_TO_PUBLISH || input.status === EventStatus.PUBLISHED) {
+    return APPROVER_ROLES.has(input.role);
+  }
+  return false;
+}
+
+/**
+ * Máquina de estados explícita da Divulgação.
+ *
+ * MANAGER pode preparar e devolver a homologação. Somente OWNER/ADMIN aprovam
+ * o Gate e publicam. Qualquer transição não declarada permanece negada.
+ */
+export function canTransitionEventPublication(input: EventPublicationTransitionInput): boolean {
+  const { role, fromStatus, toStatus } = input;
+
+  if (fromStatus === EventStatus.SETUP && toStatus === EventStatus.HOMOLOGATION) {
+    return MUTATING_ROLES.has(role);
+  }
+  if (fromStatus === EventStatus.HOMOLOGATION && toStatus === EventStatus.SETUP) {
+    return MUTATING_ROLES.has(role);
+  }
+  if (fromStatus === EventStatus.HOMOLOGATION && toStatus === EventStatus.READY_TO_PUBLISH) {
+    return APPROVER_ROLES.has(role);
+  }
+  if (fromStatus === EventStatus.READY_TO_PUBLISH && toStatus === EventStatus.SETUP) {
+    return APPROVER_ROLES.has(role);
+  }
+  if (fromStatus === EventStatus.READY_TO_PUBLISH && toStatus === EventStatus.PUBLISHED) {
+    return APPROVER_ROLES.has(role);
+  }
+  return false;
+}
+
+
+===== apps/api/src/event-publication/event-publication.service.ts | blob 56c49c11fcbefd44f8aa53dd142c73a2cf18fccc =====
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { EventFormat, EventMediaAssetState, EventStatus, MembershipRole, Prisma } from '@prisma/client';
+import { AuthorizationService } from '../authorization.service';
+import { EVENT_EDITOR_ROLES } from '../membership-policy';
+import { PrismaService } from '../prisma.service';
+import { TransitionEventPublicationDto, UpdateEventPublicationDto } from './event-publication.dto';
+import { buildPublicationEvaGuidance } from './event-publication-eva-guidance';
+import {
+  canMutateEventPublication,
+  canRepeatEventPublicationTransition,
+  canTransitionEventPublication,
+} from './event-publication.policy';
+import {
+  EventPublicationEditable,
+  EventPublicationRepository,
+  EventPublicationRow,
+  EventPublicationSectionRow,
+} from './event-publication.repository';
+import { lookalikeSignals, LookalikeFingerprint } from './event-lookalike.policy';
+import { assertPublicationRichTextSafe } from '../publication-text-style';
+import { normalizeEventPublicationTheme } from './event-publication-theme.policy';
+
+type EventScope = {
+  id: string;
+  organizationId: string;
+  name: string;
+  slug: string;
+  status: EventStatus;
+  format: EventFormat;
+  startDate: Date | null;
+  endDate: Date | null;
+  timeZone: string | null;
+  venue: string | null;
+  updatedAt: Date;
+};
+
+type PublicationChecklistItem = {
+  code:
+    | 'EVENT_NAME'
+    | 'PUBLIC_URL'
+    | 'EVENT_DATES'
+    | 'EVENT_TIME_ZONE'
+    | 'LOCATION'
+    | 'SHORT_DESCRIPTION'
+    | 'PUBLIC_MEDIA'
+    | 'PUBLIC_CONTACT'
+    | 'ACCESSIBILITY_SUMMARY';
+  label: string;
+  ready: boolean;
+  required: boolean;
+};
+
+@Injectable()
+export class EventPublicationService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly authorization: AuthorizationService,
+    private readonly repository: EventPublicationRepository,
+  ) {}
+
+  async getAdmin(userId: string, eventId: string) {
+    const event = await this.requireEventScope(eventId);
+    const membership = await this.authorization.requireMembership(userId, event.organizationId);
+    const publication = await this.repository.findByScope(this.prisma, event.organizationId, event.id);
+    const sections = publication
+      ? await this.repository.findSectionsByScope(
+          this.prisma,
+          event.organizationId,
+          event.id,
+          publication.id,
+        )
+      : [];
+    return this.adminPayload(event, publication, sections, membership.role);
+  }
+
+  async updateAdmin(userId: string, eventId: string, dto: UpdateEventPublicationDto) {
+    const event = await this.requireEventScope(eventId);
+    const membership = await this.authorization.requireMembership(userId, event.organizationId);
+
+    if (!EVENT_EDITOR_ROLES.includes(membership.role)) {
+      throw new NotFoundException('Evento não encontrado.');
+    }
+    this.requireMutationAllowed(membership.role, event.status);
+
+    try {
+      const publication = await this.prisma.$transaction(async (tx) => {
+        const lockedEvent = await this.repository.lockEventScope(tx, event.organizationId, event.id);
+        if (!lockedEvent) throw new NotFoundException('Evento não encontrado.');
+        this.requireMutationAllowed(membership.role, lockedEvent.status);
+
+        const current = await this.repository.findByScope(tx, event.organizationId, event.id);
+        if (!current && dto.revision !== 0) {
+          throw new ConflictException('A Divulgação foi alterada. Recarregue os dados antes de salvar novamente.');
+        }
+        if (current && current.revision !== dto.revision) {
+          throw new ConflictException('A Divulgação foi alterada em outra sessão. Recarregue os dados antes de salvar novamente.');
+        }
+
+        const editable = this.mergeEditable(current, dto);
+        const saved = current
+          ? await this.repository.updateIfRevision(tx, current, dto.revision, editable)
+          : await this.repository.create(tx, event.organizationId, event.id, editable);
+
+        if (!saved) {
+          throw new ConflictException('A Divulgação foi alterada em outra sessão. Recarregue os dados antes de salvar novamente.');
+        }
+
+        await tx.auditLog.create({
+          data: {
+            organizationId: event.organizationId,
+            actorUserId: userId,
+            eventId: event.id,
+            action: current ? 'event.publication.updated' : 'event.publication.created',
+            entityType: 'EventPublication',
+            entityId: saved.id,
+            metadata: {
+              fromRevision: current?.revision ?? 0,
+              toRevision: saved.revision,
+              changedFields: this.changedFields(dto),
+            },
+          },
+        });
+
+        return saved;
+      });
+
+      const freshEvent = await this.requireEventScope(eventId);
+      const sections = await this.repository.findSectionsByScope(
+        this.prisma,
+        freshEvent.organizationId,
+        freshEvent.id,
+        publication.id,
+      );
+      return this.adminPayload(freshEvent, publication, sections, membership.role);
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('A Divulgação foi criada em outra sessão. Recarregue os dados antes de salvar novamente.');
+      }
+      throw error;
+    }
+  }
+
+  async transitionStatus(userId: string, eventId: string, dto: TransitionEventPublicationDto) {
+    const event = await this.requireEventScope(eventId);
+    const membership = await this.authorization.requireMembership(userId, event.organizationId);
+
+    if (!EVENT_EDITOR_ROLES.includes(membership.role)) {
+      throw new NotFoundException('Evento não encontrado.');
+    }
+
+    const targetStatus = dto.targetStatus as EventStatus;
+    return this.prisma.$transaction(async (tx) => {
+      const lockedEvent = await this.repository.lockEventScope(tx, event.organizationId, event.id);
+      if (!lockedEvent) throw new NotFoundException('Evento não encontrado.');
+
+      if (lockedEvent.status === targetStatus) {
+        if (!canRepeatEventPublicationTransition({
+          role: membership.role,
+          status: targetStatus,
+        })) {
+          throw new ConflictException({
+            code: 'INVALID_PUBLICATION_TRANSITION',
+            message: 'Esta transição da Divulgação não é permitida para seu papel ou para o estado atual.',
+            context: { fromStatus: lockedEvent.status, toStatus: targetStatus },
+          });
+        }
+
+        const currentPublication = await this.repository.findByScope(
+          tx,
+          lockedEvent.organizationId,
+          lockedEvent.id,
+        );
+        if (!currentPublication || currentPublication.revision !== dto.publicationRevision) {
+          throw new ConflictException({
+            code: 'STALE_PUBLICATION_REVISION',
+            message: 'A Divulgação foi alterada. Recarregue o checklist antes de continuar.',
+          });
+        }
+        if (targetStatus === EventStatus.PUBLISHED && dto.confirmation?.trim().toUpperCase() !== 'PUBLICAR') {
+          throw new BadRequestException({
+            code: 'PUBLICATION_CONFIRMATION_REQUIRED',
+            message: 'Digite PUBLICAR para confirmar que a página ficará disponível ao público.',
+          });
+        }
+
+        const currentSections = await this.repository.findSectionsByScope(
+          tx,
+          lockedEvent.organizationId,
+          lockedEvent.id,
+          currentPublication.id,
+        );
+        return this.adminPayload(
+          lockedEvent,
+          currentPublication,
+          currentSections,
+          membership.role,
+        );
+      }
+
+      if (!canTransitionEventPublication({
+        role: membership.role,
+        fromStatus: lockedEvent.status,
+        toStatus: targetStatus,
+      })) {
+        throw new ConflictException({
+          code: 'INVALID_PUBLICATION_TRANSITION',
+          message: 'Esta transição da Divulgação não é permitida para seu papel ou para o estado atual.',
+          context: { fromStatus: lockedEvent.status, toStatus: targetStatus },
+        });
+      }
+
+      const publication = await this.repository.findByScope(
+        tx,
+        lockedEvent.organizationId,
+        lockedEvent.id,
+      );
+      if (!publication || publication.revision !== dto.publicationRevision) {
+        throw new ConflictException({
+          code: 'STALE_PUBLICATION_REVISION',
+          message: 'A Divulgação foi alterada. Recarregue o checklist antes de continuar.',
+        });
+      }
+
+      const sections = await this.repository.findSectionsByScope(
+        tx,
+        lockedEvent.organizationId,
+        lockedEvent.id,
+        publication.id,
+      );
+      const checklist = this.buildChecklist(lockedEvent, publication);
+      const blocking = checklist.filter((item) => item.required && !item.ready);
+      if (targetStatus !== EventStatus.SETUP && blocking.length > 0) {
+        throw new BadRequestException({
+          code: 'PUBLICATION_NOT_READY',
+          message: 'Conclua os itens obrigatórios antes de avançar a Divulgação.',
+          context: { pendingCodes: blocking.map((item) => item.code) },
+        });
+      }
+
+      if (targetStatus !== EventStatus.SETUP) {
+        const paymentMode = await tx.event.findUnique({
+          where: { id_organizationId: { id: lockedEvent.id, organizationId: lockedEvent.organizationId } },
+          select: { registrationMode: true },
+        });
+        if (paymentMode?.registrationMode === 'PAID') {
+          const responsibility = await tx.eventFinancialResponsibility.findUnique({ where: { eventId: lockedEvent.id } });
+          const profile = await tx.organizationLegalProfile.findUnique({ where: { organizationId: lockedEvent.organizationId } });
+          if (!responsibility || !profile || responsibility.organizationId !== lockedEvent.organizationId
+            || responsibility.sellerLegalProfileRevision !== profile.revision) {
+            throw new BadRequestException({
+              code: 'FINANCIAL_RESPONSIBILITY_REQUIRED',
+              message: 'Configure o responsável financeiro e confirme os dados PF/PJ antes de avançar o evento pago.',
+            });
+          }
+        }
+      }
+
+      if (targetStatus === EventStatus.PUBLISHED && dto.confirmation?.trim().toUpperCase() !== 'PUBLICAR') {
+        throw new BadRequestException({
+          code: 'PUBLICATION_CONFIRMATION_REQUIRED',
+          message: 'Digite PUBLICAR para confirmar que a página ficará disponível ao público.',
+        });
+      }
+
+      const transitioned = await this.repository.transitionEventStatus(
+        tx,
+        lockedEvent.organizationId,
+        lockedEvent.id,
+        lockedEvent.status,
+        targetStatus,
+      );
+      if (!transitioned) {
+        throw new ConflictException('O estado do evento mudou. Recarregue antes de tentar novamente.');
+      }
+
+      await tx.auditLog.create({
+        data: {
+          organizationId: lockedEvent.organizationId,
+          actorUserId: userId,
+          eventId: lockedEvent.id,
+          action: 'event.publication.status_changed',
+          entityType: 'Event',
+          entityId: lockedEvent.id,
+          metadata: {
+            fromStatus: lockedEvent.status,
+            toStatus: targetStatus,
+            publicationRevision: publication.revision,
+            requiredChecklistReady: blocking.length === 0,
+            explicitPublicationConfirmation: targetStatus === EventStatus.PUBLISHED,
+          },
+        },
+      });
+      await this.noteLookalikePublication(tx, lockedEvent, targetStatus);
+
+      return this.adminPayload(
+        { ...lockedEvent, status: transitioned.status, updatedAt: transitioned.updatedAt },
+        publication,
+        sections,
+        membership.role,
+      );
+    });
+  }
+
+  private async requireEventScope(eventId: string): Promise<EventScope> {
+    const event = await this.prisma.event.findUnique({
+      where: { id: eventId },
+      select: {
+        id: true,
+        organizationId: true,
+        name: true,
+        slug: true,
+        status: true,
+        format: true,
+        startDate: true,
+        endDate: true,
+        timeZone: true,
+        venue: true,
+        updatedAt: true,
+      },
+    });
+    if (!event?.organizationId) throw new NotFoundException('Evento não encontrado.');
+    return { ...event, organizationId: event.organizationId };
+  }
+
+  private requireMutationAllowed(role: MembershipRole, eventStatus: EventStatus): void {
+    if (!canMutateEventPublication({ role, eventStatus, mutation: 'UPDATE_EDITORIAL' })) {
+      throw new ConflictException('O conteúdo da Divulgação está congelado neste estado do evento.');
+    }
+  }
+
+  private mergeEditable(
+    current: EventPublicationRow | null,
+    dto: UpdateEventPublicationDto,
+  ): EventPublicationEditable {
+    const baseline: EventPublicationEditable = current
+      ? {
+          shortDescription: current.shortDescription,
+          fullDescription: current.fullDescription,
+          publicContactEmail: current.publicContactEmail,
+          publicContactPhone: current.publicContactPhone,
+          seoTitle: current.seoTitle,
+          seoDescription: current.seoDescription,
+          accessibilitySummary: current.accessibilitySummary,
+          themeConfig: current.themeConfig,
+        }
+      : {
+          shortDescription: null,
+          fullDescription: null,
+          publicContactEmail: null,
+          publicContactPhone: null,
+          seoTitle: null,
+          seoDescription: null,
+          accessibilitySummary: null,
+          themeConfig: null,
+        };
+
+    return {
+      shortDescription: this.mergeText(baseline.shortDescription, dto, 'shortDescription'),
+      fullDescription: this.mergeText(baseline.fullDescription, dto, 'fullDescription'),
+      publicContactEmail: this.mergeText(baseline.publicContactEmail, dto, 'publicContactEmail'),
+      publicContactPhone: this.mergeText(baseline.publicContactPhone, dto, 'publicContactPhone'),
+      seoTitle: this.mergeText(baseline.seoTitle, dto, 'seoTitle'),
+      seoDescription: this.mergeText(baseline.seoDescription, dto, 'seoDescription'),
+      accessibilitySummary: this.mergeText(baseline.accessibilitySummary, dto, 'accessibilitySummary'),
+      themeConfig: Object.prototype.hasOwnProperty.call(dto, 'themeConfig')
+        ? normalizeEventPublicationTheme(dto.themeConfig ?? null)
+        : baseline.themeConfig,
+    };
+  }
+
+  private mergeText(
+    current: string | null,
+    dto: UpdateEventPublicationDto,
+    key:
+      | 'shortDescription'
+      | 'fullDescription'
+      | 'publicContactEmail'
+      | 'publicContactPhone'
+      | 'seoTitle'
+      | 'seoDescription'
+      | 'accessibilitySummary',
+  ): string | null {
+    if (!Object.prototype.hasOwnProperty.call(dto, key)) return current;
+    const value = dto[key];
+    if (value === null || value === undefined) return null;
+    const normalized = value.trim();
+    if (normalized.length === 0) return null;
+    if (key === 'shortDescription' || key === 'fullDescription') {
+      try {
+        assertPublicationRichTextSafe(normalized, 'texto da divulgação');
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Formatação não permitida na divulgação.';
+        throw new BadRequestException(message);
+      }
+    }
+    return normalized;
+  }
+
+  private changedFields(dto: UpdateEventPublicationDto): string[] {
+    return [
+      'shortDescription',
+      'fullDescription',
+      'publicContactEmail',
+      'publicContactPhone',
+      'seoTitle',
+      'seoDescription',
+      'accessibilitySummary',
+      'themeConfig',
+    ].filter((field) => Object.prototype.hasOwnProperty.call(dto, field));
+  }
+
+  private async noteLookalikePublication(
+    tx: Prisma.TransactionClient,
+    event: EventScope,
+    targetStatus: EventStatus,
+  ) {
+    const venue = event.venue?.trim();
+    if (targetStatus !== EventStatus.PUBLISHED || !venue || !event.startDate) return;
+    const rangeEnd = event.endDate ?? event.startDate;
+    const similar = await tx.event.findMany({
+      where: {
+        status: EventStatus.PUBLISHED,
+        id: { not: event.id },
+        NOT: { organizationId: event.organizationId },
+        venue: { equals: venue, mode: 'insensitive' },
+        startDate: { lte: rangeEnd },
+        OR: [
+          { endDate: { gte: event.startDate } },
+          { endDate: null, startDate: { gte: event.startDate } },
+        ],
+      },
+      select: { id: true },
+      take: 20,
+    });
+    if (similar.length === 0) return;
+    const ids = [event.id, ...similar.map((item) => item.id)];
+    const [publications, categories] = await Promise.all([
+      tx.eventPublication.findMany({
+        where: { eventId: { in: ids } },
+        select: { eventId: true, logoAsset: { select: { checksumSha256: true, state: true } } },
+      }),
+      tx.eventRegistrationCategory.findMany({
+        where: { eventId: { in: ids }, active: true },
+        select: { eventId: true, name: true, lots: { where: { active: true }, select: { priceCents: true } } },
+      }),
+    ]);
+    const fingerprints = new Map<string, LookalikeFingerprint>(ids.map((id) => [id, {
+      logoChecksum: null,
+      categoryNames: [],
+      priceCents: [],
+    }]));
+    for (const publication of publications) {
+      const fingerprint = fingerprints.get(publication.eventId);
+      if (fingerprint && publication.logoAsset?.state === EventMediaAssetState.ACTIVE) {
+        fingerprint.logoChecksum = publication.logoAsset.checksumSha256;
+      }
+    }
+    for (const category of categories) {
+      const fingerprint = fingerprints.get(category.eventId);
+      if (!fingerprint) continue;
+      fingerprint.categoryNames.push(category.name);
+      fingerprint.priceCents.push(...category.lots.map((lot) => lot.priceCents));
+    }
+    const current = fingerprints.get(event.id);
+    if (!current) return;
+    const matched = similar.flatMap((item) => {
+      const other = fingerprints.get(item.id);
+      const signals = other ? lookalikeSignals(current, other) : null;
+      return signals ? [{ id: item.id, signals }] : [];
+    }).slice(0, 5);
+    if (matched.length === 0) return;
+    await tx.platformSupportAlert.create({
+      data: {
+        kind: 'event_lookalike',
+        organizationId: event.organizationId,
+        eventId: event.id,
+        metadata: {
+          matchedEventIds: matched.map((item) => item.id),
+          signals: [...new Set(matched.flatMap((item) => item.signals))],
+        },
+      },
+    });
+  }
+
+  private adminPayload(
+    event: EventScope,
+    publication: EventPublicationRow | null,
+    sections: EventPublicationSectionRow[],
+    role: MembershipRole,
+  ) {
+    const checklist = this.buildChecklist(event, publication);
+    const permissions = {
+      canEdit: canMutateEventPublication({
+        role,
+        eventStatus: event.status,
+        mutation: 'UPDATE_EDITORIAL',
+      }),
+      canEditSections: canMutateEventPublication({
+        role,
+        eventStatus: event.status,
+        mutation: 'UPDATE_SECTIONS',
+      }),
+      canPreparePreview: canMutateEventPublication({
+        role,
+        eventStatus: event.status,
+        mutation: 'PREPARE_PREVIEW',
+      }),
+      canSubmitForHomologation: canTransitionEventPublication({
+        role,
+        fromStatus: event.status,
+        toStatus: EventStatus.HOMOLOGATION,
+      }) && checklist.every((item) => !item.required || item.ready),
+      canReturnToSetup: canTransitionEventPublication({
+        role,
+        fromStatus: event.status,
+        toStatus: EventStatus.SETUP,
+      }),
+      canApproveHomologation: canTransitionEventPublication({
+        role,
+        fromStatus: event.status,
+        toStatus: EventStatus.READY_TO_PUBLISH,
+      }) && checklist.every((item) => !item.required || item.ready),
+      canPublish: canTransitionEventPublication({
+        role,
+        fromStatus: event.status,
+        toStatus: EventStatus.PUBLISHED,
+      }) && checklist.every((item) => !item.required || item.ready),
+    };
+    const checklistPayload = {
+      items: checklist,
+      blockingCount: checklist.filter((item) => item.required && !item.ready).length,
+      recommendedPendingCount: checklist.filter((item) => !item.required && !item.ready).length,
+    };
+
+    return {
+      event: {
+        id: event.id,
+        name: event.name,
+        slug: event.slug,
+        status: event.status,
+        format: event.format,
+        startDate: event.startDate,
+        endDate: event.endDate,
+        timeZone: event.timeZone,
+        venue: event.venue,
+        updatedAt: event.updatedAt,
+      },
+      publication: publication
+        ? {
+            shortDescription: publication.shortDescription,
+            fullDescription: publication.fullDescription,
+            publicContactEmail: publication.publicContactEmail,
+            publicContactPhone: publication.publicContactPhone,
+            seoTitle: publication.seoTitle,
+            seoDescription: publication.seoDescription,
+            accessibilitySummary: publication.accessibilitySummary,
+            themeConfig: publication.themeConfig,
+            revision: publication.revision,
+            updatedAt: publication.updatedAt,
+          }
+        : {
+            shortDescription: null,
+            fullDescription: null,
+            publicContactEmail: null,
+            publicContactPhone: null,
+            seoTitle: null,
+            seoDescription: null,
+            accessibilitySummary: null,
+            themeConfig: null,
+            revision: 0,
+            updatedAt: null,
+          },
+      sections: sections.map((section) => ({
+        id: section.id,
+        kind: section.kind,
+        title: section.title,
+        enabled: section.enabled,
+        sortOrder: section.sortOrder,
+        content: section.content,
+        canonicalSourceType: section.canonicalSourceType,
+        canonicalSourceId: section.canonicalSourceId,
+        revision: section.revision,
+        updatedAt: section.updatedAt,
+      })),
+      permissions,
+      checklist: checklistPayload,
+      evaGuidance: buildPublicationEvaGuidance({
+        status: event.status,
+        checklist,
+        permissions,
+      }),
+    };
+  }
+
+  private buildChecklist(
+    event: EventScope,
+    publication: EventPublicationRow | null,
+  ): PublicationChecklistItem[] {
+    const hasVenue = event.format === EventFormat.ONLINE || Boolean(event.venue?.trim());
+    const hasPublicMedia = Boolean(publication?.logoAssetId || publication?.coverAssetId);
+    const hasPublicContact = Boolean(
+      publication?.publicContactEmail?.trim() || publication?.publicContactPhone?.trim(),
+    );
+
+    return [
+      {
+        code: 'EVENT_NAME',
+        label: 'Nome público do evento',
+        ready: Boolean(event.name.trim()),
+        required: true,
+      },
+      {
+        code: 'PUBLIC_URL',
+        label: 'Endereço público do evento',
+        ready: Boolean(event.slug.trim()),
+        required: true,
+      },
+      {
+        code: 'EVENT_DATES',
+        label: 'Datas do evento',
+        ready: Boolean(event.startDate),
+        required: true,
+      },
+      {
+        code: 'EVENT_TIME_ZONE',
+        label: 'Fuso horário do evento',
+        ready: Boolean(event.timeZone),
+        required: true,
+      },
+      {
+        code: 'LOCATION',
+        label: 'Local ou formato online',
+        ready: hasVenue,
+        required: true,
+      },
+      {
+        code: 'SHORT_DESCRIPTION',
+        label: 'Descrição curta',
+        ready: Boolean(publication?.shortDescription?.trim()),
+        required: true,
+      },
+      {
+        code: 'PUBLIC_MEDIA',
+        label: 'Logo ou capa do evento',
+        ready: hasPublicMedia,
+        required: true,
+      },
+      {
+        code: 'PUBLIC_CONTACT',
+        label: 'Contato público',
+        ready: hasPublicContact,
+        required: false,
+      },
+      {
+        code: 'ACCESSIBILITY_SUMMARY',
+        label: 'Informações públicas de acessibilidade',
+        ready: Boolean(publication?.accessibilitySummary?.trim()),
+        required: false,
+      },
+    ];
+  }
+}
