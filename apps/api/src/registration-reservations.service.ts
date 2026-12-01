@@ -716,6 +716,7 @@ export class RegistrationReservationsService {
     const emailHash = sha256(String(input.answers.email));
     for (let attempt = 0; attempt < 3; attempt += 1) {
       let notice: ConfirmedRegistrationNotice | null = null;
+      let committed = false;
       try {
         const result = await this.prisma.$transaction(async (tx) => {
           notice = null;
@@ -740,7 +741,7 @@ export class RegistrationReservationsService {
             where: { eventId_idempotencyKeyHash: { eventId: event.id, idempotencyKeyHash } },
           });
           if (existing) {
-            if (existing.payloadHash !== payloadHash) {
+            if (existing.organizationId !== event.organizationId || existing.payloadHash !== payloadHash) {
               throw new ConflictException('A chave de idempotência já foi usada com dados diferentes.');
             }
             return this.toPublicReservation(existing, isPublicTicketOffer(event.profileCode, event.eventType));
@@ -923,9 +924,12 @@ export class RegistrationReservationsService {
           }
           return this.toPublicReservation(reservation, isPublicTicketOffer(event.profileCode, event.eventType));
         }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+        committed = true;
         if (notice) await this.webhooks.notifyRegistrationConfirmed(notice);
         return result;
       } catch (error) {
+        // A post-commit transport failure must never enter the database retry path.
+        if (committed) throw error;
         notice = null;
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') continue;
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
