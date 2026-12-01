@@ -1,0 +1,1357 @@
+EVOLVIA G08.4-C — Operator authorization and atomic check-in record
+Develop: ec8d7fb4fade09e7c04bab04ea45c5f7c84c356d
+Static audit only. Cross-reference G08.3 and G08.4-A/B.
+
+===== apps/api/src/operator-capability.guard.ts | blob e634d76afc0aac56e88ddad62320a89a878543ec =====
+import { CanActivate, ExecutionContext, ForbiddenException, Injectable, NotFoundException, SetMetadata } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { decidirRota, ehRotaDoBalcao } from './operator-capability-enforcement.ts';
+import { OperatorCapabilityRepository } from './operator-capability.repository.ts';
+import type { RotaDoBalcao } from './operator-capability-enforcement.ts';
+
+export const CHAVE_DA_ROTA_DO_BALCAO = 'evolvia:rota-do-balcao';
+
+/**
+ * Declara qual rota do balcão o método atende. O guard usa isso para saber qual
+ * ação exigir; sem a marca, ele NEGA.
+ */
+export const RotaDoBalcaoMarcada = (rota: RotaDoBalcao): MethodDecorator =>
+  SetMetadata(CHAVE_DA_ROTA_DO_BALCAO, rota);
+
+interface RequisicaoDoBalcao {
+  user?: { id: string };
+  params?: Record<string, unknown>;
+  body?: unknown;
+}
+
+/**
+ * Impõe as capacidades do operador por evento (G10.10).
+ *
+ * Roda depois do `AuthGuard`, que já colocou `request.user`. Não substitui
+ * nenhuma verificação do `EventDeskService`: as de lá continuam valendo, e este
+ * guard apenas nega antes — defesa em profundidade.
+ *
+ * Falha fechada em três pontos, e é daí que vem a segurança:
+ *   1. método sem `@RotaDoBalcaoMarcada(...)` é negado;
+ *   2. rota que não existe no mapa é negada (inclusive para OWNER);
+ *   3. qualquer motivo de negativa não previsto cai em 403, nunca em "deixa
+ *      passar".
+ *
+ * Códigos: 404 quando revelar a existência do evento já seria vazamento (não é
+ * membro, ou a capacidade do evento está inativa), com a MESMA mensagem que o
+ * service usa hoje; 403 quando a pessoa pertence ao evento mas não tem a
+ * concessão. Essa distinção é deliberada: quem não é do evento não deve
+ * descobrir que ele existe, e quem é do evento merece saber que o problema é
+ * permissão.
+ */
+@Injectable()
+export class OperatorCapabilityGuard implements CanActivate {
+  constructor(
+    private readonly reflector: Reflector,
+    private readonly repositorio: OperatorCapabilityRepository,
+  ) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const requisicao = context.switchToHttp().getRequest<RequisicaoDoBalcao>();
+
+    const userId = requisicao.user?.id;
+    if (typeof userId !== 'string' || userId.length === 0) {
+      throw new NotFoundException('Evento não encontrado.');
+    }
+
+    const eventId = requisicao.params?.eventId;
+    if (typeof eventId !== 'string' || eventId.length === 0) {
+      throw new NotFoundException('Evento não encontrado.');
+    }
+
+    const rota = this.reflector.get<unknown>(CHAVE_DA_ROTA_DO_BALCAO, context.getHandler());
+    if (!ehRotaDoBalcao(rota)) {
+      // Rota do balcão sem permissão declarada: nega, não libera.
+      throw new ForbiddenException('Operação sem permissão declarada.');
+    }
+
+    const contexto = await this.repositorio.contextoDoAtor(userId, eventId);
+    if (!contexto) throw new NotFoundException('Evento não encontrado.');
+
+    const jaImprimiu = rota === 'POST /badge' ? await this.jaImprimiu(eventId, requisicao.body) : false;
+
+    const decisao = decidirRota(rota, {
+      papel: contexto.papel,
+      organizationId: contexto.organizationId,
+      eventId,
+      userId,
+      capacidadesDoEvento: contexto.capacidadesDoEvento,
+      concessoes: contexto.concessoes,
+      jaImprimiu,
+    });
+
+    if (decisao.permitido) return true;
+
+    if (decisao.motivo === 'papel_sem_acesso_ao_balcao' || decisao.motivo === 'capacidade_do_evento_inativa') {
+      throw new NotFoundException('Evento não encontrado.');
+    }
+    throw new ForbiddenException('Sem permissão para esta operação neste evento.');
+  }
+
+  private async jaImprimiu(eventId: string, corpo: unknown): Promise<boolean> {
+    const reservationId = (corpo as { reservationId?: unknown } | null | undefined)?.reservationId;
+    if (typeof reservationId !== 'string' || reservationId.length === 0) return false;
+    return this.repositorio.jaImprimiu(eventId, reservationId);
+  }
+}
+
+
+===== apps/api/src/operator-capability-enforcement.ts | blob d453efab1794d30f996eda8fab3fb597cb1465e8 =====
+/**
+ * Imposição das capacidades do operador na borda HTTP (G10.10).
+ *
+ * `operator-capability-policy.ts` responde "esta pessoa pode esta AÇÃO". Este
+ * módulo responde a pergunta que falta para um guard do Nest funcionar: "qual
+ * ação esta ROTA exige". Sem esse mapa, o guard não tem o que verificar.
+ *
+ * Por que a imposição vai num guard sobre o controller, e não dentro do
+ * `EventDeskService`: é o lugar convencional de autorização no Nest, roda antes
+ * do método, e o service mantém as checagens que já tem — defesa em
+ * profundidade, não substituição. Nenhuma verificação existente é removida.
+ *
+ * Propriedade central, e é dela que vem a segurança: **rota não mapeada é
+ * NEGADA**. Se alguém acrescentar uma rota a `EventDeskController` e esquecer
+ * de registrá-la aqui, ela nasce inacessível ao operador em evento escopado, e
+ * não liberada. Falha fechada, com teste que reprova se isso mudar.
+ *
+ * Módulo puro: sem Nest, sem Prisma, sem I/O. O guard é só a cola que lê o
+ * contexto da requisição e chama `decidirRota()`.
+ */
+
+import {
+  ACAO_SEMPRE_LIBERADA_PARA_STAFF,
+  ACOES_DE_OPERADOR,
+  METODOS_SO_DE_ORGANIZADOR,
+  acaoDeImpressao,
+  decidirAcaoDeOperador,
+  ehAcaoDeOperador,
+} from './operator-capability-policy.ts';
+import type { AcaoDeOperador, Decisao, Pedido } from './operator-capability-policy.ts';
+
+/**
+ * Como a rota resolve a ação exigida:
+ *
+ *  - `{ acao }`         — exige exatamente esta ação;
+ *  - `{ organizador }`  — exige organizador; nunca concedível a operador;
+ *  - `{ staff }`        — basta pertencer ao staff (hoje só `GET /`, o próprio
+ *                         painel, já guardado por `requireRole`);
+ *  - `{ impressao }`    — a ação depende de já ter havido impressão para
+ *                         aquela inscrição, resolvida por `acaoDeImpressao()`.
+ */
+export type ExigenciaDaRota =
+  | { readonly tipo: 'acao'; readonly metodo: string; readonly acao: AcaoDeOperador }
+  | { readonly tipo: 'organizador'; readonly metodo: string }
+  | { readonly tipo: 'staff'; readonly metodo: string }
+  | { readonly tipo: 'impressao'; readonly metodo: string };
+
+/**
+ * As 24 rotas de `EventDeskController` (lido em develop @ 01932c88), com o
+ * método de `EventDeskService` que cada uma chama. A chave é
+ * `<VERBO> <caminho>` relativo a `events/:eventId/desk`.
+ */
+export const ROTAS_DO_BALCAO = {
+  'GET /': { tipo: 'staff', metodo: 'context' },
+  'GET /report': { tipo: 'acao', metodo: 'report', acao: 'relatorio' },
+  'POST /raffle': { tipo: 'acao', metodo: 'draw', acao: 'sorteio' },
+  'POST /search': { tipo: 'acao', metodo: 'search', acao: 'buscar' },
+  'POST /check-in': { tipo: 'acao', metodo: 'checkInReservation', acao: 'checkin' },
+  'POST /check-in/reverse': { tipo: 'acao', metodo: 'reverseCheckIn', acao: 'checkin_reverter' },
+  'POST /badge': { tipo: 'impressao', metodo: 'badge' },
+  'GET /kit': { tipo: 'acao', metodo: 'kit', acao: 'kit_ler' },
+  'GET /kit/report': { tipo: 'acao', metodo: 'kitReport', acao: 'kit_relatorio' },
+  'GET /kit/export': { tipo: 'organizador', metodo: 'exportKitReport' },
+  'POST /kit': { tipo: 'organizador', metodo: 'saveKit' },
+  'POST /material': { tipo: 'acao', metodo: 'deliverMaterial', acao: 'material_entregar' },
+  'POST /material/reverse': { tipo: 'acao', metodo: 'reverseMaterial', acao: 'material_reverter' },
+  'POST /day-presence': { tipo: 'acao', metodo: 'markDayPresence', acao: 'presenca_dia' },
+  'POST /day-presence/reverse': { tipo: 'acao', metodo: 'reverseDayPresence', acao: 'presenca_dia_reverter' },
+  'POST /activity-access': { tipo: 'acao', metodo: 'recordActivityAccess', acao: 'atividade_acesso' },
+  'POST /labels/categories/:categoryId': { tipo: 'organizador', metodo: 'updateCategoryLabel' },
+  'POST /label': { tipo: 'organizador', metodo: 'updateLabel' },
+  'POST /self-service': { tipo: 'organizador', metodo: 'updateSelfService' },
+  'POST /totem-link': { tipo: 'organizador', metodo: 'issueTotemLink' },
+  'POST /totem-link/revoke': { tipo: 'organizador', metodo: 'revokeTotemLink' },
+  'GET /registrations/:reservationId': { tipo: 'acao', metodo: 'registrationRecord', acao: 'inscricao_ler' },
+  'POST /registrations/:reservationId/corrections': {
+    tipo: 'acao',
+    metodo: 'correctRegistration',
+    acao: 'inscricao_corrigir',
+  },
+  'POST /registrations': { tipo: 'acao', metodo: 'registrationTarget', acao: 'inscricao_criar' },
+} as const satisfies Record<string, ExigenciaDaRota>;
+
+/**
+ * Rotas de `RegistrationOperationsController` (`events/:eventId/registration-operations`),
+ * acrescentadas no CL01.
+ *
+ * POR QUE UM MAPA SEPARADO, e não entradas em `ROTAS_DO_BALCAO`
+ * ------------------------------------------------------------
+ * Duas razões, e a primeira é mecânica: as chaves do balcão são relativas a
+ * `events/:eventId/desk`, então `'GET /'` e `'POST /search'` JÁ EXISTEM lá com
+ * outro significado. Misturar colidiria.
+ *
+ * A segunda é que `operator-capability-wiring.test.mjs` afirma que o conjunto
+ * de chaves de `ROTAS_DO_BALCAO` é EXATAMENTE o conjunto de rotas marcadas em
+ * `event-desk.controller.ts`. Esse invariante é do balcão e está certo;
+ * acrescentar rota de outro controller ali o quebraria — e quebraria um teste
+ * de segurança, não um teste de forma. Mapas separados preservam o invariante
+ * do balcão e dão ao novo controller o seu próprio, no teste do CL01.
+ *
+ * TODAS como `organizador`, de propósito: esse tipo NÃO consulta `escopado` e
+ * NÃO passa por `decidirAcaoDeOperador`, então nega OPERATOR em evento escopado
+ * e não escopado igualmente. É o que torna isto deny-by-default de verdade —
+ * uma exigência do tipo `acao` seria liberada pelo atalho
+ * `if (!escopado) return { permitido: true }`, que existe para preservar o
+ * comportamento do balcão na migração e aqui deixaria o buraco aberto.
+ *
+ * O buraco, medido lendo o código: o controller tinha apenas `AuthGuard`, e o
+ * service autorizava por papel com uma lista que incluía OPERATOR. Operador com
+ * concessão somente de leitura alterava categoria de inscrição de fato, e
+ * baixava o arquivo do comprovante de categoria — documento pessoal de
+ * terceiro. Entram como exclusivas de organizador, e não como ação concedível,
+ * porque NÃO existe concessão definida para alterar categoria nem para revisar
+ * comprovante; inventar uma aqui seria criar política por conta própria.
+ *
+ * Operador que precise LER inscrição tem as rotas do balcão
+ * (`GET /registrations/:reservationId`, ação `inscricao_ler`), que são
+ * concedíveis e escopadas por evento.
+ */
+export const ROTAS_DE_OPERACOES = {
+  'GET /registration-operations': { tipo: 'organizador', metodo: 'list' },
+  'POST /registration-operations/search': { tipo: 'organizador', metodo: 'list' },
+  'GET /registration-operations/:protocol/category-options': { tipo: 'organizador', metodo: 'categoryOptions' },
+  'POST /registration-operations/:protocol/category': { tipo: 'organizador', metodo: 'changeCategory' },
+  'POST /registration-operations/:protocol/category-proof': { tipo: 'organizador', metodo: 'review' },
+  'GET /registration-operations/:protocol/category-proof/file': { tipo: 'organizador', metodo: 'readForOrganizer' },
+} as const satisfies Record<string, ExigenciaDaRota>;
+
+/**
+ * Métodos só de organizador DESTE controller.
+ *
+ * Ficam aqui, e não em `METODOS_SO_DE_ORGANIZADOR`, porque aquela lista é dos
+ * métodos públicos de `EventDeskService` — e há teste que afirma exatamente
+ * isso: catálogo + organizador + `context` cobrem os 24 métodos do balcão.
+ * Enfiar método de `RegistrationOperationsService` lá dentro quebrava aquele
+ * invariante e, pior, o deixava impossível de restaurar: um método de balcão
+ * novo e não classificado passaria a caber na soma sem ninguém notar. A rede
+ * perdida é mais valiosa que a economia de uma lista.
+ */
+export const METODOS_SO_DE_ORGANIZADOR_DE_OPERACOES = [
+  'list',
+  'categoryOptions',
+  'changeCategory',
+  'review',
+  'readForOrganizer',
+] as const;
+
+/** O que a conferência aceita como método de organizador: a união das duas. */
+const METODOS_DE_ORGANIZADOR_IMPOSTOS: readonly string[] = [
+  ...METODOS_SO_DE_ORGANIZADOR,
+  ...METODOS_SO_DE_ORGANIZADOR_DE_OPERACOES,
+];
+
+/**
+ * O que a imposição consulta: a união. Um mapa por controller, uma decisão só.
+ * Acrescentar controller é acrescentar mapa e somá-lo aqui — não é abrir um
+ * segundo caminho de decisão.
+ */
+export const ROTAS_IMPOSTAS = { ...ROTAS_DO_BALCAO, ...ROTAS_DE_OPERACOES } as const;
+
+export type RotaDoBalcao = keyof typeof ROTAS_IMPOSTAS;
+
+export function ehRotaDoBalcao(valor: unknown): valor is RotaDoBalcao {
+  return typeof valor === 'string' && Object.prototype.hasOwnProperty.call(ROTAS_IMPOSTAS, valor);
+}
+
+export type MotivoDeNegativaDeRota = 'rota_nao_mapeada' | 'rota_exige_organizador';
+
+export interface DecisaoDeRota extends Omit<Decisao, 'motivo'> {
+  readonly motivo: Decisao['motivo'] | MotivoDeNegativaDeRota;
+  /** A ação efetivamente exigida, ou null quando a rota não exige ação. */
+  readonly acaoExigida: AcaoDeOperador | null;
+}
+
+export interface ContextoDaRota extends Omit<Pedido, 'acao'> {
+  /**
+   * Só para `POST /badge`: se já existe impressão registrada para a inscrição.
+   * Enquanto `EventCredentialPrint` não existir, o chamador passa `false` e
+   * toda impressão é tratada como primeira — o que é o comportamento de hoje,
+   * nunca mais permissivo que ele.
+   */
+  readonly jaImprimiu?: boolean;
+}
+
+const PAPEIS_DE_ORGANIZADOR = ['OWNER', 'ADMIN', 'MANAGER'] as const;
+const PAPEIS_DE_STAFF = ['OWNER', 'ADMIN', 'MANAGER', 'OPERATOR'] as const;
+
+/**
+ * Decide uma requisição ao balcão. `deny-by-default` em dois níveis: a rota
+ * precisa estar mapeada, E a ação exigida precisa passar pela política.
+ */
+export function decidirRota(rota: unknown, contexto: ContextoDaRota): DecisaoDeRota {
+  const escopado = contexto.capacidadesDoEvento.includes('operator_scoped_access');
+
+  if (!ehRotaDoBalcao(rota)) {
+    return { permitido: false, motivo: 'rota_nao_mapeada', escopado, acaoExigida: null };
+  }
+  const exigencia: ExigenciaDaRota = ROTAS_IMPOSTAS[rota];
+
+  if (exigencia.tipo === 'organizador') {
+    const ehOrganizador = (PAPEIS_DE_ORGANIZADOR as readonly string[]).includes(contexto.papel);
+    return {
+      permitido: ehOrganizador,
+      motivo: ehOrganizador ? null : 'rota_exige_organizador',
+      escopado,
+      acaoExigida: null,
+    };
+  }
+
+  if (exigencia.tipo === 'staff') {
+    // O painel em si: liberado a quem é do staff, SEM exigir concessão — negar
+    // aqui deixaria o operador sem como ver que está sem concessões. O papel é
+    // conferido aqui mesmo, e não delegado a `requireRole`: um módulo de
+    // segurança não deve depender de outro para negar.
+    const ehStaff = (PAPEIS_DE_STAFF as readonly string[]).includes(contexto.papel);
+    return {
+      permitido: ehStaff,
+      motivo: ehStaff ? null : 'papel_sem_acesso_ao_balcao',
+      escopado,
+      acaoExigida: null,
+    };
+  }
+
+  const acao: AcaoDeOperador =
+    exigencia.tipo === 'impressao' ? acaoDeImpressao(contexto.jaImprimiu === true) : exigencia.acao;
+
+  const decisao = decidirAcaoDeOperador({ ...contexto, acao });
+  return { ...decisao, acaoExigida: acao };
+}
+
+/**
+ * Rotas que o operador consegue usar, para a interface limitada. Só rotas: a
+ * interface não decide nada, ela apenas deixa de oferecer o que o backend
+ * negaria de todo modo.
+ *
+ * Enumera `ROTAS_DO_BALCAO`, e não a união: as rotas de operações são todas
+ * `organizador` e nunca são permitidas a operador, então enumerá-las não daria
+ * nada a ninguém e mudaria a contagem que o teste do balcão afirma. A
+ * imposição não depende desta função: o portão é `decidirRota`, que consulta
+ * `ROTAS_IMPOSTAS`.
+ */
+export function rotasPermitidas(contexto: ContextoDaRota): RotaDoBalcao[] {
+  return (Object.keys(ROTAS_DO_BALCAO) as RotaDoBalcao[]).filter((r) => decidirRota(r, contexto).permitido);
+}
+
+/**
+ * Confere que o mapa de rotas e o catálogo de ações continuam coerentes. Serve
+ * de rede para quem mexer em um dos dois sem olhar o outro; é chamada por teste
+ * e pode ser chamada na subida da aplicação.
+ *
+ * Recebe o mapa por parâmetro para que ela própria seja testável: um teste lhe
+ * passa mapas quebrados de propósito e confere que ela acusa. Sem isso, um
+ * `return []` dentro dela passaria despercebido.
+ */
+export function conferirCoerencia(rotas: Record<string, ExigenciaDaRota> = ROTAS_IMPOSTAS): string[] {
+  const problemas: string[] = [];
+  const exigencias = Object.values(rotas);
+
+  for (const [rota, e] of Object.entries(rotas)) {
+    if (e.tipo === 'acao') {
+      if (!ehAcaoDeOperador(e.acao)) problemas.push(`${rota}: ação "${e.acao}" não existe no catálogo`);
+      else if (ACOES_DE_OPERADOR[e.acao].metodo !== e.metodo) {
+        problemas.push(`${rota}: ação "${e.acao}" é do método "${ACOES_DE_OPERADOR[e.acao].metodo}", não "${e.metodo}"`);
+      }
+    }
+    if (e.tipo === 'organizador' && !METODOS_DE_ORGANIZADOR_IMPOSTOS.includes(e.metodo)) {
+      problemas.push(`${rota}: "${e.metodo}" não está na lista de métodos só de organizador`);
+    }
+    if (e.tipo === 'staff' && e.metodo !== ACAO_SEMPRE_LIBERADA_PARA_STAFF) {
+      problemas.push(`${rota}: só "${ACAO_SEMPRE_LIBERADA_PARA_STAFF}" pode ser liberada ao staff sem ação`);
+    }
+  }
+
+  // toda ação do catálogo precisa ser alcançável por alguma rota
+  const acoesMapeadas = new Set(exigencias.flatMap((e) => (e.tipo === 'acao' ? [e.acao as string] : [])));
+  const porImpressao = exigencias.some((e) => e.tipo === 'impressao');
+  for (const acao of Object.keys(ACOES_DE_OPERADOR)) {
+    const deImpressao = acao === 'credencial_imprimir' || acao === 'credencial_reimprimir';
+    if (acoesMapeadas.has(acao)) continue;
+    if (deImpressao && porImpressao) continue;
+    problemas.push(`ação "${acao}" do catálogo não é exigida por nenhuma rota`);
+  }
+
+  // todo método só de organizador precisa ter rota marcada como tal
+  const metodosDeOrganizador = new Set(exigencias.flatMap((e) => (e.tipo === 'organizador' ? [e.metodo] : [])));
+  for (const m of METODOS_SO_DE_ORGANIZADOR) {
+    if (!metodosDeOrganizador.has(m)) problemas.push(`método só de organizador "${m}" sem rota mapeada`);
+  }
+
+  return problemas;
+}
+
+
+===== apps/api/src/operator-capability.repository.ts | blob 80f7dc75d080cd12d81890048c40465659371c6c =====
+import { Injectable } from '@nestjs/common';
+import { PrismaService } from './prisma.service.ts';
+import { conferirPlano, ehCorridaDeConcessao, planejarConcessao, planejarRevogacao, proximaSequencia } from './operator-capability-transaction.ts';
+import { identidadeDoEventoParaOperador } from './operator-event-identity.ts';
+import type { AcaoDeOperador, Concessao, PapelNaOrganizacao } from './operator-capability-policy.ts';
+import type { IdentidadeDoEventoParaOperador } from './operator-event-identity.ts';
+
+/**
+ * O que `contextoDoAtor` precisa do Prisma. Existe para que o MESMO método
+ * sirva o cliente normal e o cliente de transação: ler o contexto dentro da
+ * transação que grava é o que faz uma revogação concorrente valer.
+ */
+export type LeitorDeContexto = Pick<PrismaService, 'event' | 'organizationMembership' | 'eventOperatorGrant'>;
+
+/** Contexto que a decisão de autorização precisa. */
+export interface ContextoDoAtor {
+  readonly organizationId: string;
+  readonly papel: PapelNaOrganizacao;
+  readonly capacidadesDoEvento: readonly string[];
+  readonly concessoes: readonly Concessao[];
+  /**
+   * Identidade mínima do evento, para a interface do operador (CL01-B). Lista
+   * branca de dois textos, nunca o registro do evento: ver
+   * `operator-event-identity.ts`.
+   */
+  readonly evento: IdentidadeDoEventoParaOperador;
+}
+
+export interface PedidoDeGestaoNoBanco {
+  readonly organizationId: string;
+  readonly eventId: string;
+  readonly targetUserId: string;
+  readonly actorUserId: string;
+  readonly reason: string;
+  readonly acoes: readonly AcaoDeOperador[];
+}
+
+export interface ResultadoDaGestao {
+  readonly aplicadas: AcaoDeOperador[];
+  readonly semEfeito: AcaoDeOperador[];
+}
+
+/**
+ * Adaptador Prisma das capacidades do operador.
+ *
+ * De propósito fino: quem decide O QUE escrever é
+ * `operator-capability-transaction.ts`, em função pura e testada. Aqui só se
+ * executa o plano. Essa separação existe porque o Node não parseia decorators,
+ * logo este arquivo não pode ser conferido na sessão que o escreveu — então ele
+ * carrega o mínimo possível de decisão.
+ *
+ * Isolamento multi-tenant: nenhuma consulta recebe `organizationId` do
+ * chamador. A organização é sempre a DO EVENTO, lida do próprio evento. Um id
+ * vindo do token ou do corpo da requisição não amplia o alcance de nada.
+ */
+@Injectable()
+export class OperatorCapabilityRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Papel, capacidades do evento e concessões ativas. `null` quando o evento
+   * não existe, não tem organização, ou a pessoa não é membro ativo dela —
+   * indistinguíveis de propósito, para que o chamador responda 404 sem revelar
+   * que o evento existe.
+   */
+  async contextoDoAtor(
+    userId: string,
+    eventId: string,
+    cliente: LeitorDeContexto = this.prisma,
+  ): Promise<ContextoDoAtor | null> {
+    const evento = await cliente.event.findUnique({
+      where: { id: eventId },
+      select: {
+        organizationId: true,
+        name: true,
+        organization: { select: { name: true } },
+        capabilities: { where: { status: 'ACTIVE' }, select: { code: true } },
+      },
+    });
+    if (!evento || !evento.organizationId) return null;
+    const organizationId = evento.organizationId;
+
+    const membership = await cliente.organizationMembership.findUnique({
+      where: { organizationId_userId: { organizationId, userId } },
+      select: { role: true, status: true },
+    });
+    if (!membership || String(membership.status) !== 'ACTIVE') return null;
+
+    const ativas = await cliente.eventOperatorGrant.findMany({
+      where: { eventId, organizationId, targetUserId: userId },
+      select: { action: true },
+    });
+
+    return {
+      organizationId,
+      papel: String(membership.role) as PapelNaOrganizacao,
+      capacidadesDoEvento: evento.capabilities.map((c) => c.code),
+      evento: identidadeDoEventoParaOperador(evento),
+      concessoes: ativas.map((c) => ({
+        organizationId,
+        eventId,
+        userId,
+        acao: c.action,
+        revogadaEm: null,
+      })),
+    };
+  }
+
+  /** Ações ativas de uma pessoa, já como lista de códigos. */
+  async acoesAtivas(organizationId: string, eventId: string, targetUserId: string): Promise<string[]> {
+    const linhas = await this.prisma.eventOperatorGrant.findMany({
+      where: { organizationId, eventId, targetUserId },
+      select: { action: true },
+    });
+    return linhas.map((l) => l.action);
+  }
+
+  /**
+   * Se já houve impressão CONCLUÍDA. Conta apenas `CONFIRMED`: uma tentativa
+   * não gasta a primeira impressão de ninguém nem passa a exigir reimpressão.
+   */
+  async jaImprimiu(eventId: string, reservationId: string): Promise<boolean> {
+    if (!reservationId) return false;
+    const total = await this.prisma.eventCredentialPrint.count({
+      where: { eventId, reservationId, kind: 'CONFIRMED' },
+    });
+    return total > 0;
+  }
+
+  /**
+   * Registra a emissão da etiqueta como TENTATIVA e devolve a posição ocupada.
+   * Em corrida, a unicidade (evento, inscrição, tipo, sequência) faz a segunda
+   * inserção falhar; o laço reconsulta em vez de ocupar a mesma posição.
+   */
+  async registrarTentativaDeImpressao(dados: {
+    organizationId: string;
+    eventId: string;
+    reservationId: string;
+    actorUserId: string;
+  }): Promise<number> {
+    let ultimoErro: unknown = null;
+    for (let i = 0; i < 5; i += 1) {
+      const anteriores = await this.prisma.eventCredentialPrint.count({
+        where: { eventId: dados.eventId, reservationId: dados.reservationId, kind: 'ISSUED' },
+      });
+      const sequence = proximaSequencia(anteriores);
+      try {
+        await this.prisma.eventCredentialPrint.create({ data: { ...dados, kind: 'ISSUED', sequence } });
+        return sequence;
+      } catch (erro) {
+        ultimoErro = erro;
+        if (!this.ehConflitoDeUnicidade(erro)) throw erro;
+      }
+    }
+    throw ultimoErro instanceof Error ? ultimoErro : new Error('Não foi possível registrar a impressão.');
+  }
+
+  /** Confirma que a etiqueta saiu impressa. Só isto conta como impressão. */
+  async confirmarImpressao(dados: {
+    organizationId: string;
+    eventId: string;
+    reservationId: string;
+    actorUserId: string;
+    sequence: number;
+  }): Promise<void> {
+    try {
+      await this.prisma.eventCredentialPrint.create({ data: { ...dados, kind: 'CONFIRMED' } });
+    } catch (erro) {
+      // Confirmar a mesma tentativa duas vezes é idempotente, não erro.
+      if (!this.ehConflitoDeUnicidade(erro)) throw erro;
+    }
+  }
+
+  private ehConflitoDeUnicidade(erro: unknown): boolean {
+    return typeof erro === 'object' && erro !== null && (erro as { code?: unknown }).code === 'P2002';
+  }
+
+  /**
+   * Concede numa única transação: projeção e razão mudam juntas ou nenhuma
+   * muda. O plano vem da função pura e é conferido ANTES de abrir a transação —
+   * plano inconsistente aborta sem tocar o banco, nunca no meio.
+   */
+  async conceder(dados: PedidoDeGestaoNoBanco): Promise<ResultadoDaGestao> {
+    return this.gerir(planejarConcessao, dados);
+  }
+
+  /**
+   * Revoga na mesma transação. A linha sai da projeção, o que invalida a
+   * permissão imediatamente, e a revogação entra na razão como registro NOVO.
+   */
+  async revogar(dados: PedidoDeGestaoNoBanco): Promise<ResultadoDaGestao> {
+    return this.gerir(planejarRevogacao, dados);
+  }
+
+  /**
+   * Lê o estado vigente, planeja, confere e executa — com UMA repetição em caso
+   * de corrida. Se outra conexão escreveu a mesma concessão no intervalo entre
+   * a leitura e a escrita, o banco recusa (P2002 na criação, P2025 na remoção);
+   * na segunda passada o estado lido já é o final, o plano sai vazio e a
+   * operação vira `semEfeito`. Assim a corrida não estoura para quem chamou, e
+   * continua sendo impossível duplicar.
+   */
+  private async gerir(
+    planejar: typeof planejarConcessao,
+    dados: PedidoDeGestaoNoBanco,
+  ): Promise<ResultadoDaGestao> {
+    let ultimoErro: unknown = null;
+    for (let tentativa = 0; tentativa < 2; tentativa += 1) {
+      const ativas = await this.acoesAtivas(dados.organizationId, dados.eventId, dados.targetUserId);
+      const plano = planejar(dados.acoes, ativas);
+      const problemas = conferirPlano(plano, dados.acoes);
+      if (problemas.length > 0) throw new Error(`Plano inconsistente: ${problemas.join('; ')}`);
+      try {
+        await this.executar(dados, plano);
+        return { aplicadas: plano.passos.map((p) => p.projecao.acao), semEfeito: [...plano.semEfeito] };
+      } catch (erro) {
+        ultimoErro = erro;
+        if (!ehCorridaDeConcessao(erro)) throw erro;
+      }
+    }
+    throw ultimoErro instanceof Error ? ultimoErro : new Error('Não foi possível concluir a gestão da concessão.');
+  }
+
+  /** Executa os pares do plano. Cada passo escreve projeção E razão. */
+  private async executar(
+    dados: {
+      organizationId: string;
+      eventId: string;
+      targetUserId: string;
+      actorUserId: string;
+      reason: string;
+    },
+    plano: ReturnType<typeof planejarConcessao>,
+  ): Promise<void> {
+    if (plano.passos.length === 0) return;
+    await this.prisma.$transaction(async (tx) => {
+      for (const passo of plano.passos) {
+        if (passo.projecao.tipo === 'criar') {
+          await tx.eventOperatorGrant.create({
+            data: {
+              organizationId: dados.organizationId,
+              eventId: dados.eventId,
+              targetUserId: dados.targetUserId,
+              action: passo.projecao.acao,
+              grantedByUserId: dados.actorUserId,
+            },
+          });
+        } else {
+          await tx.eventOperatorGrant.delete({
+            where: {
+              eventId_targetUserId_action: {
+                eventId: dados.eventId,
+                targetUserId: dados.targetUserId,
+                action: passo.projecao.acao,
+              },
+            },
+          });
+        }
+        await tx.eventOperatorGrantEvent.create({
+          data: {
+            organizationId: dados.organizationId,
+            eventId: dados.eventId,
+            targetUserId: dados.targetUserId,
+            actorUserId: dados.actorUserId,
+            action: passo.razao.acao,
+            reason: dados.reason,
+            kind: passo.razao.kind,
+          },
+        });
+      }
+    });
+  }
+
+  /** Concessões ativas de todas as pessoas do evento, para a tela do organizador. */
+  async concessoesDoEvento(organizationId: string, eventId: string) {
+    return this.prisma.eventOperatorGrant.findMany({
+      where: { organizationId, eventId },
+      select: { targetUserId: true, action: true, grantedAt: true, grantedByUserId: true },
+      orderBy: [{ targetUserId: 'asc' }, { action: 'asc' }],
+    });
+  }
+
+  /** Histórico append-only do evento, mais recente primeiro. */
+  async historico(organizationId: string, eventId: string, limite: number) {
+    return this.prisma.eventOperatorGrantEvent.findMany({
+      where: { organizationId, eventId },
+      select: {
+        kind: true,
+        action: true,
+        targetUserId: true,
+        actorUserId: true,
+        reason: true,
+        occurredAt: true,
+      },
+      orderBy: { occurredAt: 'desc' },
+      take: Math.min(Math.max(Math.trunc(limite) || 1, 1), 500),
+    });
+  }
+
+  /** Um membro específico da organização, para resolver o alvo da concessão. */
+  async membro(organizationId: string, userId: string) {
+    return this.prisma.organizationMembership.findUnique({
+      where: { organizationId_userId: { organizationId, userId } },
+      select: { userId: true, role: true, status: true },
+    });
+  }
+
+  /** Membros da organização do evento que podem receber concessão. */
+  async operadoresDaOrganizacao(organizationId: string) {
+    return this.prisma.organizationMembership.findMany({
+      where: { organizationId, status: 'ACTIVE' },
+      select: { userId: true, role: true, user: { select: { name: true } } },
+      orderBy: { createdAt: 'asc' },
+    });
+  }
+}
+
+
+===== apps/api/src/operator-capability.service.ts | blob 964efccac2418f2002c285c99e0ee1c708b7ac36 =====
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { OperatorCapabilityRepository } from './operator-capability.repository.ts';
+import { catalogoParaInterface, decidirGestaoDeConcessao, mensagemDaRecusa } from './operator-capability-grant-policy.ts';
+import { acoesPermitidas, CODIGO_ESCOPO_OPERADOR, PERFIS_DE_OPERADOR } from './operator-capability-policy.ts';
+import type { Alvo } from './operator-capability-grant-policy.ts';
+import type { PapelNaOrganizacao } from './operator-capability-policy.ts';
+
+const PAPEIS_DE_ORGANIZADOR: readonly PapelNaOrganizacao[] = ['OWNER', 'ADMIN', 'MANAGER'];
+
+/**
+ * Gestão das capacidades do operador, para o organizador (G10.10).
+ *
+ * Fino de propósito: toda a decisão de quem-pode-o-quê está em
+ * `operator-capability-grant-policy.ts`, pura e testada; e o que escrever está
+ * em `operator-capability-transaction.ts`, também pura. Aqui só se resolve o
+ * contexto, chama-se a decisão e traduz-se a recusa em código HTTP.
+ *
+ * Dois códigos, deliberadamente diferentes: 404 quando quem pede não é membro
+ * ativo da organização do evento — revelar que o evento existe já seria
+ * vazamento, e a mensagem é a MESMA que o balcão usa; 403 quando é membro mas
+ * não é organizador, porque aí a pessoa já sabe que o evento existe e merece
+ * saber que o problema é permissão.
+ */
+@Injectable()
+export class OperatorCapabilityService {
+  constructor(private readonly repositorio: OperatorCapabilityRepository) {}
+
+  /** Tela do organizador: catálogo, perfis, operadores e o que cada um tem. */
+  async painel(actorUserId: string, eventId: string) {
+    const contexto = await this.exigirOrganizador(actorUserId, eventId);
+    const [membros, concessoes] = await Promise.all([
+      this.repositorio.operadoresDaOrganizacao(contexto.organizationId),
+      this.repositorio.concessoesDoEvento(contexto.organizationId, eventId),
+    ]);
+
+    const porPessoa = new Map<string, string[]>();
+    for (const c of concessoes) {
+      const atual = porPessoa.get(c.targetUserId) ?? [];
+      atual.push(c.action);
+      porPessoa.set(c.targetUserId, atual);
+    }
+
+    return {
+      escopado: contexto.capacidadesDoEvento.includes('operator_scoped_access'),
+      catalogo: catalogoParaInterface(),
+      perfis: Object.entries(PERFIS_DE_OPERADOR).map(([nome, acoes]) => ({ nome, acoes: [...acoes] })),
+      operadores: membros
+        .filter((m) => String(m.role) === 'OPERATOR')
+        .map((m) => ({
+          userId: m.userId,
+          nome: m.user?.name ?? null,
+          acoes: porPessoa.get(m.userId) ?? [],
+        })),
+    };
+  }
+
+  /**
+   * O que ESTA pessoa pode fazer neste evento, para a interface limitada do
+   * operador (CL02).
+   *
+   * Deliberadamente a ÚNICA rota deste controller que NÃO exige organizador: a
+   * pergunta é sobre quem pergunta, e negar a alguém a lista do que ele mesmo
+   * pode fazer não protege nada — só obriga a interface a adivinhar, ou a
+   * mostrar botão que vai dar 403 no meio do evento, com fila esperando.
+   *
+   * Continua sendo 404 para quem não é membro ativo da organização, com a
+   * mesma mensagem do balcão: a rota não serve para descobrir que um evento
+   * existe.
+   *
+   * NÃO É CONTROLE DE ACESSO. É informação para a interface não mentir. Cada
+   * ação continua sendo autorizada no servidor quando for executada, e
+   * esconder botão nunca foi autorização.
+   */
+  async minhasAcoes(actorUserId: string, eventId: string) {
+    const contexto = await this.contexto(actorUserId, eventId);
+    const permitidas = new Set<string>(
+      acoesPermitidas({
+        papel: contexto.papel,
+        organizationId: contexto.organizationId,
+        eventId,
+        userId: actorUserId,
+        capacidadesDoEvento: contexto.capacidadesDoEvento,
+        concessoes: contexto.concessoes,
+      }),
+    );
+    return {
+      // false = o evento ainda não usa permissão por evento, e a lista abaixo
+      // é o comportamento de hoje, não uma concessão feita a esta pessoa. A
+      // interface tem de poder dizer isso em vez de insinuar o contrário.
+      escopado: contexto.capacidadesDoEvento.includes(CODIGO_ESCOPO_OPERADOR),
+      papel: contexto.papel,
+      // Identidade mínima do evento, para o shell restrito do operador não
+      // depender de `GET /event-wizard/:id`, que responde 403 a ele. Dois
+      // textos, por lista branca — ver `operator-event-identity.ts`.
+      evento: contexto.evento,
+      // Mesma forma que o catálogo do organizador, filtrada: os rótulos em
+      // português vivem na web, em um lugar só.
+      acoes: catalogoParaInterface().filter((entrada) => permitidas.has(entrada.acao)),
+    };
+  }
+
+  /** Histórico append-only das concessões do evento. */
+  async historico(actorUserId: string, eventId: string, limite: unknown) {
+    const contexto = await this.exigirOrganizador(actorUserId, eventId);
+    const quantas = typeof limite === 'string' ? Number.parseInt(limite, 10) : 200;
+    return this.repositorio.historico(contexto.organizationId, eventId, Number.isFinite(quantas) ? quantas : 200);
+  }
+
+  async conceder(actorUserId: string, eventId: string, targetUserId: string, corpo: unknown) {
+    return this.gerir('conceder', actorUserId, eventId, targetUserId, corpo);
+  }
+
+  async revogar(actorUserId: string, eventId: string, targetUserId: string, corpo: unknown) {
+    return this.gerir('revogar', actorUserId, eventId, targetUserId, corpo);
+  }
+
+  private async gerir(
+    operacao: 'conceder' | 'revogar',
+    actorUserId: string,
+    eventId: string,
+    targetUserId: string,
+    corpo: unknown,
+  ) {
+    const contexto = await this.contexto(actorUserId, eventId);
+    const entrada = (corpo ?? {}) as { motivo?: unknown; acoes?: unknown; perfil?: unknown };
+
+    const membro = await this.repositorio.membro(contexto.organizationId, targetUserId);
+    const alvo: Alvo | null = membro
+      ? {
+          userId: membro.userId,
+          papel: String(membro.role) as PapelNaOrganizacao,
+          ativo: String(membro.status) === 'ACTIVE',
+        }
+      : null;
+
+    const veredito = decidirGestaoDeConcessao({
+      papelDoAtor: contexto.papel,
+      atorUserId: actorUserId,
+      alvo,
+      motivo: entrada.motivo,
+      acoes: Array.isArray(entrada.acoes) ? entrada.acoes : entrada.acoes === undefined ? undefined : [],
+      perfil: entrada.perfil,
+    });
+
+    if (!veredito.permitido) {
+      const mensagem = mensagemDaRecusa(veredito.motivo!);
+      // Não ser organizador vira 403: quem chegou aqui já é membro do evento.
+      throw new ForbiddenException(mensagem);
+    }
+
+    const dados = {
+      organizationId: contexto.organizationId,
+      eventId,
+      targetUserId,
+      actorUserId,
+      reason: veredito.justificativa,
+      acoes: veredito.acoes,
+    };
+    const resultado =
+      operacao === 'conceder' ? await this.repositorio.conceder(dados) : await this.repositorio.revogar(dados);
+
+    return { operacao, ...resultado };
+  }
+
+  private async contexto(actorUserId: string, eventId: string) {
+    const contexto = await this.repositorio.contextoDoAtor(actorUserId, eventId);
+    if (!contexto) throw new NotFoundException('Evento não encontrado.');
+    return contexto;
+  }
+
+  private async exigirOrganizador(actorUserId: string, eventId: string) {
+    const contexto = await this.contexto(actorUserId, eventId);
+    if (!PAPEIS_DE_ORGANIZADOR.includes(contexto.papel)) {
+      throw new ForbiddenException(mensagemDaRecusa('ator_nao_e_organizador'));
+    }
+    return contexto;
+  }
+}
+
+
+===== apps/api/src/operator-event-identity.ts | blob d9799838352d1dab825823e9cea80bd20ab31673 =====
+/**
+ * Identidade mínima do evento para a interface do operador (CL01-B).
+ *
+ * Existe por um defeito concreto, confirmado na #720: o shell restrito do
+ * operador precisa dizer EM QUE evento a pessoa está, e a única fonte dessa
+ * informação era `GET /event-wizard/:id`, que exige OWNER/ADMIN/MANAGER. Para
+ * um OPERATOR aquela rota responde 403, a tela cai no quadro antigo ou no
+ * fechado, e o shell restrito nunca renderiza — virou código morto. Sem um
+ * contexto que o próprio operador possa ler, nenhum endurecimento daquela tela
+ * chega a valer.
+ *
+ * Função pura, com lista branca explícita, e é aí que está o cuidado: a rota
+ * de capacidades é a ÚNICA do seu controller que não exige organizador, então
+ * o que ela devolve tem de ser exatamente o que foi decidido, nunca o que por
+ * acaso estiver na linha lida do banco. Espalhar o registro do evento na
+ * resposta (`...evento`) vazaria status, datas, slug, público estimado — e,
+ * pior, vazaria sozinho qualquer campo que amanhã for acrescentado ao modelo,
+ * sem ninguém revisar. Aqui passam dois textos e nada mais, e há teste que
+ * confere o conjunto de chaves devolvido.
+ *
+ * NÃO É CONTROLE DE ACESSO. Quem chega a esta função já passou pelo 404 de
+ * quem não é membro ativo da organização do evento; a identidade não é dado
+ * novo para essa pessoa, é o nome do lugar onde ela já está trabalhando.
+ */
+
+export interface IdentidadeDoEventoParaOperador {
+  /** Nome do evento, ou string vazia quando ilegível. Nunca `null`. */
+  readonly nome: string;
+  /** Nome da organização dona do evento, ou string vazia. Nunca `null`. */
+  readonly organizacao: string;
+}
+
+/**
+ * Texto de confiança: só string vira texto. Número, objeto, `null` e
+ * `undefined` viram `''`, em vez de chegarem à interface como `[object
+ * Object]` ou `null` escrito na tela.
+ */
+function texto(valor: unknown): string {
+  return typeof valor === 'string' ? valor.trim() : '';
+}
+
+/**
+ * Extrai a identidade da linha do evento. Aceita `unknown` de propósito: o
+ * chamador é um adaptador Prisma, e a relação `organization` é opcional no
+ * schema, então a forma que chega aqui pode ter `organization: null`.
+ */
+export function identidadeDoEventoParaOperador(bruto: unknown): IdentidadeDoEventoParaOperador {
+  const linha = (bruto ?? {}) as { name?: unknown; organization?: unknown };
+  const organizacao = (linha.organization ?? {}) as { name?: unknown };
+  return { nome: texto(linha.name), organizacao: texto(organizacao.name) };
+}
+
+
+===== apps/api/src/check-in-record.ts | blob 86b0c7fcc3a2e0525f85950dc0c3ff1ea1426b9a =====
+import { Prisma } from '@prisma/client';
+
+type Scope = { reservationId: string; eventId: string; organizationId: string };
+type DayScope = Scope & { day: Date };
+type CheckInRow = {
+  eventId: string;
+  organizationId: string;
+  checkedInAt: Date;
+  reversedAt: Date | null;
+  reversalReason: string | null;
+};
+
+export class CheckInRecordError extends Error {
+  constructor(readonly code: 'SCOPE' | 'ABSENT' | 'STOCK' | 'SIZE' | 'SIZE_CHANGE' | 'ALREADY') {
+    super(code);
+    this.name = 'CheckInRecordError';
+  }
+}
+
+export type MaterialSizeRequest = {
+  sizeId: string;
+  requestedLabel: string | null;
+  confirmSizeChange: boolean;
+};
+
+type LockedSize = { id: string; label: string; stockQuantity: number; active: boolean };
+
+async function lockKitSize(
+  tx: Prisma.TransactionClient,
+  scope: Scope,
+  sizeId: string,
+): Promise<LockedSize> {
+  const rows = await tx.$queryRaw<LockedSize[]>`
+    SELECT "id", "label", "stockQuantity", "active"
+    FROM "EventKitSize"
+    WHERE "id" = ${sizeId}
+      AND "eventId" = ${scope.eventId}
+      AND "organizationId" = ${scope.organizationId}
+    FOR UPDATE
+  `;
+  const size = rows[0];
+  if (!size) throw new CheckInRecordError('SIZE');
+  return size;
+}
+
+async function activeDeliveries(
+  tx: Prisma.TransactionClient,
+  scope: Scope,
+  sizeId: string,
+): Promise<number> {
+  const rows = await tx.$queryRaw<Array<{ total: number }>>`
+    SELECT COUNT(*)::int AS total
+    FROM "EventMaterialDelivery"
+    WHERE "sizeId" = ${sizeId}
+      AND "eventId" = ${scope.eventId}
+      AND "organizationId" = ${scope.organizationId}
+      AND "reversedAt" IS NULL
+  `;
+  return Number(rows[0]?.total ?? 0);
+}
+
+export function activeCheckedInAt(row: { checkedInAt: Date; reversedAt: Date | null } | null | undefined): string | null {
+  if (!row || row.reversedAt) return null;
+  return row.checkedInAt.toISOString();
+}
+
+export function activeDeliveredAt(row: { deliveredAt: Date; reversedAt: Date | null } | null | undefined): string | null {
+  if (!row || row.reversedAt) return null;
+  return row.deliveredAt.toISOString();
+}
+
+function sameScope(row: { eventId: string; organizationId: string }, scope: Scope) {
+  return row.eventId === scope.eventId && row.organizationId === scope.organizationId;
+}
+
+async function audit(
+  tx: Prisma.TransactionClient,
+  scope: Scope,
+  actorUserId: string | null,
+  action: string,
+  metadata: Prisma.InputJsonObject,
+) {
+  await tx.auditLog.create({
+    data: {
+      organizationId: scope.organizationId,
+      eventId: scope.eventId,
+      actorUserId,
+      action,
+      entityType: 'EventRegistrationReservation',
+      entityId: scope.reservationId,
+      metadata,
+    },
+  });
+}
+
+export async function recordCheckIn(
+  tx: Prisma.TransactionClient,
+  scope: Scope,
+  actorUserId: string | null,
+  metadata: Prisma.InputJsonObject,
+  repeatedAction?: string,
+): Promise<{ checkedInAt: Date; alreadyCheckedIn: boolean; restored: boolean }> {
+  const existing = await tx.eventRegistrationCheckIn.findUnique({
+    where: { reservationId: scope.reservationId },
+    select: { eventId: true, organizationId: true, checkedInAt: true, reversedAt: true, reversalReason: true },
+  });
+  if (existing && !sameScope(existing, scope)) throw new CheckInRecordError('SCOPE');
+  if (existing && !existing.reversedAt) {
+    if (repeatedAction) {
+      await audit(tx, scope, actorUserId, repeatedAction, { ...metadata, checkedInAt: existing.checkedInAt.toISOString() });
+    }
+    return { checkedInAt: existing.checkedInAt, alreadyCheckedIn: true, restored: false };
+  }
+  const checkedInAt = new Date();
+  if (existing?.reversedAt) return restoreCheckIn(tx, scope, actorUserId, metadata, existing, checkedInAt);
+  try {
+    await tx.eventRegistrationCheckIn.create({ data: { ...scope, actorUserId, checkedInAt } });
+  } catch (error) {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
+    const raced = await tx.eventRegistrationCheckIn.findUnique({
+      where: { reservationId: scope.reservationId },
+      select: { eventId: true, organizationId: true, checkedInAt: true, reversedAt: true },
+    });
+    if (!raced || !sameScope(raced, scope) || raced.reversedAt) throw error;
+    return { checkedInAt: raced.checkedInAt, alreadyCheckedIn: true, restored: false };
+  }
+  await audit(tx, scope, actorUserId, 'registration.checked_in', { ...metadata, checkedInAt: checkedInAt.toISOString() });
+  return { checkedInAt, alreadyCheckedIn: false, restored: false };
+}
+
+async function restoreCheckIn(
+  tx: Prisma.TransactionClient,
+  scope: Scope,
+  actorUserId: string | null,
+  metadata: Prisma.InputJsonObject,
+  existing: CheckInRow,
+  checkedInAt: Date,
+) {
+  await tx.eventRegistrationCheckIn.update({
+    where: { reservationId: scope.reservationId },
+    data: { checkedInAt, actorUserId, reversedAt: null, reversedByUserId: null, reversalReason: null },
+  });
+  await audit(tx, scope, actorUserId, 'registration.checked_in_restored', {
+    ...metadata,
+    checkedInAt: checkedInAt.toISOString(),
+    previousReversedAt: existing.reversedAt!.toISOString(),
+    previousReason: existing.reversalReason,
+  });
+  return { checkedInAt, alreadyCheckedIn: false, restored: true };
+}
+
+export async function reverseCheckIn(
+  tx: Prisma.TransactionClient,
+  scope: Scope,
+  actorUserId: string,
+  reason: string,
+): Promise<{ reversedAt: Date; checkedInAt: Date }> {
+  const existing = await tx.eventRegistrationCheckIn.findUnique({
+    where: { reservationId: scope.reservationId },
+    select: { eventId: true, organizationId: true, checkedInAt: true, reversedAt: true },
+  });
+  if (!existing || existing.reversedAt) throw new CheckInRecordError('ABSENT');
+  if (!sameScope(existing, scope)) throw new CheckInRecordError('SCOPE');
+  const reversedAt = new Date();
+  await tx.eventRegistrationCheckIn.update({
+    where: { reservationId: scope.reservationId },
+    data: { reversedAt, reversedByUserId: actorUserId, reversalReason: reason },
+  });
+  await audit(tx, scope, actorUserId, 'registration.check_in_reversed', {
+    reason,
+    reversedAt: reversedAt.toISOString(),
+    checkedInAt: existing.checkedInAt.toISOString(),
+  });
+  return { reversedAt, checkedInAt: existing.checkedInAt };
+}
+
+const materialSelect = {
+  eventId: true,
+  organizationId: true,
+  deliveredAt: true,
+  reversedAt: true,
+  reversalReason: true,
+  sizeId: true,
+} as const;
+
+export async function recordMaterial(
+  tx: Prisma.TransactionClient,
+  scope: Scope,
+  actorUserId: string,
+  request?: MaterialSizeRequest,
+): Promise<{ deliveredAt: Date; alreadyDelivered: boolean; restored: boolean; sizeLabel: string | null; sizeChangeConfirmed: boolean }> {
+  if (request) return recordSizedMaterial(tx, scope, actorUserId, request);
+  const existing = await tx.eventMaterialDelivery.findUnique({
+    where: { reservationId: scope.reservationId },
+    select: materialSelect,
+  });
+  if (existing && !sameScope(existing, scope)) throw new CheckInRecordError('SCOPE');
+  if (existing && !existing.reversedAt) {
+    return { deliveredAt: existing.deliveredAt, alreadyDelivered: true, restored: false, sizeLabel: null, sizeChangeConfirmed: false };
+  }
+  const deliveredAt = new Date();
+  if (existing?.reversedAt) {
+    await tx.eventMaterialDelivery.update({
+      where: { reservationId: scope.reservationId },
+      data: {
+        deliveredAt,
+        actorUserId,
+        reversedAt: null,
+        reversedByUserId: null,
+        reversalReason: null,
+        sizeId: null,
+        requestedSizeLabel: null,
+        sizeChangeConfirmed: false,
+      },
+    });
+    await audit(tx, scope, actorUserId, 'registration.material_restored', {
+      deliveredAt: deliveredAt.toISOString(),
+      previousReversedAt: existing.reversedAt.toISOString(),
+      previousReason: existing.reversalReason,
+    });
+    return { deliveredAt, alreadyDelivered: false, restored: true, sizeLabel: null, sizeChangeConfirmed: false };
+  }
+  try {
+    await tx.eventMaterialDelivery.create({ data: { ...scope, actorUserId, deliveredAt } });
+  } catch (error) {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
+    const raced = await tx.eventMaterialDelivery.findUnique({
+      where: { reservationId: scope.reservationId },
+      select: materialSelect,
+    });
+    if (!raced || !sameScope(raced, scope) || raced.reversedAt) throw error;
+    return { deliveredAt: raced.deliveredAt, alreadyDelivered: true, restored: false, sizeLabel: null, sizeChangeConfirmed: false };
+  }
+  await audit(tx, scope, actorUserId, 'registration.material_delivered', { deliveredAt: deliveredAt.toISOString() });
+  return { deliveredAt, alreadyDelivered: false, restored: false, sizeLabel: null, sizeChangeConfirmed: false };
+}
+
+async function recordSizedMaterial(
+  tx: Prisma.TransactionClient,
+  scope: Scope,
+  actorUserId: string,
+  request: MaterialSizeRequest,
+): Promise<{ deliveredAt: Date; alreadyDelivered: boolean; restored: boolean; sizeLabel: string | null; sizeChangeConfirmed: boolean }> {
+  const size = await lockKitSize(tx, scope, request.sizeId);
+  if (!size.active) throw new CheckInRecordError('SIZE');
+  const changed = Boolean(request.requestedLabel && request.requestedLabel !== size.label);
+  if (changed && !request.confirmSizeChange) throw new CheckInRecordError('SIZE_CHANGE');
+  const sizeChangeConfirmed = changed;
+  const existing = await tx.eventMaterialDelivery.findUnique({
+    where: { reservationId: scope.reservationId },
+    select: materialSelect,
+  });
+  if (existing && !sameScope(existing, scope)) throw new CheckInRecordError('SCOPE');
+  if (existing && !existing.reversedAt) {
+    if (existing.sizeId !== size.id) throw new CheckInRecordError('ALREADY');
+    return { deliveredAt: existing.deliveredAt, alreadyDelivered: true, restored: false, sizeLabel: size.label, sizeChangeConfirmed };
+  }
+  const used = await activeDeliveries(tx, scope, size.id);
+  if (used >= size.stockQuantity) throw new CheckInRecordError('STOCK');
+  const deliveredAt = new Date();
+  const data = {
+    deliveredAt,
+    actorUserId,
+    sizeId: size.id,
+    requestedSizeLabel: request.requestedLabel,
+    sizeChangeConfirmed,
+    reversedAt: null,
+    reversedByUserId: null,
+    reversalReason: null,
+  };
+  if (existing?.reversedAt) {
+    await tx.eventMaterialDelivery.update({ where: { reservationId: scope.reservationId }, data });
+    await audit(tx, scope, actorUserId, 'registration.material_restored', {
+      deliveredAt: deliveredAt.toISOString(),
+      previousReversedAt: existing.reversedAt.toISOString(),
+      previousReason: existing.reversalReason,
+      sizeId: size.id,
+      sizeLabel: size.label,
+      ...(request.requestedLabel ? { requestedSizeLabel: request.requestedLabel } : {}),
+      sizeChangeConfirmed,
+    });
+    return { deliveredAt, alreadyDelivered: false, restored: true, sizeLabel: size.label, sizeChangeConfirmed };
+  }
+  try {
+    await tx.eventMaterialDelivery.create({ data: { ...scope, ...data } });
+  } catch (error) {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
+    const raced = await tx.eventMaterialDelivery.findUnique({
+      where: { reservationId: scope.reservationId },
+      select: materialSelect,
+    });
+    if (!raced || !sameScope(raced, scope) || raced.reversedAt || raced.sizeId !== size.id) throw error;
+    return { deliveredAt: raced.deliveredAt, alreadyDelivered: true, restored: false, sizeLabel: size.label, sizeChangeConfirmed };
+  }
+  await audit(tx, scope, actorUserId, 'registration.material_delivered', {
+    deliveredAt: deliveredAt.toISOString(),
+    sizeId: size.id,
+    sizeLabel: size.label,
+    ...(request.requestedLabel ? { requestedSizeLabel: request.requestedLabel } : {}),
+    sizeChangeConfirmed,
+  });
+  return { deliveredAt, alreadyDelivered: false, restored: false, sizeLabel: size.label, sizeChangeConfirmed };
+}
+
+export async function reverseMaterial(
+  tx: Prisma.TransactionClient,
+  scope: Scope,
+  actorUserId: string,
+  reason: string,
+): Promise<{ reversedAt: Date }> {
+  const read = () => tx.eventMaterialDelivery.findUnique({
+    where: { reservationId: scope.reservationId },
+    select: materialSelect,
+  });
+  let existing = await read();
+  if (!existing || existing.reversedAt) throw new CheckInRecordError('ABSENT');
+  if (!sameScope(existing, scope)) throw new CheckInRecordError('SCOPE');
+  if (existing.sizeId) {
+    await lockKitSize(tx, scope, existing.sizeId);
+    existing = await read();
+    if (!existing || existing.reversedAt) throw new CheckInRecordError('ABSENT');
+    if (!sameScope(existing, scope)) throw new CheckInRecordError('SCOPE');
+  }
+  const reversedAt = new Date();
+  await tx.eventMaterialDelivery.update({
+    where: { reservationId: scope.reservationId },
+    data: { reversedAt, reversedByUserId: actorUserId, reversalReason: reason },
+  });
+  await audit(tx, scope, actorUserId, 'registration.material_reversed', {
+    reason,
+    reversedAt: reversedAt.toISOString(),
+    deliveredAt: existing.deliveredAt.toISOString(),
+    ...(existing.sizeId ? { sizeId: existing.sizeId } : {}),
+  });
+  return { reversedAt };
+}
+
+export async function recordDayPresence(
+  tx: Prisma.TransactionClient,
+  scope: DayScope,
+  actorUserId: string,
+): Promise<{ recordedAt: Date; alreadyRecorded: boolean; restored: boolean }> {
+  const existing = await tx.eventDayPresence.findUnique({
+    where: { reservationId_day: { reservationId: scope.reservationId, day: scope.day } },
+    select: { eventId: true, organizationId: true, recordedAt: true, reversedAt: true, reversalReason: true },
+  });
+  if (existing && !sameScope(existing, scope)) throw new CheckInRecordError('SCOPE');
+  if (existing && !existing.reversedAt) return { recordedAt: existing.recordedAt, alreadyRecorded: true, restored: false };
+  const recordedAt = new Date();
+  const day = scope.day.toISOString().slice(0, 10);
+  if (existing?.reversedAt) {
+    await tx.eventDayPresence.update({
+      where: { reservationId_day: { reservationId: scope.reservationId, day: scope.day } },
+      data: { recordedAt, actorUserId, reversedAt: null, reversedByUserId: null, reversalReason: null },
+    });
+    await audit(tx, scope, actorUserId, 'registration.day_presence_restored', {
+      day,
+      recordedAt: recordedAt.toISOString(),
+      previousReversedAt: existing.reversedAt.toISOString(),
+      previousReason: existing.reversalReason,
+    });
+    return { recordedAt, alreadyRecorded: false, restored: true };
+  }
+  try {
+    await tx.eventDayPresence.create({
+      data: { ...scope, actorUserId, recordedAt },
+    });
+  } catch (error) {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
+    const raced = await tx.eventDayPresence.findUnique({
+      where: { reservationId_day: { reservationId: scope.reservationId, day: scope.day } },
+      select: { eventId: true, organizationId: true, recordedAt: true, reversedAt: true },
+    });
+    if (!raced || !sameScope(raced, scope) || raced.reversedAt) throw error;
+    return { recordedAt: raced.recordedAt, alreadyRecorded: true, restored: false };
+  }
+  await audit(tx, scope, actorUserId, 'registration.day_presence_recorded', { day, recordedAt: recordedAt.toISOString() });
+  return { recordedAt, alreadyRecorded: false, restored: false };
+}
+
+export async function reverseDayPresence(
+  tx: Prisma.TransactionClient,
+  scope: DayScope,
+  actorUserId: string,
+  reason: string,
+): Promise<{ reversedAt: Date }> {
+  const existing = await tx.eventDayPresence.findUnique({
+    where: { reservationId_day: { reservationId: scope.reservationId, day: scope.day } },
+    select: { eventId: true, organizationId: true, recordedAt: true, reversedAt: true },
+  });
+  if (!existing || existing.reversedAt) throw new CheckInRecordError('ABSENT');
+  if (!sameScope(existing, scope)) throw new CheckInRecordError('SCOPE');
+  const reversedAt = new Date();
+  await tx.eventDayPresence.update({
+    where: { reservationId_day: { reservationId: scope.reservationId, day: scope.day } },
+    data: { reversedAt, reversedByUserId: actorUserId, reversalReason: reason },
+  });
+  await audit(tx, scope, actorUserId, 'registration.day_presence_reversed', {
+    day: scope.day.toISOString().slice(0, 10),
+    reason,
+    reversedAt: reversedAt.toISOString(),
+    recordedAt: existing.recordedAt.toISOString(),
+  });
+  return { reversedAt };
+}
