@@ -1,0 +1,97 @@
+EVOLVIA REV-02 — PR #759
+HEAD 9fbdc919db524c82702643af2ae33a2e790134ff
+CI 46641374909 SUCCESS
+Scoped excerpt, plus complete unit test.
+
+apps/api/src/registration-reservations.service.ts | blob 1ea855e64d0e91581c10cd8da111f39a65629aee
+solationLevel: Prisma.TransactionIsolationLevel.Serializable });
+        if (notice) await this.webhooks.notifyRegistrationConfirmed(notice);
+        return result;
+      } catch (error) {
+        notice = null;
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') continue;
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+          // The failed transaction has rolled back; only replay the winner.
+          const event = await this.prisma.event.findUnique({
+            where: { slug: slug.trim().toLowerCase() },
+            select: { id: true, organizationId: true, status: true, profileCode: true, eventType: true },
+          });
+          if (event?.organizationId && event.status === EventStatus.PUBLISHED) {
+            const winner = await this.prisma.eventRegistrationReservation.findUnique({
+              where: { eventId_idempotencyKeyHash: { eventId: event.id, idempotencyKeyHash } },
+            });
+            if (winner && winner.organizationId === event.organizationId) {
+              if (winner.payloadHash !== payloadHash) {
+                throw new ConflictException('A chave de idempotência já foi usada com dados diferentes.');
+              }
+              return this.toPublicReservation(winner, isPublicTicketOffer(event.profileCode, event.eventType));
+            }
+          }
+          throw new ConflictException('Já existe uma inscrição para este documento ou a solicitação foi repetida.');
+        }
+        throw error;
+      }
+    }
+    throw new ConflictException('Não foi possível concluir a reserva. Tente novamente.');
+  }
+
+  private async expireStaleReservations(tx: Prisma.TransactionClient, eventId: string, organizationId: string) {
+    const now = new Date();
+    const stale = await tx.eventRegistrationReservation.findMany({
+      where: {
+        eventId,
+        organizationId,
+        status: RegistrationReservationStatus.PENDING_PAYMENT,
+        expiresAt: { lte: now },
+      },
+      select: { id: true, benefitId: true },
+    });
+    // Persist the parent order's expiration
+
+apps/api/tests/registration-individual-replay.test.mjs | blob 56e53f81914c543babd781025a4ee311e54ccce3
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createHash } from 'node:crypto';
+import { Prisma } from '@prisma/client';
+import { RegistrationReservationsService, canonicalPayload } from '../dist/registration-reservations.service.js';
+import { normalizePublicRegistration } from '../dist/registration-reservations-policy.js';
+
+const input = { categoryId: 'category_001', lotId: 'lot_0001', answers: {
+  full_name: 'Participante Ficticio', preferred_name: 'Participante',
+  identity_document: 'PASSPORT12345', email: 'test@example.test', phone: '11999999999', terms_acceptance: true,
+}};
+const key = 'replay-g083-key-12345';
+const hash = value => createHash('sha256').update(value).digest('hex');
+const event = { id:'event_001', organizationId:'org_001', status:'PUBLISHED', profileCode:null, eventType:null };
+function fixture(mode) {
+  let notifications = 0;
+  let reads = 0;
+  const winner = { organizationId: mode === 'foreign' ? 'org_other' : event.organizationId, protocol:'EVO-0123456789ABCDEF', status:'CONFIRMED', basePriceCents:15000,
+    discountPercent:100, finalPriceCents:0, expiresAt:null, confirmedAt:new Date('2026-12-01T00:00:00Z'),
+    payloadHash: mode === 'different' ? 'different' : hash(canonicalPayload(normalizePublicRegistration(input))) };
+  const prisma = {
+    $transaction: async () => { throw new Prisma.PrismaClientKnownRequestError('unique', { code:'P2002', clientVersion:'6.19.3' }); },
+    event: { findUnique: async ({where}) => { assert.equal(where.slug,'evento-teste'); return event; } },
+    eventRegistrationReservation: { findUnique: async ({where}) => {
+      reads++;
+      assert.deepEqual(where,{eventId_idempotencyKeyHash:{eventId:event.id,idempotencyKeyHash:hash(key)}});
+      return mode === 'missing' ? null : winner;
+    }},
+  };
+  const service = new RegistrationReservationsService(prisma,{isConfigured:()=>false},{notifyRegistrationConfirmed:async()=>{notifications++;}},{});
+  return { service, counts:()=>({notifications,reads}) };
+}
+test('individual P2002 replays scoped winner without notification', async () => {
+  const f = fixture('same');
+  const result = await f.service.reserve('evento-teste',input,key);
+  assert.equal(result.protocol,'EVO-0123456789ABCDEF');
+  assert.equal(result.finalPriceCents,0);
+  assert.deepEqual(f.counts(),{notifications:0,reads:1});
+});
+for (const mode of ['different','missing','foreign']) {
+  test('individual P2002 rejects '+mode+' winner', async () => {
+    const f = fixture(mode);
+    await assert.rejects(()=>f.service.reserve('evento-teste',input,key),error=>error.getStatus?.()===409);
+    assert.deepEqual(f.counts(),{notifications:0,reads:1});
+  });
+}
