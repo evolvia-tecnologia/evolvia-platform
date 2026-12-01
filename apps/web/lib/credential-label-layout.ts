@@ -211,7 +211,11 @@ function resolveCodesGeometry(input: {
     const qrReserve = bothCodes ? fitQrSize + LABEL_CODES_GAP_MM : 0;
     const available = Math.max(0, codesInnerWidth - qrReserve);
     // Largura alocada = o que a faixa oferece; leitura exige ≥ opticalBarcodeWidth.
-    barcodeWidthMm = Math.max(0, available);
+    // Não amplie o símbolo além da altura necessária. Preserve margem
+    // óptica quando disponível, sem consumir a área de texto por barras curtas.
+    const maxBarHeight = Math.min(12, Math.max(0, codesBudget - 0.5));
+    const widthByHeight = symbolModules != null ? symbolModules * maxBarHeight / 40 : 0;
+    barcodeWidthMm = Math.min(available, widthByHeight);
   }
 
   // The actual SVG box follows its viewBox aspect ratio. A valid 0.25 mm

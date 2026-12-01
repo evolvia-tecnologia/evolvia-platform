@@ -122,3 +122,16 @@ test('diagnóstico mede token CUID realista acima do limite físico sem QR', () 
   assert.ok(layout.barcodeModuleWidthMm < 0.25);
   assert.ok(layout.barcodeHeight <= layout.barcodeAvailableHeightMm);
 });
+
+test('símbolo curto não cresce indefinidamente na prévia de etiqueta baixa e larga', () => {
+  const layout = credentialLabelLayout({
+    eventName: '', name: null, company: null, category: null, lines: [],
+    protocol: 'TEST', qr: null, barcode: '12345678', codeMode: 'BARCODE',
+    widthMm: 100, heightMm: 20,
+  });
+  assert.equal(layout.fitWarning, false);
+  assert.ok(layout.barcodeHeight <= 12 + 1e-6);
+  assert.ok(layout.codesRowHeight <= layout.barcodeAvailableHeightMm);
+  assert.ok(layout.barcodeModuleWidthMm >= 0.25);
+  assert.ok(layout.barcodeQuietZoneMm >= 2.5);
+});
