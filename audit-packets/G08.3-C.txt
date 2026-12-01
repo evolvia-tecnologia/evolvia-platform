@@ -1,0 +1,2088 @@
+EVOLVIA G08.3-C — Refunds, credential printing and registration operations
+Develop: ec8d7fb4fade09e7c04bab04ea45c5f7c84c356d
+
+===== apps/api/src/registration-refund.service.ts | blob 3108c29446f7c19a81083b5447a1bb665f1bbc6e =====
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { inspectSandboxPayment, readSandboxPayment, submitSandboxRefund } from './asaas-sandbox-refund';
+import { lookupSandboxRefundPayment } from './asaas-refund-payment-lookup';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, UnauthorizedException, ServiceUnavailableException } from '@nestjs/common';
+import { EventStatus, MembershipRole, Prisma, RegistrationCheckoutStatus, RegistrationRefundRequestStatus, RegistrationReservationStatus } from '@prisma/client';
+import { AuthorizationService } from './authorization.service';
+import { participantHash, normalizeParticipantToken } from './participant-area-policy';
+import { PrismaService } from './prisma.service';
+import {
+  REFUND_REQUEST_LABEL,
+  RegistrationRefundPolicyError,
+  REFUND_PAGE_SIZE,
+  describeAcceptedRefund,
+  describeRefundPolicy,
+  normalizeRefundListQuery,
+  normalizeRefundText,
+  normalizeRefundWindow,
+  type RefundEligibility,
+  type RefundWindow,
+} from './registration-refund-policy';
+
+// Private refund routes remain available for prior purchases after suspension or closure.
+const REFUND_EVENT_STATUS = { in: [EventStatus.PUBLISHED, EventStatus.SUSPENDED, EventStatus.CANCELLED, EventStatus.FINISHED] };
+
+const ORGANIZER_ROLES = [MembershipRole.OWNER, MembershipRole.ADMIN, MembershipRole.MANAGER];
+
+function simulationOrganization(): string | undefined {
+  const org = process.env.EVOLVIA_REFUND_SIMULATION_ORGANIZATION_ID;
+  if (org && org === process.env.ASAAS_REFUND_SANDBOX_ORGANIZATION_ID && process.env.ASAAS_REFUND_SANDBOX_TOKEN?.trim()) {
+    return org;
+  }
+  return undefined;
+}
+
+function policyError(error: unknown): never {
+  if (error instanceof RegistrationRefundPolicyError) throw new BadRequestException(error.message);
+  throw error;
+}
+
+@Injectable()
+export class RegistrationRefundService {
+  constructor(private readonly prisma: PrismaService, private readonly authorization: AuthorizationService) {}
+
+  private recoveryTimer?: NodeJS.Timeout;
+  private readonly logger = new Logger(RegistrationRefundService.name);
+
+  onModuleInit() {
+    if (!this.sandboxRecoveryAccount()) return;
+    this.recoveryTimer = setInterval(() => {
+      void this.recoverSandboxRefund().catch(() => this.logger.warn('Falha na consulta de conciliação Pix sandbox.'));
+    }, 30_000);
+    this.recoveryTimer.unref();
+  }
+
+  onModuleDestroy() {
+    clearInterval(this.recoveryTimer);
+  }
+
+  private sandboxRecoveryAccount() {
+    const org = process.env.ASAAS_REFUND_SANDBOX_ORGANIZATION_ID;
+    const token = process.env.ASAAS_REFUND_SANDBOX_TOKEN?.trim();
+    return org && token && org === process.env.ASAAS_REFUND_SANDBOX_EXECUTION_ORGANIZATION_ID ? { org, token } : null;
+  }
+
+  async recoverSandboxRefund() {
+    const account = this.sandboxRecoveryAccount();
+    if (!account) return;
+    const { org, token } = account;
+    // Reserve the next read across instances, committing before contacting Asaas.
+    const paymentId = await this.prisma.$transaction(async tx => {
+      const [lock] = await tx.$queryRaw<{ acquired: boolean }[]>`
+        SELECT pg_try_advisory_xact_lock(hashtextextended(${'sandbox-refund-recovery/' + org}, 0)) AS acquired`;
+      if (!lock.acquired) return;
+      const [due] = await tx.$queryRaw<{ paymentId: string }[]>`
+        SELECT "paymentId" FROM "SandboxRefundOperation"
+        WHERE "organizationId" = ${org} AND status = 'PROCESSING' AND "nextCheckAt" <= now()
+        ORDER BY "nextCheckAt", "paymentId" LIMIT 1`;
+      if (!due) return;
+      await tx.$executeRaw`UPDATE "SandboxRefundOperation" SET "nextCheckAt" = now() + interval '5 minutes'
+        WHERE "organizationId" = ${org} AND "paymentId" = ${due.paymentId} AND status = 'PROCESSING'`;
+      return due.paymentId;
+    });
+    if (paymentId) await this.reconcileSandboxPayment(org, paymentId, token, 'WORKER');
+  }
+
+  async publicPolicy(slugValue: string, now = new Date()) {
+    const event = await this.publishedEvent(slugValue);
+    return this.livePolicy(event, now);
+  }
+
+  async organizerPolicy(userId: string, eventId: string, now = new Date()) {
+    const event = await this.organizerEvent(userId, eventId);
+    return this.livePolicy(event, now);
+  }
+
+  async savePolicy(userId: string, eventId: string, input: unknown, now = new Date()) {
+    const event = await this.organizerEvent(userId, eventId);
+    let window: RefundWindow;
+    try { window = normalizeRefundWindow(input && typeof input === 'object' ? (input as { window?: unknown }).window : undefined); }
+    catch (error) { policyError(error); }
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        await this.prisma.$transaction(async (tx) => {
+          const current = await tx.eventRefundPolicy.findUnique({
+            where: { eventId_organizationId: { eventId: event.id, organizationId: event.organizationId! } },
+          });
+          const version = current && current.window === window ? current.version : (current?.version ?? 0) + 1;
+          if (!current || current.window !== window) {
+            await tx.eventRefundPolicy.upsert({
+              where: { eventId_organizationId: { eventId: event.id, organizationId: event.organizationId! } },
+              create: { eventId: event.id, organizationId: event.organizationId!, window, version, updatedByUserId: userId },
+              update: { window, version, updatedByUserId: userId },
+            });
+            await tx.eventRefundPolicyVersion.create({
+              data: { eventId: event.id, organizationId: event.organizationId!, version, window },
+            });
+          }
+          await tx.auditLog.create({
+            data: {
+              organizationId: event.organizationId!,
+              eventId: event.id,
+              actorUserId: userId,
+              action: 'refund.policy_updated',
+              entityType: 'EventRefundPolicy',
+              entityId: event.id,
+              metadata: { window, version } as Prisma.InputJsonObject,
+            },
+          });
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+        break;
+      } catch (error) {
+        // O retry deve repetir a leitura e recalcular a versão concorrente.
+        // Não alterar snapshots aceitos nem sobrescrever a versão vencedora.
+        if (error instanceof Prisma.PrismaClientKnownRequestError
+          && (error.code === 'P2034' || error.code === 'P2002') && attempt < 2) continue;
+        throw error;
+      }
+    }
+    return this.livePolicy(event, now);
+  }
+
+  async recordAcceptance(
+    tx: Prisma.TransactionClient,
+    scope: { eventId: string; organizationId: string; reservationId: string },
+    acceptedAt: Date,
+  ) {
+    const existing = await tx.registrationRefundAcceptance.findFirst({
+      where: { reservationId: scope.reservationId, eventId: scope.eventId, organizationId: scope.organizationId },
+    });
+    if (existing) return existing;
+    const policy = await tx.eventRefundPolicy.findUnique({ where: { eventId_organizationId: { eventId: scope.eventId, organizationId: scope.organizationId } } });
+    if (!policy) return null;
+    const version = await tx.eventRefundPolicyVersion.findUnique({
+      where: { eventId_organizationId_version: { eventId: scope.eventId, organizationId: scope.organizationId, version: policy.version } },
+    });
+    if (!version) return null;
+    const event = await tx.event.findUnique({ where: { id: scope.eventId }, select: { startDate: true, timeZone: true } });
+    const live = describeRefundPolicy({ window: version.window, startDate: event?.startDate ?? null, timeZone: event?.timeZone ?? null, now: acceptedAt });
+    // INSERT ... ON CONFLICT DO NOTHING é atômico e mantém a transação
+    // utilizável. Capturar P2002 após INSERT em PostgreSQL abortaria a
+    // transação antes de qualquer consulta de recuperação.
+    const inserted = await tx.registrationRefundAcceptance.createMany({
+      data: [{
+        reservationId: scope.reservationId,
+        eventId: scope.eventId,
+        organizationId: scope.organizationId,
+        policyVersionId: version.id,
+        window: version.window,
+        version: version.version,
+        deadlineAt: live.deadline ? new Date(live.deadline) : null,
+        pendingCode: live.pending === 'START_DATE' || live.pending === 'TIME_ZONE' ? live.pending : null,
+        acceptedAt,
+      }],
+      skipDuplicates: true,
+    });
+    const saved = await tx.registrationRefundAcceptance.findFirst({
+      where: { reservationId: scope.reservationId, eventId: scope.eventId, organizationId: scope.organizationId },
+    });
+    if (!saved) {
+      throw new ConflictException('O aceite de reembolso pertence a outra inscrição ou organização.');
+    }
+    if (inserted.count === 1) {
+      await tx.auditLog.create({
+        data: {
+          organizationId: scope.organizationId,
+          eventId: scope.eventId,
+          action: 'refund.policy_accepted',
+          entityType: 'RegistrationRefundAcceptance',
+          entityId: scope.reservationId,
+          metadata: { window: version.window, version: version.version, pending: live.pending } as Prisma.InputJsonObject,
+        },
+      });
+    }
+    return saved;
+  }
+
+  /**
+   * Ponto de integração do checkout agrupado #471: deve ser chamado dentro
+   * da transação que valida o pedido, ANTES da primeira chamada ao Asaas.
+   * Sem aceite explícito por inscrição e política versionada, a cobrança é
+   * bloqueada; não se infere consentimento a partir de terms_acceptance.
+   */
+  async recordOrderAcceptances(
+    tx: Prisma.TransactionClient,
+    scope: { orderId: string; eventId: string; organizationId: string },
+    acceptedAt: Date,
+  ) {
+    const policy = await tx.eventRefundPolicy.findUnique({
+      where: { eventId_organizationId: { eventId: scope.eventId, organizationId: scope.organizationId } },
+      select: { version: true },
+    });
+    if (!policy) throw new ConflictException('Publique a política de reembolso antes de oferecer pagamento agrupado.');
+    const version = await tx.eventRefundPolicyVersion.findUnique({
+      where: { eventId_organizationId_version: {
+        eventId: scope.eventId, organizationId: scope.organizationId, version: policy.version,
+      } },
+      select: { id: true },
+    });
+    if (!version) throw new ConflictException('Versão da política de reembolso indisponível.');
+
+    // Count every order line, including missing/cancelled/free reservations.
+    // Otherwise an order of 3 can appear valid when only 2 paid lines join.
+    const totals = await tx.$queryRaw<Array<{ total: number }>>`
+      SELECT COUNT(*)::int AS "total"
+      FROM "EventRegistrationOrderEntry"
+      WHERE "orderId" = ${scope.orderId}
+        AND "eventId" = ${scope.eventId}
+        AND "organizationId" = ${scope.organizationId}
+    `;
+    const total = totals[0]?.total;
+    if (!Number.isSafeInteger(total) || total < 2 || total > 10) {
+      throw new ConflictException('O pedido agrupado não possui entradas válidas para pagamento.');
+    }
+
+    const entries = await tx.$queryRaw<Array<{ id: string; accepted: boolean; presentedVersion: string | null }>>`
+      SELECT r."id",
+             (r."registrationData"->>'refund_policy_acceptance' = 'true') AS "accepted",
+             r."registrationData"->>'refund_policy_version' AS "presentedVersion"
+      FROM "EventRegistrationOrderEntry" e
+      JOIN "EventRegistrationReservation" r
+        ON r."id" = e."reservationId"
+       AND r."eventId" = e."eventId"
+       AND r."organizationId" = e."organizationId"
+      WHERE e."orderId" = ${scope.orderId}
+        AND e."eventId" = ${scope.eventId}
+        AND e."organizationId" = ${scope.organizationId}
+        AND r."status" = 'PENDING_PAYMENT'
+        AND r."finalPriceCents" > 0
+      ORDER BY e."position"
+      FOR UPDATE OF r
+    `;
+    if (entries.length !== total || entries.some((entry) => entry.accepted !== true)) {
+      throw new ConflictException('Cada participante da compra paga deve aceitar expressamente a política de reembolso.');
+    }
+    if (entries.some((entry) => entry.presentedVersion !== String(policy.version))) {
+      throw new ConflictException('A política exibida mudou; recarregue e confirme novamente a compra.');
+    }
+    for (const entry of entries) {
+      const accepted = await this.recordAcceptance(tx, {
+        reservationId: entry.id, eventId: scope.eventId, organizationId: scope.organizationId,
+      }, acceptedAt);
+      if (!accepted || accepted.policyVersionId !== version.id) {
+        throw new ConflictException('A versão aceita da política mudou; confirme novamente a compra.');
+      }
+    }
+    return { acceptedCount: entries.length, policyVersionId: version.id };
+  }
+
+  // O #471 pode ter sido integrado depois deste PR. Consultar o checkout
+  // agrupado só quando as duas tabelas existem; nunca assumir pagamento pela
+  // mera existência de pedido ou por um callback sem liquidação PAID.
+  private async groupedPaid(
+    client: Prisma.TransactionClient | PrismaService,
+    reservation: { id: string; eventId: string; organizationId: string },
+  ): Promise<boolean> {
+    const tables = await client.$queryRaw<Array<{ ready: boolean }>>`
+      SELECT (to_regclass('"EventRegistrationOrderEntry"') IS NOT NULL
+        AND to_regclass('"EventRegistrationOrderCheckout"') IS NOT NULL) AS "ready"
+    `;
+    if (!tables[0]?.ready) return false;
+    const matched = await client.$queryRaw<Array<{ id: string }>>`
+      SELECT e."id"
+      FROM "EventRegistrationOrderEntry" e
+      JOIN "EventRegistrationOrderCheckout" c
+        ON c."orderId" = e."orderId"
+       AND c."eventId" = e."eventId"
+       AND c."organizationId" = e."organizationId"
+      WHERE e."reservationId" = ${reservation.id}
+        AND e."eventId" = ${reservation.eventId}
+        AND e."organizationId" = ${reservation.organizationId}
+        AND c."status" = 'PAID'
+      LIMIT 1
+    `;
+    return matched.length > 0;
+  }
+
+  private async paidAccountReservation(
+    scope: {
+      emailHash: string;
+      identityHash: { in: string[] };
+      event: { slug: string; status: typeof REFUND_EVENT_STATUS };
+    },
+  ) {
+    const select = { id: true, eventId: true, organizationId: true, protocol: true } as const;
+    const orderBy = [{ createdAt: 'desc' as const }, { id: 'desc' as const }];
+    const paidScope = {
+      ...scope,
+      status: RegistrationReservationStatus.CONFIRMED,
+      finalPriceCents: { gt: 0 },
+    };
+    // Paginar todas as inscrições da identidade verificada, em ordem estável.
+    // O limite fixo anterior (100) escondia compras agrupadas antigas e
+    // priorizava checkouts individuais antigos sobre compras mais recentes.
+    let cursor: string | undefined;
+    while (true) {
+      const candidates = await this.prisma.eventRegistrationReservation.findMany({
+        where: paidScope,
+        orderBy,
+        take: 100,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        select: { ...select, checkout: { select: { status: true } } },
+      });
+      for (const candidate of candidates) {
+        if (candidate.checkout?.status === RegistrationCheckoutStatus.PAID
+          || await this.groupedPaid(this.prisma, candidate)) {
+          return { id: candidate.id, eventId: candidate.eventId, organizationId: candidate.organizationId, protocol: candidate.protocol };
+        }
+      }
+      if (candidates.length < 100) break;
+      cursor = candidates[candidates.length - 1].id;
+    }
+    return null;
+  }
+
+  async participantView(slug: string, authorization: string | undefined, now = new Date()) {
+    const session = await this.sessionReservation(slug, authorization);
+    return this.reservationView(session, now);
+  }
+
+  async requestFromSession(slug: string, authorization: string | undefined, input: unknown, now = new Date()) {
+    const session = await this.sessionReservation(slug, authorization);
+    return this.createRequest(session, input, null, now);
+  }
+
+  async requestFromAccount(userId: string, slug: string, input: unknown, now = new Date()) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { email: true, emailVerifiedAt: true } });
+    if (!user?.emailVerifiedAt) throw new NotFoundException('Inscrição não encontrada.');
+    const emailHash = participantHash(user.email.trim().toLowerCase());
+    const links = await this.prisma.participantIdentityLink.findMany({ where: { userId, emailHash }, select: { identityHash: true } });
+    if (links.length === 0) throw new NotFoundException('Inscrição não encontrada.');
+    const reservation = await this.paidAccountReservation({
+      emailHash,
+      identityHash: { in: links.map((link) => link.identityHash) },
+      event: { slug: slug.trim().toLowerCase(), status: REFUND_EVENT_STATUS },
+    });
+    if (!reservation) throw new NotFoundException('Inscrição paga não encontrada.');
+    return this.createRequest(reservation, input, userId, now);
+  }
+
+  async accountView(userId: string, slug: string, now = new Date()) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { email: true, emailVerifiedAt: true } });
+    if (!user?.emailVerifiedAt) throw new NotFoundException('Inscrição não encontrada.');
+    const emailHash = participantHash(user.email.trim().toLowerCase());
+    const links = await this.prisma.participantIdentityLink.findMany({ where: { userId, emailHash }, select: { identityHash: true } });
+    if (links.length === 0) throw new NotFoundException('Inscrição não encontrada.');
+    const scope = {
+      emailHash,
+      identityHash: { in: links.map((link) => link.identityHash) },
+      event: { slug: slug.trim().toLowerCase(), status: REFUND_EVENT_STATUS },
+    };
+    const paidReservation = await this.paidAccountReservation(scope);
+    const reservation = paidReservation ?? await this.prisma.eventRegistrationReservation.findFirst({
+      where: scope,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, eventId: true, organizationId: true, protocol: true },
+    });
+    if (!reservation) throw new NotFoundException('Inscrição não encontrada.');
+    return this.reservationView(reservation, now);
+  }
+
+  async hasPublishedPolicy(eventId: string, organizationId: string) {
+    const policy = await this.prisma.eventRefundPolicy.findUnique({
+      where: { eventId_organizationId: { eventId, organizationId } },
+      select: { version: true },
+    });
+    if (!policy) return false;
+    const version = await this.prisma.eventRefundPolicyVersion.findUnique({
+      where: { eventId_organizationId_version: { eventId, organizationId, version: policy.version } },
+      select: { id: true },
+    });
+    return Boolean(version);
+  }
+
+  async listRequests(userId: string, eventId: string, rawQuery: { status?: unknown; cursor?: unknown } = {}) {
+    const query = (() => { try { return normalizeRefundListQuery(rawQuery); } catch (error) { policyError(error); } })();
+    const event = await this.organizerEvent(userId, eventId);
+    const organizationId = event.organizationId!;
+    if (query.cursor) {
+      const anchor = await this.prisma.registrationRefundRequest.findFirst({
+        where: { id: query.cursor, eventId: event.id, organizationId, ...(query.status ? { status: query.status } : {}) },
+        select: { id: true },
+      });
+      if (!anchor) throw new NotFoundException('Página de reembolsos não encontrada.');
+    }
+    const rows = await this.prisma.registrationRefundRequest.findMany({
+      where: {
+        eventId: event.id,
+        organizationId,
+        ...(query.status ? { status: query.status } : {}),
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: REFUND_PAGE_SIZE + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+      select: {
+        id: true,
+        reason: true,
+        status: true,
+        decisionNote: true,
+        createdAt: true,
+        decidedAt: true,
+        preparedAmountCents: true, sandboxPaymentId: true, mockReceipt: { select: { reconciledAt: true } },
+        reservation: { select: { protocol: true } },
+      },
+    });
+    const page = rows.slice(0, REFUND_PAGE_SIZE);
+    return {
+      canSimulateRefund: event.organizerRole === MembershipRole.OWNER
+        && organizationId === simulationOrganization(),
+      items: page.map((row) => ({
+        id: row.id,
+        protocol: row.reservation.protocol,
+        reason: row.reason,
+        status: row.status,
+        statusLabel: REFUND_REQUEST_LABEL[row.status],
+        decisionNote: row.decisionNote,
+        createdAt: row.createdAt.toISOString(),
+        decidedAt: row.decidedAt?.toISOString() ?? null,
+        preparedAmountCents: row.preparedAmountCents,
+        sandboxPaymentIdentified: row.sandboxPaymentId !== null,
+        mockRefundStatus: row.mockReceipt ? (row.mockReceipt.reconciledAt ? 'RECONCILED' : 'ISSUED') : null,
+      })),
+      nextCursor: rows.length > REFUND_PAGE_SIZE ? page.at(-1)?.id ?? null : null,
+    };
+  }
+
+  async prepare(userId: string, eventId: string, requestId: string, input: unknown) {
+    const amount = input && typeof input === 'object' ? (input as { amountCents?: unknown }).amountCents : null;
+    if (typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount < 1 || amount > 2147483647) {
+      throw new BadRequestException('Informe um valor positivo em centavos.');
+    }
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.prisma.$transaction(
+          tx => this.prepareOnce(tx, userId, eventId, requestId, amount),
+          { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+        );
+      } catch (error) {
+        if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2034') throw error;
+        if (attempt >= 5) throw new ConflictException('Preparação concorrente. Consulte o pedido e tente novamente.');
+        await new Promise(resolve => setTimeout(resolve, 20 * attempt + Math.floor(Math.random() * 30)));
+      }
+    }
+  }
+
+  private async prepareOnce(tx: Prisma.TransactionClient, userId: string, eventId: string, requestId: string, amountCents: number) {
+    // A identidade financeira vem da inscrição e do checkout persistidos.
+    const paymentFields = { id: true, amountCents: true, status: true, paidAt: true } as const;
+    const request = await tx.registrationRefundRequest.findFirst({
+      where: {
+        id: requestId, eventId,
+        reservation: { event: { organization: { memberships: { some: { userId, role: MembershipRole.OWNER, status: 'ACTIVE' } } } } },
+      },
+      select: {
+        organizationId: true, status: true, preparedAmountCents: true, sandboxPaymentId: true,
+        reservation: { select: {
+          status: true, finalPriceCents: true, checkout: { select: paymentFields },
+          orderEntry: { select: { finalPriceCents: true, order: { select: { checkout: { select: paymentFields } } } } },
+        } },
+      },
+    });
+    if (!request) throw new NotFoundException('Pedido não encontrado.');
+    if (request.status !== 'APPROVED') throw new ConflictException('A preparação exige um pedido aprovado.');
+    const result = { id: requestId, amountCents, moneyReturned: false, processingStatus: 'AWAITING_PAYMENT_REFERENCE' as const };
+    if (request.preparedAmountCents !== null) {
+      if (request.preparedAmountCents !== amountCents) throw new ConflictException('Este pedido já tem outro valor preparado.');
+      return request.sandboxPaymentId ? { ...result, processingStatus: 'SANDBOX_PAYMENT_IDENTIFIED' as const } : result;
+    }
+    const { reservation } = request;
+    const entry = reservation.orderEntry;
+    const payment = entry ? entry.order.checkout : reservation.checkout;
+    const eligibleStatus = reservation.status === RegistrationReservationStatus.CONFIRMED
+      || reservation.status === RegistrationReservationStatus.CANCELLED;
+    if (!eligibleStatus || !payment?.paidAt || payment.status !== 'PAID'
+      || (entry && reservation.checkout?.status === 'PAID')) {
+      throw new ConflictException('Não foi possível identificar um único checkout pago para a inscrição.');
+    }
+    const limit = Math.min(reservation.finalPriceCents, entry?.finalPriceCents ?? reservation.finalPriceCents);
+    if (amountCents > limit) throw new ConflictException('O valor supera o preço pago por esta inscrição.');
+    const source = entry ? { preparedOrderCheckoutId: payment.id } : { preparedCheckoutId: payment.id };
+    const total = await tx.registrationRefundRequest.aggregate({
+      where: { eventId, organizationId: request.organizationId, ...source },
+      _sum: { preparedAmountCents: true },
+    });
+    if (amountCents > payment.amountCents - (total._sum.preparedAmountCents ?? 0)) {
+      throw new ConflictException('O valor supera o saldo disponível do checkout.');
+    }
+    await tx.registrationRefundRequest.update({
+      where: { id: requestId }, data: { preparedAmountCents: amountCents, ...source },
+    });
+    await tx.auditLog.create({ data: {
+      organizationId: request.organizationId, eventId, actorUserId: userId,
+      entityType: 'RegistrationRefundRequest', entityId: requestId, action: 'refund.prepared',
+      metadata: { amountCents, paymentKind: entry ? 'ORDER' : 'RESERVATION' },
+    } });
+    return result;
+  }
+
+  async resolveSandboxPayment(userId: string, eventId: string, requestId: string) {
+    const authorized = {
+      id: requestId, eventId,
+      reservation: { event: { organization: { memberships: { some: { userId, role: MembershipRole.OWNER, status: 'ACTIVE' as const } } } } },
+    };
+    const fields = { id: true, provider: true, providerCheckoutId: true, status: true } as const;
+    const request = await this.prisma.registrationRefundRequest.findFirst({
+      where: authorized,
+      select: {
+        organizationId: true, status: true, preparedAmountCents: true, sandboxPaymentId: true,
+        preparedCheckout: { select: fields }, preparedOrderCheckout: { select: fields },
+      },
+    });
+    if (!request) throw new NotFoundException('Pedido não encontrado.');
+    const checkout = request.preparedCheckout ?? request.preparedOrderCheckout;
+    if (request.status !== 'APPROVED' || !request.preparedAmountCents ||
+        checkout?.provider !== 'ASAAS' || checkout?.status !== 'PAID' || !checkout?.providerCheckoutId) {
+      throw new ConflictException('O pedido precisa de preparação e de um checkout Asaas pago e identificado.');
+    }
+    const result = { id: requestId, processingStatus: 'SANDBOX_PAYMENT_IDENTIFIED' as const, moneyReturned: false };
+    if (request.sandboxPaymentId) return result;
+    const organizationId = request.organizationId;
+    const accountOrg = process.env.ASAAS_REFUND_SANDBOX_ORGANIZATION_ID;
+    const token = process.env.ASAAS_REFUND_SANDBOX_TOKEN;
+    if (accountOrg !== organizationId || !token?.trim()) throw new ServiceUnavailableException('Conta de homologação indisponível para esta organização.');
+    let paymentId: string;
+    try {
+      paymentId = await lookupSandboxRefundPayment(
+        { organizationId, eventId, providerCheckoutId: checkout.providerCheckoutId },
+        { organizationId: accountOrg, token },
+      );
+    } catch (error) {
+      // The adapter owns the transport and emits only these diagnostic categories.
+      const code = error instanceof Error ? error.cause : undefined;
+      const cause = typeof code === 'string' && /^(TRANSPORT|INVALID_JSON|HTTP_[1-5][0-9]{2})$/u.test(code)
+        ? code : 'UNVERIFIED_PAYMENT';
+      throw new ServiceUnavailableException('Não foi possível identificar a cobrança na homologação.', { cause });
+    }
+    const source = { id: checkout.id, provider: 'ASAAS', status: 'PAID' as const, providerCheckoutId: checkout.providerCheckoutId };
+    const scope = {
+      ...authorized, organizationId, status: 'APPROVED' as const, preparedAmountCents: request.preparedAmountCents,
+      ...(request.preparedCheckout ? { preparedCheckout: source } : { preparedOrderCheckout: source }),
+    };
+    return this.prisma.$transaction(async tx => {
+      const saved = await tx.registrationRefundRequest.updateMany({
+        where: { ...scope, sandboxPaymentId: null }, data: { sandboxPaymentId: paymentId },
+      });
+      if (!saved.count) {
+        if (await tx.registrationRefundRequest.findFirst({ where: { ...scope, sandboxPaymentId: paymentId }, select: { id: true } })) return result;
+        throw new ConflictException('O pedido ou a referência mudou durante a consulta.');
+      }
+      await tx.auditLog.create({ data: { organizationId, eventId, actorUserId: userId, entityId: requestId,
+        entityType: 'RegistrationRefundRequest', action: 'refund.sandbox_payment_identified',
+        metadata: { amountCents: request.preparedAmountCents },
+      } });
+      return result;
+    });
+  }
+
+  async processSandboxRefund(userId: string, eventId: string, requestId: string) {
+    const fields = { providerCheckoutId: true, provider: true, amountCents: true, status: true, paidAt: true } as const;
+    const where = { id: requestId, eventId, reservation: { event: { organization: {
+      memberships: { some: { userId, role: MembershipRole.OWNER, status: 'ACTIVE' as const } },
+    } } } };
+    const select = { organizationId: true, status: true, preparedAmountCents: true, sandboxPaymentId: true,
+      preparedCheckout: { select: fields }, preparedOrderCheckout: { select: fields } } as const;
+    const initial = await this.prisma.registrationRefundRequest.findFirst({
+      where, select: { ...select, sandboxOperation: { select: { status: true, attempts: true, organizationId: true, eventId: true, paymentId: true, amountCents: true, reconciledAt: true } } },
+    });
+    if (!initial) throw new NotFoundException('Pedido não encontrado.');
+    const { sandboxOperation, ...request } = initial;
+    // A duplicate already in flight before rejection is not an explicit retry.
+    const retryRequested = sandboxOperation?.status === 'FAILED' && sandboxOperation.attempts === 1;
+    const { organizationId } = request;
+    const token = process.env.ASAAS_REFUND_SANDBOX_TOKEN?.trim();
+    if (!token || process.env.ASAAS_REFUND_SANDBOX_ORGANIZATION_ID !== organizationId ||
+        process.env.ASAAS_REFUND_SANDBOX_EXECUTION_ORGANIZATION_ID !== organizationId) {
+      throw new ServiceUnavailableException('Processamento de homologação desabilitado.');
+    }
+    const checkout = request.preparedCheckout ?? request.preparedOrderCheckout;
+    if (request.status !== 'APPROVED' || !request.sandboxPaymentId || !request.preparedAmountCents ||
+        !checkout?.providerCheckoutId || !checkout.paidAt || checkout.provider !== 'ASAAS' || checkout.status !== 'PAID' ||
+        (request.preparedCheckout && request.preparedOrderCheckout)) {
+      throw new ConflictException('A execução exige uma cobrança paga e um pedido aprovado e preparado.');
+    }
+    const op = { requestId, paymentId: request.sandboxPaymentId, checkoutId: checkout.providerCheckoutId,
+      amountCents: request.preparedAmountCents, checkoutCents: checkout.amountCents };
+    if (sandboxOperation?.status === 'RECONCILED') {
+      if (sandboxOperation.organizationId !== organizationId || sandboxOperation.eventId !== eventId ||
+          sandboxOperation.paymentId !== op.paymentId || sandboxOperation.amountCents !== op.amountCents ||
+          !sandboxOperation.reconciledAt) throw new ConflictException('Operação divergente do pedido preparado.');
+      return { requestId, environment: 'SANDBOX', processingStatus: 'RECONCILED', amountCents: op.amountCents,
+        sandboxRefundConfirmed: true, moneyReturned: false };
+    }
+    const observed = inspectSandboxPayment(op, await readSandboxPayment(op.paymentId, token));
+    const claim = await this.prisma.$transaction(async tx => {
+      const owner = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "OrganizationMembership" WHERE "userId" = ${userId} AND "organizationId" = ${organizationId}
+        AND role = 'OWNER' AND status = 'ACTIVE' FOR SHARE`;
+      if (!owner.length) throw new NotFoundException('Pedido não encontrado.');
+      // Lock the refund request, not just the operation insert: concurrent owners
+      // must serialize while claims and prepared payment references are rechecked.
+      // Never turn a conflicted claim into another provider POST after a timeout.
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "RegistrationRefundRequest"
+        WHERE id = ${requestId} AND "eventId" = ${eventId} AND "organizationId" = ${organizationId} FOR UPDATE`;
+      if (!locked.length) throw new NotFoundException('Pedido não encontrado.');
+      const current = await tx.registrationRefundRequest.findFirst({ where, select });
+      if (!current || JSON.stringify(current) !== JSON.stringify(request)) throw new ConflictException('O pedido mudou.');
+      // A first, definitively rejected HTTP 400/401/403 can be retried ONCE
+      // by an authorized OWNER who explicitly calls the processing endpoint.
+      // Ambiguous transport errors remain PROCESSING: never retry a possible
+      // successful provider POST merely because a later GET sees no refund.
+      // Match the immutable tenant/payment/amount and cap total provider POSTs at 2.
+      const inserted = await tx.$executeRaw`
+        INSERT INTO "SandboxRefundOperation" ("requestId","organizationId","eventId","paymentId","amountCents","attempts")
+        VALUES (${requestId},${organizationId},${eventId},${op.paymentId},${op.amountCents},${observed.matched ? 0 : 1})
+        ON CONFLICT ("requestId") DO UPDATE SET
+          status = 'PROCESSING',
+          attempts = "SandboxRefundOperation".attempts + 1,
+          "nextCheckAt" = now()
+        WHERE "SandboxRefundOperation".status = 'FAILED'
+          AND "SandboxRefundOperation".attempts = 1
+          AND "SandboxRefundOperation"."organizationId" = ${organizationId}
+          AND "SandboxRefundOperation"."eventId" = ${eventId}
+          AND "SandboxRefundOperation"."paymentId" = ${op.paymentId}
+          AND "SandboxRefundOperation"."amountCents" = ${op.amountCents}
+          AND ${retryRequested && !observed.matched && observed.eligible}`;
+      if (inserted && !observed.matched && !observed.eligible) throw new ConflictException('Cobrança indisponível para nova operação.');
+      if (inserted && !observed.matched) {
+        await tx.auditLog.create({ data: { organizationId, eventId, actorUserId: userId,
+          action: 'refund.sandbox_claimed', entityType: 'RegistrationRefundRequest', entityId: requestId,
+          metadata: { attempt: retryRequested ? 2 : 1, amountCents: op.amountCents, origin: 'OWNER', status: 'PROCESSING' } } });
+      }
+      return inserted === 1 && !observed.matched;
+    });
+    const status = claim ? await submitSandboxRefund(op, token) : observed.status;
+    const saved = await this.saveSandboxStatus(organizationId, eventId, requestId, op.paymentId, op.amountCents, status, 'OWNER', userId);
+    return { requestId, environment: 'SANDBOX', processingStatus: saved.status, amountCents: op.amountCents,
+      sandboxRefundConfirmed: saved.status === 'RECONCILED', moneyReturned: false };
+  }
+
+  private async saveSandboxStatus(organizationId: string, eventId: string, requestId: string,
+    paymentId: string, amountCents: number, status: string, origin: 'OWNER' | 'WEBHOOK' | 'WORKER', actorUserId?: string) {
+    return this.prisma.$transaction(async tx => {
+      const [previous] = await tx.$queryRaw<{ status: string }[]>`
+        SELECT status FROM "SandboxRefundOperation"
+        WHERE "requestId" = ${requestId} AND "organizationId" = ${organizationId} AND "eventId" = ${eventId}
+          AND "amountCents" = ${amountCents} AND "paymentId" = ${paymentId} FOR UPDATE`;
+      if (!previous) throw new ConflictException('Operação divergente do pedido preparado.');
+      if (previous.status === status || previous.status === 'RECONCILED' ||
+          (previous.status === 'FAILED' && status !== 'RECONCILED')) return previous;
+      await tx.$executeRaw`UPDATE "SandboxRefundOperation" SET status = ${status},
+        "reconciledAt" = CASE WHEN ${status} = 'RECONCILED' THEN COALESCE("reconciledAt", now()) ELSE "reconciledAt" END
+        WHERE "requestId" = ${requestId}`;
+      await tx.auditLog.create({ data: { organizationId, eventId, actorUserId, entityId: requestId,
+        entityType: 'RegistrationRefundRequest', action: 'refund.sandbox_status',
+        metadata: { origin, previous: previous.status, status, amountCents } } });
+      return { status };
+    });
+  }
+
+  async reconcileSandboxWebhook(header: string | undefined, input: unknown) {
+    const secret = process.env.ASAAS_REFUND_SANDBOX_WEBHOOK_TOKEN;
+    const org = process.env.ASAAS_REFUND_SANDBOX_ORGANIZATION_ID;
+    const token = process.env.ASAAS_REFUND_SANDBOX_TOKEN;
+    if (!secret?.trim() || !org || !token?.trim() || org !== process.env.ASAAS_REFUND_SANDBOX_EXECUTION_ORGANIZATION_ID) {
+      throw new ServiceUnavailableException('Conciliação sandbox desabilitada.');
+    }
+    const digest = (value: string) => createHash('sha256').update(value).digest();
+    if (typeof header !== 'string' || !timingSafeEqual(digest(header), digest(secret))) throw new UnauthorizedException();
+    const payload = input as { event?: unknown; payment?: { id?: unknown } } | null;
+    if (typeof payload?.event !== 'string') throw new BadRequestException('Evento inválido.');
+    if (!['PAYMENT_REFUNDED', 'PAYMENT_PARTIALLY_REFUNDED', 'PAYMENT_REFUND_IN_PROGRESS', 'PAYMENT_REFUND_DENIED'].includes(payload.event)) return;
+    const paymentId = payload.payment?.id;
+    if (typeof paymentId !== 'string' || !/^pay_[a-zA-Z0-9_-]{1,196}$/.test(paymentId)) {
+      throw new BadRequestException('Referência de cobrança inválida.');
+    }
+    await this.reconcileSandboxPayment(org, paymentId, token, 'WEBHOOK');
+  }
+
+  private async reconcileSandboxPayment(org: string, paymentId: string, token: string, origin: 'WEBHOOK' | 'WORKER') {
+    const rows = await this.prisma.$queryRaw<Array<{ requestId: string; eventId: string; amountCents: number;
+      checkoutId: string; checkoutCents: number }>>`
+      SELECT op."requestId", op."eventId", op."amountCents",
+        COALESCE(c."providerCheckoutId", g."providerCheckoutId") AS "checkoutId",
+        COALESCE(c."amountCents", g."amountCents") AS "checkoutCents"
+      FROM "SandboxRefundOperation" op JOIN "RegistrationRefundRequest" r ON r.id = op."requestId"
+        AND r."organizationId" = op."organizationId" AND r."eventId" = op."eventId"
+        AND r."sandboxPaymentId" = op."paymentId" AND r."preparedAmountCents" = op."amountCents"
+      LEFT JOIN "EventRegistrationCheckout" c ON c.id = r."preparedCheckoutId"
+        AND c."organizationId" = op."organizationId" AND c."eventId" = op."eventId"
+      LEFT JOIN "EventRegistrationOrderCheckout" g ON g.id = r."preparedOrderCheckoutId"
+        AND g."organizationId" = op."organizationId" AND g."eventId" = op."eventId"
+      WHERE op."organizationId" = ${org} AND op."paymentId" = ${paymentId} AND op.status <> 'RECONCILED'
+        AND ((c.id IS NULL) <> (g.id IS NULL))`;
+    if (!rows.length) return;
+    const payment = await readSandboxPayment(paymentId, token);
+    let divergence: ConflictException | undefined;
+    for (const row of rows) {
+      let observed;
+      try { observed = inspectSandboxPayment({ ...row, paymentId }, payment); }
+      catch (error) {
+        if (!(error instanceof ConflictException)) throw error;
+        divergence = error;
+        continue;
+      }
+      if (observed.matched) await this.saveSandboxStatus(org, row.eventId, row.requestId, paymentId, row.amountCents, observed.status, origin);
+    }
+    if (divergence) throw divergence;
+  }
+
+  // Simulation requires an explicit opt-in and writes only a local receipt.
+  async mockRefund(userId: string, eventId: string, requestId: string, command: 'ISSUE' | 'RECONCILE', now = new Date()) {
+    const org = simulationOrganization();
+    if (!org) throw new NotFoundException('Simulação indisponível.');
+    return this.prisma.$transaction(async tx => {
+      // Serialize every command for this approved request, including a retry after a lost response.
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT r."id" FROM "RegistrationRefundRequest" r
+        JOIN "OrganizationMembership" m ON m."organizationId" = r."organizationId"
+        WHERE r."id" = ${requestId} AND r."eventId" = ${eventId} AND r."organizationId" = ${org}
+          AND m."userId" = ${userId} AND m."role" = 'OWNER' AND m."status" = 'ACTIVE'
+        FOR UPDATE OF r FOR SHARE OF m
+      `;
+      if (!locked.length) throw new NotFoundException('Pedido não encontrado.');
+      const request = await tx.registrationRefundRequest.findUniqueOrThrow({
+        where: { id: requestId }, select: {
+          status: true, preparedAmountCents: true, sandboxPaymentId: true, mockReceipt: true,
+          preparedCheckout: { select: { status: true } }, preparedOrderCheckout: { select: { status: true } },
+        },
+      });
+      const payment = request.preparedCheckout ?? request.preparedOrderCheckout;
+      const amountCents = request.preparedAmountCents;
+      const paymentId = request.sandboxPaymentId;
+      if (request.status !== 'APPROVED' || !amountCents || !paymentId || payment?.status !== 'PAID') {
+        throw new ConflictException('A simulação exige valor preparado e cobrança paga identificada.');
+      }
+      let receipt = request.mockReceipt;
+      let action: string | undefined;
+      if (receipt && (receipt.paymentId !== paymentId || receipt.amountCents !== amountCents)) {
+        throw new ConflictException('O comprovante simulado diverge do pedido.');
+      }
+      if (command === 'ISSUE' && !receipt) {
+        receipt = await tx.mockRefundReceipt.create({ data: { requestId, paymentId, amountCents } });
+        action = 'refund.mock_issued';
+      }
+      if (!receipt) throw new ConflictException('O pedido ainda não possui comprovante simulado.');
+      if (command === 'RECONCILE' && !receipt.reconciledAt) {
+        receipt = await tx.mockRefundReceipt.update({
+          where: { requestId }, data: { reconciledAt: now },
+        });
+        action = 'refund.mock_reconciled';
+      }
+      if (action) await tx.auditLog.create({ data: {
+        organizationId: org, eventId, actorUserId: userId, action,
+        entityType: 'RegistrationRefundRequest', entityId: requestId, metadata: { amountCents, simulated: true },
+      } });
+      return { id: requestId, amountCents, simulated: true, moneyReturned: false,
+        mockRefundStatus: receipt.reconciledAt ? 'RECONCILED' : 'ISSUED' };
+    });
+  }
+
+  async decide(userId: string, eventId: string, requestId: string, input: unknown, now = new Date()) {
+    const event = await this.organizerEvent(userId, eventId);
+    const decision = this.decisionOf(input);
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "RegistrationRefundRequest"
+        WHERE "id" = ${requestId} AND "eventId" = ${event.id} AND "organizationId" = ${event.organizationId!}
+        FOR UPDATE
+      `;
+      if (!rows[0]) throw new NotFoundException('Pedido não encontrado.');
+      const current = await tx.registrationRefundRequest.findFirst({
+        where: { id: requestId, eventId: event.id, organizationId: event.organizationId! },
+        select: { id: true, status: true, reservationId: true, reservation: { select: { protocol: true, status: true, finalPriceCents: true, checkout: { select: { status: true } } } } },
+      });
+      if (!current) throw new NotFoundException('Pedido não encontrado.');
+      if (current.status !== RegistrationRefundRequestStatus.REQUESTED) {
+        throw new ConflictException('Este pedido já foi analisado.');
+      }
+      // A decision must not approve a refund for a reservation whose payment
+      // has been reversed or whose registration is no longer confirmed.
+      // This is checked under the request row lock; gateway settlement remains
+      // a separate, idempotent operation and is never inferred from approval.
+      if (decision.approve && (
+        current.reservation.status !== RegistrationReservationStatus.CONFIRMED ||
+        current.reservation.finalPriceCents <= 0 ||
+        (current.reservation.checkout?.status !== RegistrationCheckoutStatus.PAID
+          && !(await this.groupedPaid(tx, { id: current.reservationId, eventId: event.id, organizationId: event.organizationId! })))
+      )) {
+        throw new ConflictException('A inscrição não possui pagamento confirmado para aprovar o reembolso.');
+      }
+      const status = decision.approve ? RegistrationRefundRequestStatus.APPROVED : RegistrationRefundRequestStatus.REJECTED;
+      const updated = await tx.registrationRefundRequest.update({
+        where: { id: current.id },
+        data: { status, decisionNote: decision.note, decidedByUserId: userId, decidedAt: now },
+      });
+      await tx.auditLog.create({
+        data: {
+          organizationId: event.organizationId!,
+          eventId: event.id,
+          actorUserId: userId,
+          action: decision.approve ? 'refund.approved' : 'refund.rejected',
+          entityType: 'RegistrationRefundRequest',
+          entityId: updated.id,
+          metadata: { status, reservationId: current.reservationId } as Prisma.InputJsonObject,
+        },
+      });
+      return {
+        id: updated.id,
+        protocol: current.reservation.protocol,
+        status: updated.status,
+        statusLabel: REFUND_REQUEST_LABEL[updated.status],
+        decisionNote: updated.decisionNote,
+        registrationStatus: current.reservation.status,
+        checkoutStatus: current.reservation.checkout?.status ?? null,
+      };
+    });
+  }
+
+  private decisionOf(input: unknown) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) policyError(new RegistrationRefundPolicyError('Informe a análise do pedido.'));
+    const raw = input as { decision?: unknown; note?: unknown };
+    if (raw.decision !== 'APPROVE' && raw.decision !== 'REJECT') policyError(new RegistrationRefundPolicyError('Escolha aprovar ou recusar o pedido.'));
+    let note: string;
+    try { note = normalizeRefundText(raw.note, 'A justificativa'); }
+    catch (error) { policyError(error); }
+    return { approve: raw.decision === 'APPROVE', note };
+  }
+
+  private async createRequest(
+    scope: { id: string; eventId: string; organizationId: string; protocol: string },
+    input: unknown,
+    userId: string | null,
+    now: Date,
+  ) {
+    let reason: string;
+    try { reason = normalizeRefundText(input && typeof input === 'object' ? (input as { reason?: unknown }).reason : undefined, 'O motivo'); }
+    catch (error) { policyError(error); }
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT "id" FROM "EventRegistrationReservation"
+        WHERE "id" = ${scope.id} AND "eventId" = ${scope.eventId} AND "organizationId" = ${scope.organizationId}
+        FOR UPDATE
+      `;
+      const reservation = await tx.eventRegistrationReservation.findFirst({
+        where: { id: scope.id, eventId: scope.eventId, organizationId: scope.organizationId },
+        select: {
+          id: true,
+          protocol: true,
+          status: true,
+          finalPriceCents: true,
+          checkout: { select: { status: true } },
+          refundAcceptance: true,
+          refundRequest: { select: { id: true, status: true, reason: true, decisionNote: true, createdAt: true, decidedAt: true } },
+          event: { select: { timeZone: true } },
+        },
+      });
+      if (!reservation) throw new NotFoundException('Inscrição não encontrada.');
+      if (reservation.refundRequest) return this.requestPayload(reservation.protocol, reservation.refundRequest);
+      const paid = reservation.status === RegistrationReservationStatus.CONFIRMED
+        && reservation.finalPriceCents > 0
+        && (reservation.checkout?.status === RegistrationCheckoutStatus.PAID
+          || await this.groupedPaid(tx, scope));
+      if (!paid) throw new ConflictException('Só uma inscrição paga pode solicitar reembolso.');
+      const eligibility = this.acceptedEligibility(reservation.refundAcceptance, reservation.event.timeZone, now);
+      if (eligibility.eligible === null) throw new ConflictException(eligibility.message);
+      if (!eligibility.eligible) throw new ConflictException(eligibility.message);
+      try {
+        const created = await tx.registrationRefundRequest.create({
+          data: {
+            reservationId: reservation.id,
+            eventId: scope.eventId,
+            organizationId: scope.organizationId,
+            reason,
+            requestedByUserId: userId,
+          },
+        });
+        await tx.auditLog.create({
+          data: {
+            organizationId: scope.organizationId,
+            eventId: scope.eventId,
+            actorUserId: userId,
+            action: 'refund.requested',
+            entityType: 'RegistrationRefundRequest',
+            entityId: created.id,
+            metadata: { reservationId: reservation.id } as Prisma.InputJsonObject,
+          },
+        });
+        return this.requestPayload(reservation.protocol, created);
+      } catch (error) {
+        if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
+        const raced = await tx.registrationRefundRequest.findUnique({ where: { reservationId: reservation.id } });
+        if (!raced) throw error;
+        return this.requestPayload(reservation.protocol, raced);
+      }
+    });
+  }
+
+  private async reservationView(
+    scope: { id: string; eventId: string; organizationId: string; protocol: string },
+    now: Date,
+  ) {
+    const reservation = await this.prisma.eventRegistrationReservation.findFirst({
+      where: { id: scope.id, eventId: scope.eventId, organizationId: scope.organizationId },
+      select: {
+        protocol: true,
+        status: true,
+        finalPriceCents: true,
+        checkout: { select: { status: true } },
+        refundAcceptance: true,
+        refundRequest: { select: { id: true, status: true, reason: true, decisionNote: true, createdAt: true, decidedAt: true } },
+        event: { select: { startDate: true, timeZone: true, refundPolicy: { select: { window: true, version: true } } } },
+      },
+    });
+    if (!reservation) throw new NotFoundException('Inscrição não encontrada.');
+    const current = describeRefundPolicy({
+      window: reservation.event.refundPolicy?.window ?? null,
+      startDate: reservation.event.startDate,
+      timeZone: reservation.event.timeZone,
+      now,
+    });
+    const accepted = reservation.refundAcceptance
+      ? this.acceptedEligibility(reservation.refundAcceptance, reservation.event.timeZone, now)
+      : null;
+    const paid = reservation.status === RegistrationReservationStatus.CONFIRMED
+      && reservation.finalPriceCents > 0
+      && (reservation.checkout?.status === RegistrationCheckoutStatus.PAID
+        || await this.groupedPaid(this.prisma, scope));
+    return {
+      protocol: reservation.protocol,
+      paid,
+      current,
+      accepted: accepted ? {
+        ...accepted,
+        version: reservation.refundAcceptance!.version,
+        acceptedAt: reservation.refundAcceptance!.acceptedAt.toISOString(),
+      } : null,
+      request: reservation.refundRequest ? this.requestPayload(reservation.protocol, reservation.refundRequest) : null,
+    };
+  }
+
+  private acceptedEligibility(
+    acceptance: { window: RefundWindow; deadlineAt: Date | null; pendingCode: string | null } | null,
+    timeZone: string | null,
+    now: Date,
+  ): RefundEligibility {
+    if (!acceptance) {
+      return {
+        window: null,
+        published: false,
+        eligible: null,
+        pending: 'UNRECORDED',
+        deadline: null,
+        message: 'A regra aceita nesta compra não foi registrada.',
+      };
+    }
+    return describeAcceptedRefund({
+      window: acceptance.window,
+      deadlineAt: acceptance.deadlineAt,
+      pendingCode: acceptance.pendingCode,
+      now,
+      timeZone,
+    });
+  }
+
+  private requestPayload(
+    protocol: string,
+    request: { id: string; status: RegistrationRefundRequestStatus; reason: string; decisionNote: string | null; createdAt: Date; decidedAt: Date | null },
+  ) {
+    return {
+      id: request.id,
+      protocol,
+      status: request.status,
+      statusLabel: REFUND_REQUEST_LABEL[request.status],
+      reason: request.reason,
+      decisionNote: request.decisionNote,
+      createdAt: request.createdAt.toISOString(),
+      decidedAt: request.decidedAt?.toISOString() ?? null,
+      moneyReturned: false,
+    };
+  }
+
+  private async livePolicy(event: { id: string; organizationId: string | null; startDate: Date | null; timeZone: string | null }, now: Date) {
+    const policy = await this.prisma.eventRefundPolicy.findUnique({
+      where: { eventId_organizationId: { eventId: event.id, organizationId: event.organizationId! } },
+      select: { window: true, version: true },
+    });
+    return {
+      ...describeRefundPolicy({ window: policy?.window ?? null, startDate: event.startDate, timeZone: event.timeZone, now }),
+      version: policy?.version ?? null,
+      startDate: event.startDate?.toISOString() ?? null,
+      timeZone: event.timeZone,
+    };
+  }
+
+  private async publishedEvent(slugValue: string) {
+    const event = await this.prisma.event.findUnique({
+      where: { slug: slugValue.trim().toLowerCase() },
+      select: { id: true, organizationId: true, status: true, startDate: true, timeZone: true },
+    });
+    if (!event?.organizationId || event.status !== EventStatus.PUBLISHED) throw new NotFoundException('Evento não encontrado.');
+    return event;
+  }
+
+  private async organizerEvent(userId: string, eventId: string) {
+    const event = await this.prisma.event.findUnique({
+      where: { id: eventId },
+      select: { id: true, organizationId: true, startDate: true, timeZone: true, status: true },
+    });
+    if (!event?.organizationId) throw new NotFoundException('Evento não encontrado.');
+    const membership = await this.authorization.requireRole(userId, event.organizationId, ORGANIZER_ROLES);
+    return { ...event, organizerRole: membership.role };
+  }
+
+  private async sessionReservation(slug: string, authorization: string | undefined) {
+    let token: string;
+    try { token = normalizeParticipantToken(authorization); }
+    catch { throw new UnauthorizedException('Sessão inválida ou expirada.'); }
+    const session = await this.prisma.participantAccessSession.findFirst({
+      where: {
+        tokenHash: participantHash(token),
+        revokedAt: null,
+        expiresAt: { gt: new Date() },
+        reservation: { event: { slug: slug.trim().toLowerCase(), status: REFUND_EVENT_STATUS } },
+      },
+      select: { reservationId: true, eventId: true, organizationId: true, reservation: { select: { protocol: true } } },
+    });
+    if (!session) throw new UnauthorizedException('Sessão inválida ou expirada.');
+    return { id: session.reservationId, eventId: session.eventId, organizationId: session.organizationId, protocol: session.reservation.protocol };
+  }
+}
+
+
+===== apps/api/src/registration-refund.controller.ts | blob 11c190efd947b7107b93ba0c23a329b5501a10e1 =====
+import { Body, Controller, Get, Headers, HttpCode, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { AuthGuard, AuthenticatedRequest } from './auth.guard';
+import { RegistrationRefundService } from './registration-refund.service';
+
+@Controller('public')
+export class RegistrationRefundPublicController {
+  constructor(private readonly refunds: RegistrationRefundService) {}
+
+  @Post('integrations/asaas/sandbox/refunds/webhook')
+  @HttpCode(200)
+  async sandboxWebhook(@Headers('asaas-access-token') token: string | undefined, @Body() body: unknown) {
+    await this.refunds.reconcileSandboxWebhook(token, body);
+    return { received: true };
+  }
+
+  @Get('events/:slug/refund-policy')
+  policy(@Param('slug') slug: string) {
+    return this.refunds.publicPolicy(slug);
+  }
+}
+
+@Controller('public/events/:slug/participant/refund')
+export class RegistrationRefundParticipantController {
+  constructor(private readonly refunds: RegistrationRefundService) {}
+
+  @Get()
+  view(@Param('slug') slug: string, @Headers('authorization') authorization?: string) {
+    return this.refunds.participantView(slug, authorization);
+  }
+
+  @Post('requests')
+  request(
+    @Param('slug') slug: string,
+    @Headers('authorization') authorization: string | undefined,
+    @Body() input: unknown,
+  ) {
+    return this.refunds.requestFromSession(slug, authorization, input);
+  }
+}
+
+@UseGuards(AuthGuard)
+@Controller('participant/events/:slug/refund')
+export class RegistrationRefundAccountController {
+  constructor(private readonly refunds: RegistrationRefundService) {}
+
+  @Get()
+  view(@Req() request: AuthenticatedRequest, @Param('slug') slug: string) {
+    return this.refunds.accountView(request.user!.id, slug);
+  }
+
+  @Post('requests')
+  request(@Req() request: AuthenticatedRequest, @Param('slug') slug: string, @Body() input: unknown) {
+    return this.refunds.requestFromAccount(request.user!.id, slug, input);
+  }
+}
+
+@UseGuards(AuthGuard)
+@Controller('events/:eventId/refunds')
+export class RegistrationRefundOrganizerController {
+  constructor(private readonly refunds: RegistrationRefundService) {}
+
+  @Get('policy')
+  policy(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string) {
+    return this.refunds.organizerPolicy(request.user!.id, eventId);
+  }
+
+  @Post('policy')
+  savePolicy(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string, @Body() input: unknown) {
+    return this.refunds.savePolicy(request.user!.id, eventId, input);
+  }
+
+  @Get('requests')
+  requests(
+    @Req() request: AuthenticatedRequest,
+    @Param('eventId') eventId: string,
+    @Query('status') status?: string,
+    @Query('cursor') cursor?: string,
+  ) {
+    return this.refunds.listRequests(request.user!.id, eventId, { status, cursor });
+  }
+
+  @Post('requests/:requestId/preparation')
+  prepare(
+    @Req() request: AuthenticatedRequest, @Param('eventId') eventId: string,
+    @Param('requestId') requestId: string, @Body() input: unknown,
+  ) {
+    return this.refunds.prepare(request.user!.id, eventId, requestId, input);
+  }
+
+  @Post('requests/:requestId/sandbox-payment-reference')
+  resolveSandboxPayment(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string, @Param('requestId') requestId: string) {
+    return this.refunds.resolveSandboxPayment(request.user!.id, eventId, requestId);
+  }
+
+  @Post('requests/:requestId/sandbox-processing')
+  processSandbox(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string, @Param('requestId') requestId: string) {
+    return this.refunds.processSandboxRefund(request.user!.id, eventId, requestId);
+  }
+
+  @Post('requests/:requestId/mock-refund')
+  simulate(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string, @Param('requestId') requestId: string) {
+    return this.refunds.mockRefund(request.user!.id, eventId, requestId, 'ISSUE');
+  }
+
+  @Post('requests/:requestId/mock-reconciliation')
+  reconcile(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string, @Param('requestId') requestId: string) {
+    return this.refunds.mockRefund(request.user!.id, eventId, requestId, 'RECONCILE');
+  }
+
+  @Post('requests/:requestId/decision')
+  decide(
+    @Req() request: AuthenticatedRequest,
+    @Param('eventId') eventId: string,
+    @Param('requestId') requestId: string,
+    @Body() input: unknown,
+  ) {
+    return this.refunds.decide(request.user!.id, eventId, requestId, input);
+  }
+}
+
+
+===== apps/api/src/registration-refund-policy.ts | blob d4902bcacd435cb503e65f2ba04c210729ed47ec =====
+export const REFUND_WINDOWS = ['NONE', 'DAYS_30', 'DAYS_7', 'DAYS_1', 'ANYTIME'] as const;
+export type RefundWindow = (typeof REFUND_WINDOWS)[number];
+
+export const REFUND_WINDOW_LABEL: Record<RefundWindow, string> = {
+  NONE: 'Em nenhum momento',
+  DAYS_30: 'Até 30 dias antes do início',
+  DAYS_7: 'Até 7 dias antes do início',
+  DAYS_1: 'Até 1 dia antes do início',
+  ANYTIME: 'A qualquer momento',
+};
+
+export const REFUND_REQUEST_LABEL = {
+  REQUESTED: 'Em análise',
+  APPROVED: 'Aprovado, aguardando processamento',
+  REJECTED: 'Recusado',
+} as const;
+
+export const REFUND_PAGE_SIZE = 20;
+
+export const CHECKOUT_REQUIRES_REFUND_POLICY = 'A organização ainda não publicou a regra de reembolso. O pagamento não começa sem essa regra.';
+
+export type RefundRequestStatus = keyof typeof REFUND_REQUEST_LABEL;
+export type RefundPending = 'POLICY' | 'START_DATE' | 'TIME_ZONE' | 'UNRECORDED';
+
+export class RegistrationRefundPolicyError extends Error {}
+
+export type RefundEligibility = {
+  window: RefundWindow | null;
+  published: boolean;
+  eligible: boolean | null;
+  pending: RefundPending | null;
+  deadline: string | null;
+  message: string;
+};
+
+const DAY_WINDOWS: Record<string, number> = { DAYS_30: 30, DAYS_7: 7, DAYS_1: 1 };
+
+export function checkoutRefundBlock(published: boolean): string | null {
+  return published ? null : CHECKOUT_REQUIRES_REFUND_POLICY;
+}
+
+export function normalizeRefundListQuery(input: { status?: unknown; cursor?: unknown }): {
+  status: RefundRequestStatus | null;
+  cursor: string | null;
+} {
+  const rawStatus = input.status;
+  let status: RefundRequestStatus | null = null;
+  if (rawStatus !== undefined && rawStatus !== null && rawStatus !== '') {
+    if (typeof rawStatus !== 'string' || !(rawStatus in REFUND_REQUEST_LABEL)) {
+      throw new RegistrationRefundPolicyError('Escolha uma situação de reembolso válida.');
+    }
+    status = rawStatus as RefundRequestStatus;
+  }
+  const rawCursor = input.cursor;
+  let cursor: string | null = null;
+  if (rawCursor !== undefined && rawCursor !== null && rawCursor !== '') {
+    if (typeof rawCursor !== 'string' || !/^[A-Za-z0-9]{8,40}$/u.test(rawCursor)) {
+      throw new RegistrationRefundPolicyError('A página de reembolsos é inválida.');
+    }
+    cursor = rawCursor;
+  }
+  return { status, cursor };
+}
+
+export function normalizeRefundWindow(value: unknown): RefundWindow {
+  if (typeof value !== 'string' || !(REFUND_WINDOWS as readonly string[]).includes(value)) {
+    throw new RegistrationRefundPolicyError('Escolha uma janela de reembolso.');
+  }
+  return value as RefundWindow;
+}
+
+export function normalizeRefundText(value: unknown, label: string): string {
+  if (typeof value !== 'string') throw new RegistrationRefundPolicyError(`Informe ${label}.`);
+  const text = value.trim().replace(/\s+/gu, ' ');
+  if (text.length < 10 || text.length > 500) {
+    throw new RegistrationRefundPolicyError(`${label} precisa ter entre 10 e 500 caracteres.`);
+  }
+  return text;
+}
+
+export function describeRefundPolicy(input: {
+  window: RefundWindow | null;
+  startDate: Date | null;
+  timeZone: string | null;
+  now: Date;
+}): RefundEligibility {
+  if (!input.window) {
+    return {
+      window: null,
+      published: false,
+      eligible: null,
+      pending: 'POLICY',
+      deadline: null,
+      message: 'A organização ainda não publicou a regra de reembolso.',
+    };
+  }
+  if (input.window === 'NONE') {
+    return {
+      window: input.window,
+      published: true,
+      eligible: false,
+      pending: null,
+      deadline: null,
+      message: 'Este evento não oferece reembolso em nenhum momento.',
+    };
+  }
+  if (input.window === 'ANYTIME') {
+    return {
+      window: input.window,
+      published: true,
+      eligible: true,
+      pending: null,
+      deadline: null,
+      message: 'O reembolso pode ser solicitado a qualquer momento depois do pagamento.',
+    };
+  }
+  const days = DAY_WINDOWS[input.window];
+  if (!input.startDate) {
+    return {
+      window: input.window,
+      published: true,
+      eligible: null,
+      pending: 'START_DATE',
+      deadline: null,
+      message: 'A data de início do evento ainda não foi definida. A elegibilidade do reembolso não pode ser calculada.',
+    };
+  }
+  if (!validTimeZone(input.timeZone)) {
+    return {
+      window: input.window,
+      published: true,
+      eligible: null,
+      pending: 'TIME_ZONE',
+      deadline: null,
+      message: 'O fuso horário do evento ainda não foi definido. A elegibilidade do reembolso não pode ser calculada.',
+    };
+  }
+  const deadline = subtractCalendarDays(input.startDate, days, input.timeZone!);
+  const eligible = input.now.getTime() <= deadline.getTime();
+  const when = new Intl.DateTimeFormat('pt-BR', {
+    timeZone: input.timeZone!,
+    dateStyle: 'short',
+    timeStyle: 'short',
+  }).format(deadline);
+  return {
+    window: input.window,
+    published: true,
+    eligible,
+    pending: null,
+    deadline: deadline.toISOString(),
+    message: eligible
+      ? `O reembolso pode ser solicitado até ${when} (${input.timeZone}), ${days} dia(s) antes do início.`
+      : `O prazo de reembolso terminou em ${when} (${input.timeZone}).`,
+  };
+}
+
+export function describeAcceptedRefund(input: {
+  window: RefundWindow;
+  deadlineAt: Date | null;
+  pendingCode: string | null;
+  now: Date;
+  timeZone: string | null;
+}): RefundEligibility {
+  if (input.pendingCode === 'START_DATE' || input.pendingCode === 'TIME_ZONE') {
+    return {
+      window: input.window,
+      published: true,
+      eligible: null,
+      pending: input.pendingCode,
+      deadline: null,
+      message: input.pendingCode === 'START_DATE'
+        ? 'Na compra, a data de início ainda não estava definida. A elegibilidade desta inscrição não pode ser calculada.'
+        : 'Na compra, o fuso horário ainda não estava definido. A elegibilidade desta inscrição não pode ser calculada.',
+    };
+  }
+  if (input.window === 'NONE') {
+    return describeRefundPolicy({ window: 'NONE', startDate: null, timeZone: null, now: input.now });
+  }
+  if (input.window === 'ANYTIME') {
+    return describeRefundPolicy({ window: 'ANYTIME', startDate: null, timeZone: null, now: input.now });
+  }
+  if (!input.deadlineAt) {
+    return {
+      window: input.window,
+      published: true,
+      eligible: null,
+      pending: 'UNRECORDED',
+      deadline: null,
+      message: 'A regra aceita nesta compra não tem prazo calculado. A elegibilidade não pode ser inventada.',
+    };
+  }
+  const eligible = input.now.getTime() <= input.deadlineAt.getTime();
+  const zone = validTimeZone(input.timeZone) ? input.timeZone! : 'UTC';
+  const when = new Intl.DateTimeFormat('pt-BR', { timeZone: zone, dateStyle: 'short', timeStyle: 'short' }).format(input.deadlineAt);
+  return {
+    window: input.window,
+    published: true,
+    eligible,
+    pending: null,
+    deadline: input.deadlineAt.toISOString(),
+    message: eligible
+      ? `A regra aceita nesta compra permite solicitar reembolso até ${when} (${zone}).`
+      : `A regra aceita nesta compra encerrou o prazo em ${when} (${zone}).`,
+  };
+}
+
+export function subtractCalendarDays(instant: Date, days: number, timeZone: string): Date {
+  const parts = zonedParts(instant, timeZone);
+  const shifted = new Date(Date.UTC(parts.year, parts.month - 1, parts.day - days, parts.hour, parts.minute, parts.second, parts.millisecond));
+  return zonedDateTime(
+    shifted.getUTCFullYear(),
+    shifted.getUTCMonth() + 1,
+    shifted.getUTCDate(),
+    shifted.getUTCHours(),
+    shifted.getUTCMinutes(),
+    shifted.getUTCSeconds(),
+    shifted.getUTCMilliseconds(),
+    timeZone,
+  );
+}
+
+export function validTimeZone(value: string | null | undefined): boolean {
+  if (!value) return false;
+  try {
+    new Intl.DateTimeFormat('pt-BR', { timeZone: value }).format(new Date());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function zonedParts(instant: Date, timeZone: string) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    fractionalSecondDigits: 3,
+  }).formatToParts(instant);
+  const read = (type: string) => {
+    const value = parts.find((part) => part.type === type)?.value;
+    if (!value || Number.isNaN(Number(value))) throw new RegistrationRefundPolicyError('Não foi possível ler a data no fuso do evento.');
+    return Number(value);
+  };
+  return {
+    year: read('year'),
+    month: read('month'),
+    day: read('day'),
+    hour: read('hour') % 24,
+    minute: read('minute'),
+    second: read('second'),
+    millisecond: read('fractionalSecond'),
+  };
+}
+
+function zonedDateTime(year: number, month: number, day: number, hour: number, minute: number, second: number, millisecond: number, timeZone: string): Date {
+  const utcGuess = Date.UTC(year, month - 1, day, hour, minute, second, millisecond);
+  let instant = utcGuess;
+  for (let pass = 0; pass < 3; pass += 1) instant = utcGuess - timeZoneOffset(new Date(instant), timeZone);
+  const result = new Date(instant);
+  if (Number.isNaN(result.getTime())) throw new RegistrationRefundPolicyError('Não foi possível calcular o prazo de reembolso.');
+  return result;
+}
+
+function timeZoneOffset(date: Date, timeZone: string): number {
+  const parts = zonedParts(date, timeZone);
+  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second, parts.millisecond) - date.getTime();
+}
+
+
+===== apps/api/src/credential-print-confirmation.controller.ts | blob 1027a519701a70f9a3a6d9b77bf451dad116c9df =====
+import { Body, Controller, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { AuthGuard, AuthenticatedRequest } from './auth.guard.ts';
+import { CredentialPrintConfirmationService, PedidoDeConfirmacao } from './credential-print-confirmation.service.ts';
+
+/**
+ * Fora de `events/:eventId/desk` de propósito.
+ *
+ * O `OperatorCapabilityGuard` protege o balcão e nega rota não mapeada; pendurar
+ * aqui uma rota do balcão sem mapeá-la enfraqueceria esse invariante. Esta rota
+ * tem autorização própria e mais forte: decidida DENTRO da transação que grava,
+ * para que a concorrência não escape entre a conferência e a escrita.
+ */
+@UseGuards(AuthGuard)
+@Controller('events/:eventId/credential-prints')
+export class CredentialPrintConfirmationController {
+  constructor(private readonly confirmacoes: CredentialPrintConfirmationService) {}
+
+  @Post('confirm')
+  confirm(
+    @Req() request: AuthenticatedRequest,
+    @Param('eventId') eventId: string,
+    @Body() input: PedidoDeConfirmacao,
+  ) {
+    return this.confirmacoes.confirmar(request.user!.id, eventId, input);
+  }
+}
+
+
+===== apps/api/src/credential-print-confirmation.service.ts | blob 98bfa9a949c6abfb280a272af0ed731acf1ac7ce =====
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from './prisma.service.ts';
+import { OperatorCapabilityRepository } from './operator-capability.repository.ts';
+import { ACAO_DE_IMPRESSAO, decidirAcaoDeOperador } from './operator-capability-policy.ts';
+
+/**
+ * As duas únicas ações que uma impressão pode exigir, derivadas da constante
+ * da política — fonte única da verdade do par.
+ *
+ * Por que não chamar o helper da política: ele declara retorno
+ * `AcaoDeOperador`, a união das dezessete ações, e atribuir isso a um campo de
+ * duas quebra a compilação (TS2322). As saídas seriam alargar este contrato,
+ * usar cast, ou estreitar a assinatura dele. Alargar e castear escondem o
+ * problema. Aqui se consome a MESMA constante que ele consome, sem duplicar o
+ * mapeamento, e um teste fixa a equivalência entre os dois: se algum dia
+ * divergirem, reprova. Estreitar a assinatura na origem segue recomendado e
+ * vai como patch de uma linha à parte.
+ */
+export type AcaoDeImpressao = (typeof ACAO_DE_IMPRESSAO)[keyof typeof ACAO_DE_IMPRESSAO];
+
+export interface PedidoDeConfirmacao {
+  readonly reservationId?: unknown;
+  readonly sequence?: unknown;
+}
+
+export interface ResultadoDaConfirmacao {
+  readonly sequence: number;
+  readonly acaoExigida: AcaoDeImpressao;
+  readonly concluida: true;
+  /** true = esta sequência já estava confirmada; nada foi gravado de novo. */
+  readonly repetida: boolean;
+}
+
+/**
+ * Confirmação de que a etiqueta saiu impressa.
+ *
+ * Existe separada da emissão de propósito: `EventDeskService.badge()` devolve o
+ * conteúdo da etiqueta e grava `ISSUED`, que é TENTATIVA. Só esta rota grava
+ * `CONFIRMED`, e só `CONFIRMED` conta em `jaImprimiu`. Uma prévia fechada, uma
+ * impressora desligada ou um papel atolado não gastam a primeira impressão de
+ * ninguém — arquivo gerado não é papel impresso.
+ *
+ * O ponto difícil é a concorrência. Não basta gravar: duas confirmações
+ * simultâneas contariam zero impressões concluídas cada uma, as duas se
+ * declarariam "primeira impressão" e a segunda viraria impressão concluída sem
+ * nunca ter precisado de `credencial_reimprimir`. Por isso contar, decidir e
+ * gravar acontecem na MESMA transação, atrás de um `FOR UPDATE` na linha da
+ * inscrição — o mesmo recurso que o sorteio do balcão já usa para serializar.
+ * A segunda confirmação enxerga a primeira e é recusada a quem não tem
+ * permissão de reimpressão.
+ *
+ * A autorização é reavaliada aqui, na hora de concluir, e não herdada da
+ * emissão: uma concessão revogada no intervalo precisa valer.
+ */
+@Injectable()
+export class CredentialPrintConfirmationService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly repositorio: OperatorCapabilityRepository,
+  ) {}
+
+  async confirmar(
+    actorUserId: string,
+    eventId: string,
+    pedido: PedidoDeConfirmacao,
+  ): Promise<ResultadoDaConfirmacao> {
+    // Primeira leitura, FORA da transação, apenas para resolver a organização do
+    // evento e responder 404 a quem não é membro ativo sem abrir transação.
+    // ELA NÃO AUTORIZA NADA: a leitura que autoriza acontece dentro, depois do
+    // lock, porque um snapshot anterior à espera não prova nada sobre o
+    // instante da escrita.
+    const inicial = await this.repositorio.contextoDoAtor(actorUserId, eventId);
+    if (!inicial) throw new NotFoundException('Evento não encontrado.');
+
+    const reservationId = this.exigirTexto(pedido?.reservationId, 'Inscrição não informada.');
+    const sequence = this.exigirSequencia(pedido?.sequence);
+
+    return this.prisma.$transaction(async (tx) => {
+      // Ordem de locks, sempre a mesma: INSCRIÇÃO e depois CONCESSÃO. Conceder e
+      // revogar nunca travam a inscrição, logo não existe ciclo entre as duas
+      // operações e não há deadlock possível.
+      //
+      // Trava a inscrição ANTES de contar. Sem isto, duas confirmações
+      // concorrentes leem zero concluídas e ambas passam como primeira.
+      const travadas = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT "id" FROM "EventRegistrationReservation"
+        WHERE "id" = ${reservationId}
+          AND "eventId" = ${eventId}
+          AND "organizationId" = ${inicial.organizationId}
+        FOR UPDATE
+      `);
+      if (travadas.length === 0) throw new NotFoundException('Inscrição não encontrada neste evento.');
+
+      const tentativa = await tx.eventCredentialPrint.findUnique({
+        where: {
+          eventId_reservationId_kind_sequence: { eventId, reservationId, kind: 'ISSUED', sequence },
+        },
+        select: { organizationId: true },
+      });
+      if (!tentativa) throw new NotFoundException('Emissão não encontrada para esta inscrição.');
+
+      const jaConfirmada = await tx.eventCredentialPrint.findUnique({
+        where: {
+          eventId_reservationId_kind_sequence: { eventId, reservationId, kind: 'CONFIRMED', sequence },
+        },
+        select: { organizationId: true },
+      });
+
+      const concluidas = await tx.eventCredentialPrint.count({
+        where: { eventId, reservationId, kind: 'CONFIRMED' },
+      });
+
+      // Repetir a confirmação da MESMA tentativa é idempotente, não reimpressão:
+      // a conclusão que ela representa já está contada, então exigir
+      // `credencial_reimprimir` aqui puniria um reenvio de rede.
+      const reimpressao = jaConfirmada ? concluidas > 1 : concluidas > 0;
+      const acaoExigida: AcaoDeImpressao = reimpressao
+        ? ACAO_DE_IMPRESSAO.repetida
+        : ACAO_DE_IMPRESSAO.primeira;
+
+      // Trava em modo compartilhado a concessão que esta confirmação exige. Um
+      // revoke concorrente precisa REMOVER esta linha, portanto fica bloqueado
+      // até esta transação terminar, em vez de a concessão desaparecer entre a
+      // conferência e a escrita. Se a linha não existe, nada é travado —
+      // correto, porque aí só um organizador passa, e organizador não depende
+      // de concessão.
+      await tx.$queryRaw(Prisma.sql`
+        SELECT "id" FROM "EventOperatorGrant"
+        WHERE "eventId" = ${eventId}
+          AND "targetUserId" = ${actorUserId}
+          AND "action" = ${acaoExigida}
+        FOR SHARE
+      `);
+
+      // Só agora se autoriza, com papel, capacidades e concessões lidos DENTRO
+      // da transação. Revogação, perda de papel ou capacidade desligada durante
+      // a espera passam a valer.
+      const contexto = await this.repositorio.contextoDoAtor(actorUserId, eventId, tx);
+      if (!contexto) throw new NotFoundException('Evento não encontrado.');
+
+      const decisao = decidirAcaoDeOperador({
+        papel: contexto.papel,
+        acao: acaoExigida,
+        organizationId: contexto.organizationId,
+        eventId,
+        userId: actorUserId,
+        capacidadesDoEvento: contexto.capacidadesDoEvento,
+        concessoes: contexto.concessoes,
+      });
+      if (!decisao.permitido) {
+        throw new ForbiddenException(
+          acaoExigida === 'credencial_reimprimir'
+            ? 'Esta credencial já foi impressa. Confirmar outra impressão exige permissão de reimpressão.'
+            : 'Sem permissão para confirmar impressão de credencial neste evento.',
+        );
+      }
+
+      if (jaConfirmada) return { sequence, acaoExigida, concluida: true, repetida: true };
+
+      await tx.eventCredentialPrint.create({
+        data: {
+          organizationId: tentativa.organizationId,
+          eventId,
+          reservationId,
+          kind: 'CONFIRMED',
+          sequence,
+          actorUserId,
+        },
+      });
+      return { sequence, acaoExigida, concluida: true, repetida: false };
+    });
+  }
+
+  // Entrada malformada é 400, não 404: neste ponto quem pede já foi
+  // reconhecido como membro ativo da organização do evento, logo não há o que
+  // esconder, e devolver "não encontrado" para um campo ausente seria mentir
+  // sobre a causa.
+  private exigirTexto(valor: unknown, mensagem: string): string {
+    if (typeof valor !== 'string' || valor.trim() === '' || valor.length > 60) {
+      throw new BadRequestException(mensagem);
+    }
+    return valor;
+  }
+
+  private exigirSequencia(valor: unknown): number {
+    if (typeof valor !== 'number' || !Number.isInteger(valor) || valor < 1 || valor > 1_000_000) {
+      throw new BadRequestException('Sequência da emissão inválida.');
+    }
+    return valor;
+  }
+}
+
+
+===== apps/api/src/registration-operations.service.ts | blob 2eda970a87d803a79edb5ed1ceabba30c791542b =====
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma, RegistrationReservationStatus } from '@prisma/client';
+import { AuthorizationService } from './authorization.service';
+import { EVENT_EDITOR_ROLES } from './membership-policy';
+import { PrismaService } from './prisma.service';
+import { categoryChangePatch, decidePaidCategoryChange, effectiveRegistrationStatus, normalizeCategoryChangeTarget, normalizeRegistrationPresence, type PaidCategoryChangeDecision, type RegistrationPresenceFilter, registrationDocumentHash, registrationEmailHash } from './registration-operations-policy';
+import { activeWaitlistOfferWhere } from './registration-reservations.service';
+
+/**
+ * Este service e de organizador, e passou a dizer isso (CL01).
+ *
+ * Era `[OWNER, ADMIN, MANAGER, OPERATOR]`, e com isso o papel OPERATOR sozinho
+ * autorizava `changeCategory`, que e mutacao. `OperatorCapabilityGuard` ja nega
+ * na borda; esta linha e a segunda camada, para o buraco nao reabrir em
+ * silencio se alguem remover um decorator. Mesma lista de
+ * `EVENT_EDITOR_ROLES`, importada em vez de repetida: duas listas iguais
+ * divergem com o tempo.
+ */
+const STAFF_ROLES = EVENT_EDITOR_ROLES;
+const PAGE_SIZE = 25;
+const PROTOCOL = /^EVO-[A-F0-9]{16}$/u;
+
+@Injectable()
+export class RegistrationOperationsService {
+  constructor(private readonly prisma: PrismaService, private readonly authorization: AuthorizationService) {}
+
+  async list(userId: string, eventId: string, query: {
+    presence?: string;
+    page?: string;
+    status?: string;
+    protocol?: string;
+    email?: string;
+    document?: string;
+    benefit?: string;
+    payment?: string;
+    company?: string;
+  }) {
+    const event = await this.prisma.event.findUnique({
+      where: { id: eventId },
+      select: { id: true, organizationId: true, name: true, profileCode: true, eventType: true },
+    });
+    if (!event?.organizationId) throw new NotFoundException('Evento não encontrado.');
+    await this.authorization.requireRole(userId, event.organizationId, STAFF_ROLES);
+
+    if (query?.page !== undefined && (typeof query.page !== 'string' || !/^[1-9][0-9]{0,3}$/u.test(query.page))) {
+      throw new BadRequestException('Página inválida.');
+    }
+    const page = query?.page === undefined ? 1 : Number(query.page);
+    if (page > 1000) throw new BadRequestException('Página inválida.');
+    const status = query?.status ?? 'ALL';
+    if (typeof status !== 'string') throw new BadRequestException('Situação inválida.');
+    if (status !== 'ALL' && !Object.values(RegistrationReservationStatus).includes(status as RegistrationReservationStatus)) {
+      throw new BadRequestException('Situação inválida.');
+    }
+    if (query?.protocol !== undefined && typeof query.protocol !== 'string') throw new BadRequestException('Protocolo inválido.');
+    const protocol = query?.protocol?.trim().toUpperCase() ?? '';
+    if (protocol && !PROTOCOL.test(protocol)) throw new BadRequestException('Protocolo inválido.');
+    let presence: RegistrationPresenceFilter = 'ALL';
+    try { presence = normalizeRegistrationPresence(query?.presence); }
+    catch (error) { throw new BadRequestException(error instanceof Error ? error.message : 'Validação inválida.'); }
+    const email = typeof query?.email === 'string' ? query.email.trim() : '';
+    const document = typeof query?.document === 'string' ? query.document.trim() : '';
+    const benefit = typeof query?.benefit === 'string' ? query.benefit.trim().toUpperCase() : '';
+    const company = typeof query?.company === 'string' ? query.company.trim().replace(/\s+/gu, ' ') : '';
+    const payment = typeof query?.payment === 'string' ? query.payment : 'ALL';
+    if (query?.email !== undefined && typeof query.email !== 'string') throw new BadRequestException('E-mail inválido.');
+    if (query?.document !== undefined && typeof query.document !== 'string') throw new BadRequestException('Documento inválido.');
+    if (query?.benefit !== undefined && typeof query.benefit !== 'string') throw new BadRequestException('Código inválido.');
+    if (query?.company !== undefined && typeof query.company !== 'string') throw new BadRequestException('Empresa inválida.');
+    if (company && (company.length < 2 || company.length > 180)) throw new BadRequestException('Informe a empresa como foi preenchida na cobrança.');
+    if (!['ALL', 'PAID', 'EXEMPT', 'PENDING'].includes(payment)) throw new BadRequestException('Situação de pagamento inválida.');
+    if (email && !registrationEmailHash(email)) throw new BadRequestException('Informe um e-mail válido.');
+    if (document && !registrationDocumentHash(document)) throw new BadRequestException('Informe um CPF, CNPJ ou documento válido.');
+    if (benefit && !/^[A-Z0-9][A-Z0-9_-]{2,31}$/u.test(benefit)) throw new BadRequestException('Informe um código de benefício válido.');
+    const emailHash = email ? registrationEmailHash(email) : null;
+    const documentHash = document ? registrationDocumentHash(document) : null;
+
+    const scope = { organizationId: event.organizationId, eventId };
+    const now = new Date();
+    const effectiveFilter: Prisma.EventRegistrationReservationWhereInput = status === 'PENDING_PAYMENT'
+      ? { status: RegistrationReservationStatus.PENDING_PAYMENT, OR: [{ expiresAt: { gt: now } }, { expiresAt: null }] }
+      : status === 'EXPIRED'
+        ? { OR: [
+          { status: RegistrationReservationStatus.EXPIRED },
+          { status: RegistrationReservationStatus.PENDING_PAYMENT, expiresAt: { lte: now } },
+        ] }
+        : status === 'ALL' ? {} : { status: status as RegistrationReservationStatus };
+    const presenceFilter: Prisma.EventRegistrationReservationWhereInput = presence === 'VALIDATED'
+      ? { status: RegistrationReservationStatus.CONFIRMED, checkIn: { is: { reversedAt: null } } }
+      : presence === 'PENDING'
+        ? { status: RegistrationReservationStatus.CONFIRMED, NOT: { checkIn: { is: { reversedAt: null } } } }
+        : {};
+    const paymentFilter: Prisma.EventRegistrationReservationWhereInput = payment === 'PAID'
+      ? { checkout: { status: 'PAID' } }
+      : payment === 'EXEMPT'
+        ? { status: RegistrationReservationStatus.CONFIRMED, finalPriceCents: 0 }
+        : payment === 'PENDING'
+          ? { status: RegistrationReservationStatus.PENDING_PAYMENT, OR: [{ expiresAt: { gt: now } }, { expiresAt: null }] }
+          : {};
+    const compactDocument = document.replace(/[ .\-/]/gu, '').toUpperCase();
+    const where: Prisma.EventRegistrationReservationWhereInput = {
+      AND: [
+        scope,
+        effectiveFilter,
+        presenceFilter,
+        paymentFilter,
+        ...(protocol ? [{ protocol }] : []),
+        ...(emailHash ? [{ emailHash }] : []),
+        ...(documentHash ? [{ OR: [
+          { identityHash: documentHash },
+          { registrationData: { path: ['cnpj'], equals: compactDocument } },
+          { billingSnapshot: { path: ['payer', 'document'], equals: compactDocument } },
+          { billingSnapshot: { path: ['recipient', 'document'], equals: compactDocument } },
+        ] }] : []),
+        ...(benefit ? [{ benefit: { code: benefit, eventId, organizationId: event.organizationId } }] : []),
+        ...(company ? [{ OR: [
+          { billingSnapshot: { path: ['payer', 'name'], equals: company } },
+          { billingSnapshot: { path: ['recipient', 'name'], equals: company } },
+          { registrationData: { path: ['empresa'], equals: company } },
+          { registrationData: { path: ['razao_social'], equals: company } },
+        ] }] : []),
+      ],
+    };
+    const confirmed = { ...scope, status: RegistrationReservationStatus.CONFIRMED };
+    const [total, rows, grouped, present, validated, notValidated, stalePending] = await Promise.all([
+      this.prisma.eventRegistrationReservation.count({ where }),
+      this.prisma.eventRegistrationReservation.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: (page - 1) * PAGE_SIZE,
+        take: PAGE_SIZE,
+        select: {
+          protocol: true, status: true, createdAt: true, confirmedAt: true, expiresAt: true, finalPriceCents: true,
+          category: { select: { name: true, proofRequirement: true } },
+          categoryProof: { select: { state: true } },
+          lot: { select: { name: true } },
+          checkout: { select: { status: true } },
+          checkIn: { select: { checkedInAt: true, reversedAt: true } },
+        },
+      }),
+      this.prisma.eventRegistrationReservation.groupBy({
+        by: ['status'], where: scope, _count: { _all: true },
+      }),
+      this.prisma.eventRegistrationCheckIn.count({ where: { ...scope, reversedAt: null } }),
+      this.prisma.eventRegistrationReservation.count({ where: { ...confirmed, checkIn: { is: { reversedAt: null } } } }),
+      this.prisma.eventRegistrationReservation.count({ where: { ...confirmed, NOT: { checkIn: { is: { reversedAt: null } } } } }),
+      this.prisma.eventRegistrationReservation.count({ where: {
+        ...scope, status: RegistrationReservationStatus.PENDING_PAYMENT, expiresAt: { lte: now },
+      } }),
+    ]);
+    const counts = Object.fromEntries(Object.values(RegistrationReservationStatus).map((item) => [item, 0]));
+    for (const item of grouped) counts[item.status] = item._count._all;
+    counts.PENDING_PAYMENT -= stalePending;
+    counts.EXPIRED += stalePending;
+
+    return {
+      event: { id: event.id, name: event.name, profileCode: event.profileCode, eventType: event.eventType },
+      summary: { ...counts, checkedIn: present, validated, notValidated },
+      page,
+      pageSize: PAGE_SIZE,
+      total,
+      items: rows.map((row) => ({
+        protocol: row.protocol,
+        status: effectiveRegistrationStatus(row.status, row.expiresAt, now),
+        category: row.category.name,
+        categoryProof: row.category.proofRequirement === 'NONE'
+          ? null
+          : row.categoryProof?.state ?? (row.category.proofRequirement === 'OPTIONAL' ? 'NOT_SENT' : 'MISSING'),
+        lot: row.lot.name,
+        finalPriceCents: row.finalPriceCents,
+        paymentStatus: effectiveRegistrationStatus(row.status, row.expiresAt, now) === RegistrationReservationStatus.EXPIRED
+          && row.status === RegistrationReservationStatus.PENDING_PAYMENT && row.checkout?.status !== 'PAID_REVIEW'
+          ? 'EXPIRED' : row.checkout?.status ?? null,
+        createdAt: row.createdAt.toISOString(),
+        confirmedAt: row.confirmedAt?.toISOString() ?? null,
+        checkedInAt: row.checkIn && !row.checkIn.reversedAt ? row.checkIn.checkedInAt.toISOString() : null,
+      })),
+    };
+  }
+
+  async categoryOptions(userId: string, eventId: string, rawProtocol: string) {
+    const event = await this.eventFor(userId, eventId);
+    const protocol = this.protocolOrReject(rawProtocol);
+    const reservation = await this.prisma.eventRegistrationReservation.findFirst({
+      where: { protocol, eventId: event.id, organizationId: event.organizationId },
+      select: this.categoryReservationSelect(),
+    });
+    if (!reservation) throw new NotFoundException('Inscrição não encontrada neste evento.');
+    const paid = this.paidView(reservation);
+    if (!paid.eligible) {
+      return { ...paid, current: this.currentCategory(reservation), choices: [], blocked: [] };
+    }
+    const now = new Date();
+    const scope = { eventId: event.id, organizationId: event.organizationId };
+    const [lots, categoryRows, lotRows, offerCategories, offerLots] = await Promise.all([
+      this.prisma.eventRegistrationLot.findMany({
+        where: { ...scope, active: true, category: { active: true, eventId: event.id, organizationId: event.organizationId } },
+        select: { id: true, name: true, priceCents: true, quantity: true, category: { select: { id: true, name: true, capacity: true } } },
+        orderBy: [{ category: { sortOrder: 'asc' } }, { sortOrder: 'asc' }, { id: 'asc' }],
+      }),
+      this.prisma.eventRegistrationReservation.groupBy({
+        by: ['categoryId'], where: this.activeReservationWhere(event.id, event.organizationId, now), _count: { _all: true },
+      }),
+      this.prisma.eventRegistrationReservation.groupBy({
+        by: ['lotId'], where: this.activeReservationWhere(event.id, event.organizationId, now), _count: { _all: true },
+      }),
+      this.prisma.eventRegistrationWaitlistEntry.groupBy({
+        by: ['categoryId'], where: { ...activeWaitlistOfferWhere(event.id, now), organizationId: event.organizationId }, _count: { _all: true },
+      }),
+      this.prisma.eventRegistrationWaitlistEntry.groupBy({
+        by: ['lotId'], where: { ...activeWaitlistOfferWhere(event.id, now), organizationId: event.organizationId }, _count: { _all: true },
+      }),
+    ]);
+    const countOf = (rows: Array<{ categoryId?: string; lotId?: string; _count: { _all: number } }>, id: string) => rows.find((row) => row.categoryId === id || row.lotId === id)?._count._all ?? 0;
+    const choices: Array<{ categoryId: string; lotId: string; category: string; lot: string; priceCents: number }> = [];
+    const blocked: Array<{ category: string; lot: string; priceCents: number }> = [];
+    const seen = new Set<string>();
+    const consider = (lot: { id: string; name: string; priceCents: number; quantity: number | null; category: { id: string; name: string; capacity: number | null } }, active: boolean) => {
+      const key = `${lot.category.id}:${lot.id}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const sameCategory = lot.category.id === reservation.categoryId;
+      const sameLot = lot.id === reservation.lotId;
+      const decision = decidePaidCategoryChange({
+        ...this.decisionBase(reservation),
+        targetCategoryId: lot.category.id,
+        targetLotId: lot.id,
+        targetLotPriceCents: sameLot ? reservation.basePriceCents : lot.priceCents,
+        targetActive: active,
+        sameEvent: true,
+        categoryCapacity: lot.category.capacity,
+        categoryOccupied: Math.max(0, countOf(categoryRows, lot.category.id) + countOf(offerCategories, lot.category.id) - (sameCategory ? 1 : 0)),
+        lotQuantity: lot.quantity,
+        lotOccupied: Math.max(0, countOf(lotRows, lot.id) + countOf(offerLots, lot.id) - (sameLot ? 1 : 0)),
+      });
+      if (decision.ok) choices.push({ categoryId: lot.category.id, lotId: lot.id, category: lot.category.name, lot: lot.name, priceCents: reservation.finalPriceCents });
+      else if (decision.code === 'price') blocked.push({ category: lot.category.name, lot: lot.name, priceCents: lot.priceCents });
+    };
+    consider({
+      id: reservation.lotId, name: reservation.lot.name, priceCents: reservation.basePriceCents, quantity: null,
+      category: { id: reservation.categoryId, name: reservation.category.name, capacity: null },
+    }, true);
+    for (const lot of lots) consider(lot, true);
+    return { ...paid, current: this.currentCategory(reservation), choices, blocked };
+  }
+
+  async changeCategory(userId: string, eventId: string, rawProtocol: string, input: unknown) {
+    const event = await this.eventFor(userId, eventId);
+    const protocol = this.protocolOrReject(rawProtocol);
+    let targetIds: { categoryId: string; lotId: string };
+    try { targetIds = normalizeCategoryChangeTarget(input); }
+    catch (error) { throw new BadRequestException(error instanceof Error ? error.message : 'Informe a categoria e o lote.'); }
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await this.prisma.$transaction(async (tx) => {
+      const reservation = await tx.eventRegistrationReservation.findFirst({
+        where: { protocol, eventId: event.id, organizationId: event.organizationId },
+        select: { ...this.categoryReservationSelect(), registrationData: true },
+      });
+      if (!reservation) throw new NotFoundException('Inscrição não encontrada neste evento.');
+      const same = targetIds.categoryId === reservation.categoryId && targetIds.lotId === reservation.lotId;
+      const target = same ? null : await tx.eventRegistrationLot.findFirst({
+        where: {
+          id: targetIds.lotId, categoryId: targetIds.categoryId, eventId: event.id, organizationId: event.organizationId, active: true,
+          category: { active: true, eventId: event.id, organizationId: event.organizationId },
+        },
+        select: { id: true, name: true, priceCents: true, quantity: true, category: { select: { id: true, name: true, capacity: true } } },
+      });
+      const now = new Date();
+      const excludingSelf = { ...this.activeReservationWhere(event.id, event.organizationId, now), NOT: { id: reservation.id } };
+      const offers = { ...activeWaitlistOfferWhere(event.id, now), organizationId: event.organizationId };
+      const [categoryOccupied, lotOccupied, categoryOffers, lotOffers] = same || !target ? [0, 0, 0, 0] : await Promise.all([
+        tx.eventRegistrationReservation.count({ where: { ...excludingSelf, categoryId: target.category.id } }),
+        tx.eventRegistrationReservation.count({ where: { ...excludingSelf, lotId: target.id } }),
+        tx.eventRegistrationWaitlistEntry.count({ where: { ...offers, categoryId: target.category.id } }),
+        tx.eventRegistrationWaitlistEntry.count({ where: { ...offers, lotId: target.id } }),
+      ]);
+      const decision = decidePaidCategoryChange({
+        ...this.decisionBase(reservation),
+        targetCategoryId: targetIds.categoryId,
+        targetLotId: targetIds.lotId,
+        targetLotPriceCents: same ? reservation.basePriceCents : target?.priceCents ?? 0,
+        targetActive: same || Boolean(target),
+        sameEvent: true,
+        categoryCapacity: target?.category.capacity ?? null,
+        categoryOccupied: categoryOccupied + categoryOffers,
+        lotQuantity: target?.quantity ?? null,
+        lotOccupied: lotOccupied + lotOffers,
+      });
+      if (!decision.ok) this.rejectCategoryChange(decision);
+      if (decision.unchanged || !target) {
+        return this.categoryResult(reservation, reservation.category.name, reservation.lot.name, false);
+      }
+      const patch = categoryChangePatch(reservation.registrationData, target.category.id, target.id);
+      await tx.eventRegistrationReservation.update({
+        where: { id: reservation.id },
+        data: {
+          categoryId: patch.categoryId,
+          lotId: patch.lotId,
+          ...(patch.registrationData ? { registrationData: patch.registrationData as Prisma.InputJsonValue } : {}),
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          organizationId: event.organizationId,
+          eventId: event.id,
+          actorUserId: userId,
+          action: 'registration.category_changed',
+          entityType: 'EventRegistrationReservation',
+          entityId: reservation.id,
+          metadata: {
+            fromCategoryId: reservation.categoryId,
+            toCategoryId: target.category.id,
+            fromLotId: reservation.lotId,
+            toLotId: target.id,
+            paidCents: reservation.checkout?.status === 'PAID' ? reservation.checkout.amountCents : null,
+            finalPriceCents: reservation.finalPriceCents,
+          },
+        },
+      });
+      return this.categoryResult(reservation, target.category.name, target.name, true);
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') continue;
+        throw error;
+      }
+    }
+    throw new ConflictException('Não foi possível concluir a troca. Tente novamente.');
+  }
+
+  private async eventFor(userId: string, eventId: string) {
+    const event = await this.prisma.event.findUnique({
+      where: { id: eventId },
+      select: { id: true, organizationId: true, name: true },
+    });
+    if (!event?.organizationId) throw new NotFoundException('Evento não encontrado.');
+    await this.authorization.requireRole(userId, event.organizationId, STAFF_ROLES);
+    return event as { id: string; organizationId: string; name: string };
+  }
+
+  private protocolOrReject(protocol: string) {
+    const value = protocol.trim().toUpperCase();
+    if (!PROTOCOL.test(value)) throw new BadRequestException('Protocolo inválido.');
+    return value;
+  }
+
+  private categoryReservationSelect() {
+    return {
+      id: true, protocol: true, status: true, categoryId: true, lotId: true, basePriceCents: true, discountPercent: true, finalPriceCents: true,
+      category: { select: { name: true } },
+      lot: { select: { name: true } },
+      checkout: { select: { status: true, amountCents: true } },
+    } as const;
+  }
+
+  private decisionBase(reservation: { status: string; finalPriceCents: number; basePriceCents: number; discountPercent: number; categoryId: string; lotId: string; checkout: { status: string; amountCents: number } | null }) {
+    return {
+      status: reservation.status,
+      checkoutStatus: reservation.checkout?.status ?? null,
+      paidCents: reservation.checkout?.status === 'PAID' ? reservation.checkout.amountCents : null,
+      finalPriceCents: reservation.finalPriceCents,
+      basePriceCents: reservation.basePriceCents,
+      discountPercent: reservation.discountPercent,
+      currentCategoryId: reservation.categoryId,
+      currentLotId: reservation.lotId,
+    };
+  }
+
+  private paidView(reservation: { checkout: { status: string; amountCents: number } | null; finalPriceCents: number; status: string }) {
+    const decision = decidePaidCategoryChange({
+      ...this.decisionBase({ ...reservation, basePriceCents: reservation.finalPriceCents, discountPercent: 0, categoryId: 'current-category', lotId: 'current-lot-id' }),
+      targetCategoryId: 'current-category', targetLotId: 'current-lot-id', targetLotPriceCents: reservation.finalPriceCents,
+      targetActive: true, sameEvent: true, categoryCapacity: null, categoryOccupied: 0, lotQuantity: null, lotOccupied: 0,
+    });
+    return {
+      eligible: decision.ok,
+      message: decision.ok ? null : decision.message,
+      paidCents: reservation.checkout?.status === 'PAID' ? reservation.checkout.amountCents : null,
+    };
+  }
+
+  private currentCategory(reservation: { categoryId: string; lotId: string; category: { name: string }; lot: { name: string } }) {
+    return { categoryId: reservation.categoryId, lotId: reservation.lotId, category: reservation.category.name, lot: reservation.lot.name };
+  }
+
+  private categoryResult(reservation: { protocol: string; finalPriceCents: number; checkout: { status: string; amountCents: number } | null }, category: string, lot: string, changed: boolean) {
+    return {
+      protocol: reservation.protocol,
+      category,
+      lot,
+      finalPriceCents: reservation.finalPriceCents,
+      paidCents: reservation.checkout?.status === 'PAID' ? reservation.checkout.amountCents : null,
+      changed,
+    };
+  }
+
+  private activeReservationWhere(eventId: string, organizationId: string, now: Date): Prisma.EventRegistrationReservationWhereInput {
+    return {
+      eventId,
+      organizationId,
+      status: { in: [RegistrationReservationStatus.PENDING_PAYMENT, RegistrationReservationStatus.CONFIRMED] },
+      OR: [{ status: RegistrationReservationStatus.CONFIRMED }, { expiresAt: { gt: now } }, { expiresAt: null }],
+    };
+  }
+
+  private rejectCategoryChange(decision: Extract<PaidCategoryChangeDecision, { ok: false }>): never {
+    if (decision.code === 'unavailable') throw new NotFoundException(decision.message);
+    if (decision.code === 'capacity' || decision.code === 'lot') throw new ConflictException(decision.message);
+    throw new BadRequestException(decision.message);
+  }
+}
