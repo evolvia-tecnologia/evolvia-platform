@@ -1,0 +1,749 @@
+EVOLVIA G08.4-A — Check-in and access control
+Develop: ec8d7fb4fade09e7c04bab04ea45c5f7c84c356d
+Static audit only. Cross-reference G08.3.
+
+===== apps/api/src/check-in.controller.ts | blob 596b75abcdc7fd649f8e07db82227320b1fc6252 =====
+import { Body, Controller, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { AuthGuard, AuthenticatedRequest } from './auth.guard';
+import { CheckInService } from './check-in.service';
+
+@UseGuards(AuthGuard)
+@Controller('events/:eventId/check-in')
+export class CheckInController {
+  constructor(private readonly checkInService: CheckInService) {}
+
+  @Post()
+  checkIn(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string, @Body() input: { code?: unknown }) {
+    return this.checkInService.checkIn(request.user!.id, eventId, input);
+  }
+}
+
+
+===== apps/api/src/check-in.service.ts | blob 486a330a998bc0011551db3171b9004d30f35569 =====
+import { BadRequestException, GoneException, Injectable, NotFoundException } from '@nestjs/common';
+import { CapabilityStatus, EventStatus, MembershipRole, Prisma, RegistrationReservationStatus } from '@prisma/client';
+import { createHash } from 'node:crypto';
+import { AuthorizationService } from './authorization.service';
+import { verifyCredentialScan, issueCheckInCode, issueBarcodeValue } from './check-in-policy';
+import { activeCheckedInAt, recordCheckIn } from './check-in-record';
+import { printedCredential } from './credential-label';
+import { categoryLabelTemplates, categoryBadgeItems } from './credential-category-template.policy';
+import {
+  DeskPolicyError,
+  deskDisplayName,
+  labelText,
+  normalizeSelfServiceRequest,
+  readLabelConfig,
+  readSelfServiceMethods,
+  type SelfServiceMethod,
+} from './event-desk-policy';
+import { assessTotemAccess } from './totem-link-policy';
+import { PrismaService } from './prisma.service';
+import {
+  CHECK_IN_REPEATED_ACTION,
+  classifyEntranceCode,
+  hashSecret,
+} from './show-entrance.policy';
+
+const STAFF_ROLES = [MembershipRole.OWNER, MembershipRole.ADMIN, MembershipRole.MANAGER, MembershipRole.OPERATOR];
+const INVALID_CODE = 'Credencial inválida para este evento.';
+
+@Injectable()
+export class CheckInService {
+  constructor(private readonly prisma: PrismaService, private readonly authorization: AuthorizationService) {}
+
+  async checkIn(userId: string, eventId: string, input: { code?: unknown }) {
+    const event = await this.prisma.event.findFirst({
+      where: { id: eventId, status: EventStatus.PUBLISHED, organizationId: { not: null } },
+      select: { organizationId: true },
+    });
+    if (!event?.organizationId) throw new NotFoundException('Evento não encontrado.');
+    await this.authorization.requireRole(userId, event.organizationId, STAFF_ROLES);
+    const classified = classifyEntranceCode(input?.code);
+    if (classified.kind === 'INVALID') throw new BadRequestException(INVALID_CODE);
+    if (classified.kind === 'STAFF') return this.checkInStaff(userId, eventId, event.organizationId, classified.code);
+    return this.checkInTicket(userId, eventId, event.organizationId, classified.code);
+  }
+
+  private async checkInStaff(userId: string, eventId: string, organizationId: string, code: string) {
+    const credential = await this.prisma.eventStaffCredential.findFirst({
+      where: { codeHash: hashSecret(code), eventId, organizationId, active: true, revokedAt: null },
+      select: { id: true, displayName: true, duty: true },
+    });
+    if (!credential) throw new BadRequestException(INVALID_CODE);
+    const previous = await this.prisma.eventStaffAccess.count({
+      where: { credentialId: credential.id, eventId, organizationId },
+    });
+    const access = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.eventStaffAccess.create({
+        data: { organizationId, eventId, credentialId: credential.id, actorUserId: userId },
+      });
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          eventId,
+          actorUserId: userId,
+          action: 'show.staff_entered',
+          entityType: 'EventStaffCredential',
+          entityId: credential.id,
+          metadata: { duty: credential.duty, repeated: previous > 0 } satisfies Prisma.InputJsonObject,
+        },
+      });
+      return created;
+    });
+    return {
+      kind: 'STAFF' as const,
+      displayName: credential.displayName,
+      duty: credential.duty,
+      checkedInAt: access.accessedAt.toISOString(),
+      repeated: previous > 0,
+    };
+  }
+
+  private async checkInTicket(userId: string, eventId: string, organizationId: string, code: string) {
+    const reservationId = verifyCredentialScan(eventId, code, process.env.JWT_SECRET ?? '');
+    if (!reservationId) throw new BadRequestException(INVALID_CODE);
+
+    const scope = { reservationId, eventId, organizationId };
+    const reservation = await this.prisma.eventRegistrationReservation.findUnique({
+      where: { id_eventId_organizationId: { id: reservationId, eventId, organizationId } },
+      select: { protocol: true, status: true },
+    });
+    if (!reservation || reservation.status !== RegistrationReservationStatus.CONFIRMED) {
+      throw new BadRequestException('Inscrição não confirmada ou credencial inválida.');
+    }
+
+    const checkIn = await this.prisma.$transaction((tx) => recordCheckIn(
+      tx,
+      scope,
+      userId,
+      {},
+      CHECK_IN_REPEATED_ACTION,
+    ));
+    return {
+      kind: 'TICKET' as const,
+      protocol: reservation.protocol,
+      checkedInAt: checkIn.checkedInAt.toISOString(),
+      alreadyCheckedIn: checkIn.alreadyCheckedIn,
+    };
+  }
+
+  async selfCheckIn(slug: string, code: unknown) {
+    const event = await this.prisma.event.findFirst({
+      where: { slug: slug.trim().toLowerCase(), status: EventStatus.PUBLISHED, organizationId: { not: null } },
+      select: {
+        id: true,
+        organizationId: true,
+        capabilities: { where: { status: CapabilityStatus.ACTIVE, code: 'access_control' }, select: { code: true } },
+      },
+    });
+    if (!event?.organizationId || event.capabilities.length === 0) throw new NotFoundException('Evento não encontrado.');
+    const reservationId = verifyCredentialScan(event.id, code, process.env.JWT_SECRET ?? '');
+    if (!reservationId) throw new BadRequestException('Credencial inválida para este evento.');
+    const reservation = await this.prisma.eventRegistrationReservation.findFirst({
+      where: { id: reservationId, eventId: event.id, organizationId: event.organizationId },
+      select: { protocol: true, status: true, registrationData: true },
+    });
+    if (!reservation || reservation.status !== RegistrationReservationStatus.CONFIRMED) {
+      throw new BadRequestException('Inscrição não confirmada ou credencial inválida.');
+    }
+    const name = deskDisplayName(reservation.registrationData);
+    const scope = { reservationId, eventId: event.id, organizationId: event.organizationId };
+    const created = await this.prisma.$transaction((tx) => recordCheckIn(tx, scope, null, { source: 'self' }));
+    return {
+      outcome: created.alreadyCheckedIn ? 'already' as const : 'entered' as const,
+      name,
+      protocol: reservation.protocol,
+      checkedInAt: created.checkedInAt.toISOString(),
+    };
+  }
+
+  private async publishedCredentialEvent(slug: string) {
+    const event = await this.prisma.event.findFirst({
+      where: { slug: slug.trim().toLowerCase(), status: EventStatus.PUBLISHED, organizationId: { not: null } },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        organizationId: true,
+        capabilities: { where: { status: CapabilityStatus.ACTIVE, code: 'credential' }, select: { config: true } },
+        eventPublication: { select: { logoAsset: { select: { altText: true, state: true, usage: true } } } },
+      },
+    });
+    if (!event?.organizationId || event.capabilities.length === 0) throw new NotFoundException('Evento não encontrado.');
+    return event;
+  }
+
+  async selfServiceContext(slug: string, accessToken?: string) {
+    const event = await this.publishedCredentialEvent(slug);
+    this.assertTotemAccess(event.capabilities[0]?.config, accessToken);
+    const logo = event.eventPublication?.logoAsset;
+    const logoReady = logo?.state === 'ACTIVE' && logo.usage === 'LOGO';
+    return {
+      eventName: event.name,
+      logoUrl: logoReady ? `/api/public/events/${encodeURIComponent(event.slug)}/media/LOGO` : null,
+      logoAlt: logoReady ? logo.altText : null,
+      methods: readSelfServiceMethods(event.capabilities[0]?.config),
+    };
+  }
+
+  async selfServicePreview(slug: string, input: unknown, accessToken?: string) {
+    const located = await this.locateSelfService(slug, input, accessToken);
+    const text = labelText(
+      located.reservation.registrationData,
+      located.reservation.category.name,
+      readLabelConfig(located.event.capabilities[0]?.config),
+    );
+    const existing = await this.prisma.eventRegistrationCheckIn.findFirst({
+      where: {
+        reservationId: located.reservation.id,
+        eventId: located.event.id,
+        organizationId: located.event.organizationId!,
+      },
+      select: { checkedInAt: true, reversedAt: true },
+    });
+    return {
+      name: text.name ?? deskDisplayName(located.reservation.registrationData),
+      category: located.reservation.category.name,
+      company: text.company,
+      alreadyCheckedIn: Boolean(activeCheckedInAt(existing)),
+    };
+  }
+
+  async selfServicePrint(slug: string, input: unknown, accessToken?: string) {
+    const { event, request, reservation } = await this.locateSelfService(slug, input, accessToken);
+    const label = printedCredential(
+      event.name,
+      reservation.registrationData,
+      reservation.category.name,
+      reservation.protocol,
+      event.id,
+      reservation.id,
+      process.env.JWT_SECRET ?? '',
+      readLabelConfig(event.capabilities[0]?.config),
+    );
+    const categoryTemplate = categoryLabelTemplates(event.capabilities[0]?.config)
+      .find((item) => item.categoryId === reservation.category.id);
+    const printLabel = categoryTemplate ? {
+      ...label, name: null, company: null, lines: [], category: null,
+      orderedContent: categoryBadgeItems(reservation.registrationData, categoryTemplate.fields, categoryTemplate.styles),
+      qr: categoryTemplate.fields.includes('qr')
+        ? issueCheckInCode(event.id, reservation.id, process.env.JWT_SECRET ?? '') : null,
+      barcode: categoryTemplate.fields.includes('barcode')
+        ? issueBarcodeValue(event.id, reservation.id, process.env.JWT_SECRET ?? '') : null,
+    } : label;
+    const scope = { reservationId: reservation.id, eventId: event.id, organizationId: event.organizationId! };
+    const created = await this.prisma.$transaction((tx) => recordCheckIn(
+      tx,
+      scope,
+      null,
+      { source: 'self-service', method: request.method },
+    ));
+    return { ...printLabel, checkedInAt: created.checkedInAt.toISOString(), alreadyCheckedIn: created.alreadyCheckedIn };
+  }
+
+  private assertTotemAccess(config: unknown, accessToken: string | undefined) {
+    if (accessToken === undefined) return;
+    const access = assessTotemAccess(config, accessToken, new Date());
+    if (access === 'expired') throw new GoneException('Este link de autoatendimento expirou.');
+    if (access !== 'valid') throw new NotFoundException('Este link de autoatendimento não é válido.');
+  }
+
+  private async locateSelfService(slug: string, input: unknown, accessToken?: string) {
+    const event = await this.publishedCredentialEvent(slug);
+    this.assertTotemAccess(event.capabilities[0]?.config, accessToken);
+    const methods = readSelfServiceMethods(event.capabilities[0]?.config);
+    let request: { method: SelfServiceMethod; value: string };
+    try { request = normalizeSelfServiceRequest(input); } catch (error) {
+      if (error instanceof DeskPolicyError) throw new BadRequestException(error.message);
+      throw error;
+    }
+    if (!methods.includes(request.method)) throw new BadRequestException('Esta forma de identificação não está disponível neste totem.');
+    const reservation = await this.reservationForSelfService(event, request.method, request.value);
+    return { event, request, reservation };
+  }
+
+  private async reservationForSelfService(
+    event: { id: string; organizationId: string | null },
+    method: SelfServiceMethod,
+    value: string,
+  ) {
+    const select = {
+      id: true,
+      protocol: true,
+      registrationData: true,
+      category: { select: { id: true, name: true } },
+    } as const;
+    const scope = { eventId: event.id, organizationId: event.organizationId!, status: RegistrationReservationStatus.CONFIRMED };
+    if (method === 'PROTOCOL') {
+      const reservation = await this.prisma.eventRegistrationReservation.findFirst({
+        where: { ...scope, protocol: value },
+        select,
+      });
+      if (!reservation) throw new BadRequestException('Não encontramos uma inscrição confirmada com esses dados.');
+      return reservation;
+    }
+    if (method === 'QR') {
+      const reservationId = verifyCredentialScan(event.id, value, process.env.JWT_SECRET ?? '');
+      if (!reservationId) throw new BadRequestException('QR Code inválido para este evento.');
+      const reservation = await this.prisma.eventRegistrationReservation.findFirst({
+        where: { ...scope, id: reservationId },
+        select,
+      });
+      if (!reservation) throw new BadRequestException('Não encontramos uma inscrição confirmada com esses dados.');
+      return reservation;
+    }
+    const hash = createHash('sha256').update(value).digest('hex');
+    const where = method === 'CPF' ? { ...scope, identityHash: hash } : { ...scope, emailHash: hash };
+    const found = await this.prisma.eventRegistrationReservation.findMany({ where, select, take: 2 });
+    if (found.length > 1) throw new BadRequestException(method === 'CPF'
+      ? 'Encontramos mais de uma inscrição para este documento. Use o QR Code ou o número da inscrição.'
+      : 'Encontramos mais de uma inscrição para este e-mail. Use o CPF, o passaporte ou o código.');
+    if (found.length === 0) throw new BadRequestException('Não encontramos uma inscrição confirmada com esses dados.');
+    return found[0];
+  }
+}
+
+
+
+
+===== apps/api/src/self-check-in.controller.ts | blob d147204dc15872fe1b8b280cf90a6edcc1475915 =====
+import { Body, Controller, Get, NotFoundException, Param, Post, Query } from '@nestjs/common';
+import { CheckInService } from './check-in.service';
+
+function readAccess(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') throw new NotFoundException('Este link de autoatendimento não é válido.');
+  return value;
+}
+
+@Controller('public/events/:slug')
+export class SelfCheckInController {
+  constructor(private readonly checkIns: CheckInService) {}
+
+  @Get('self-service/access/:token')
+  accessContext(@Param('slug') slug: string, @Param('token') token: string) {
+    return this.checkIns.selfServiceContext(slug, token);
+  }
+
+  @Get('self-service')
+  context(@Param('slug') slug: string) {
+    return this.checkIns.selfServiceContext(slug);
+  }
+
+  @Post('self-service/preview')
+  preview(@Param('slug') slug: string, @Query('acesso') acesso: unknown, @Body() input: unknown) {
+    return this.checkIns.selfServicePreview(slug, input, readAccess(acesso));
+  }
+
+  @Post('self-service')
+  print(@Param('slug') slug: string, @Query('acesso') acesso: unknown, @Body() input: unknown) {
+    return this.checkIns.selfServicePrint(slug, input, readAccess(acesso));
+  }
+
+  @Post('self-check-in')
+  enter(@Param('slug') slug: string, @Body() input: { code?: unknown }) {
+    return this.checkIns.selfCheckIn(slug, input?.code);
+  }
+}
+
+
+===== apps/api/src/check-in-policy.ts | blob 3fbffa955f30f81ddbf9e2d9b1b34bf0682fc0bd =====
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+const RESERVATION_ID = /^[a-z0-9]{10,40}$/u;
+const QR_CODE = /^EVQ1\.([a-z0-9]{10,40})\.([a-f0-9]{64})$/u;
+const BARCODE = /^EVB1\.([a-z0-9]{10,40})\.([a-f0-9]{16})$/u;
+
+function signature(eventId: string, reservationId: string, secret: string): string {
+  if (secret.length < 32) throw new Error('Configuração da credencial indisponível.');
+  return createHmac('sha256', secret)
+    .update('evolvia:checkin:v1\0').update(eventId).update('\0').update(reservationId)
+    .digest('hex');
+}
+
+export function issueCheckInCode(eventId: string, reservationId: string, secret: string): string {
+  if (!RESERVATION_ID.test(reservationId) || !eventId) throw new Error('Reserva inválida.');
+  return `EVQ1.${reservationId}.${signature(eventId, reservationId, secret)}`;
+}
+
+export function verifyCheckInCode(eventId: string, code: unknown, secret: string): string | null {
+  if (typeof code !== 'string' || code.length > 120 || !eventId) return null;
+  const normalized = code.trim().toLowerCase().replace(/^evq1\./u, 'EVQ1.');
+  const match = QR_CODE.exec(normalized);
+  if (!match) return null;
+  const expected = Buffer.from(signature(eventId, match[1], secret), 'hex');
+  const actual = Buffer.from(match[2], 'hex');
+  return timingSafeEqual(expected, actual) ? match[1] : null;
+}
+
+export function issueBarcodeValue(eventId: string, reservationId: string, secret: string): string {
+  if (!RESERVATION_ID.test(reservationId) || !eventId) throw new Error('Reserva inválida.');
+  return `EVB1.${reservationId}.${signature(eventId, reservationId, secret).slice(0, 16)}`;
+}
+
+export function verifyBarcodeValue(eventId: string, code: unknown, secret: string): string | null {
+  if (typeof code !== 'string' || code.length > 80 || !eventId) return null;
+  const match = BARCODE.exec(code.trim().toLowerCase().replace(/^evb1\./u, 'EVB1.'));
+  if (!match) return null;
+  const expected = Buffer.from(signature(eventId, match[1], secret).slice(0, 16));
+  const actual = Buffer.from(match[2]);
+  return expected.length === actual.length && timingSafeEqual(expected, actual) ? match[1] : null;
+}
+
+export function verifyCredentialScan(eventId: string, code: unknown, secret: string): string | null {
+  return verifyCheckInCode(eventId, code, secret) ?? verifyBarcodeValue(eventId, code, secret);
+}
+
+
+===== apps/api/tests/check-in-policy.test.mjs | blob 1226e64307b6adcbb29c0bd0b4f4b182a4a6ec8c =====
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { issueCheckInCode, verifyCheckInCode } from '../src/check-in-policy.ts';
+
+const secret = 'ci-only-secret-with-more-than-32-characters';
+const id = 'cm12345678901234567890123';
+
+test('credencial opaca valida somente no evento e segredo corretos', () => {
+  const code = issueCheckInCode('event-a', id, secret);
+  assert.match(code, /^EVQ1\./u);
+  assert.equal(verifyCheckInCode('event-a', code, secret), id);
+  assert.equal(verifyCheckInCode('event-a', code.toUpperCase(), secret), id);
+  assert.equal(verifyCheckInCode('event-b', code, secret), null);
+  assert.equal(verifyCheckInCode('event-a', code, 'another-ci-only-secret-over-32-characters'), null);
+  assert.equal(verifyCheckInCode('event-a', code.slice(0, -1) + (code.endsWith('a') ? 'b' : 'a'), secret), null);
+  assert.equal(verifyCheckInCode('event-a', code + 'x', secret), null);
+  assert.equal(verifyCheckInCode('event-a', null, secret), null);
+});
+
+test('segredo curto e identificador inválido falham fechado', () => {
+  assert.throws(() => issueCheckInCode('event-a', id, 'short'));
+  assert.throws(() => issueCheckInCode('event-a', '1', secret));
+});
+
+
+===== apps/api/src/event-desk-policy.ts | blob f94909c65f2439444e87269a13d705eb5bd14e5b =====
+export type DeskSearchKind = 'NAME' | 'EMAIL' | 'DOCUMENT' | 'PROTOCOL';
+
+export type DeskSearchInput = { kind: DeskSearchKind; value: string };
+
+export class DeskPolicyError extends Error {}
+
+const KINDS = new Set<DeskSearchKind>(['NAME', 'EMAIL', 'DOCUMENT', 'PROTOCOL']);
+const PROTOCOL = /^EVO-[A-F0-9]{16}$/u;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
+const RESERVATION_ID = /^[a-z0-9]{10,40}$/u;
+const ACTIVITY_ID = /^[a-z0-9]{10,40}$/u;
+
+const OPERATIONAL = ['credential', 'access_control', 'material_delivery', 'registration'] as const;
+export type OperationalCapability = (typeof OPERATIONAL)[number];
+
+export function operationalCapabilities(active: readonly string[]): OperationalCapability[] {
+  const enabled = new Set(active);
+  return OPERATIONAL.filter((code) => enabled.has(code));
+}
+
+export function deskAllows(active: readonly string[], capability: OperationalCapability): boolean {
+  return operationalCapabilities(active).includes(capability);
+}
+
+export function deskSearchAllowed(active: readonly string[]): boolean {
+  return operationalCapabilities(active).some((code) => code === 'credential' || code === 'access_control' || code === 'material_delivery');
+}
+
+export function normalizeDeskSearch(input: unknown): DeskSearchInput {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new DeskPolicyError('Busca inválida.');
+  const raw = input as Record<string, unknown>;
+  if (Object.keys(raw).some((key) => key !== 'kind' && key !== 'value') || !KINDS.has(raw.kind as DeskSearchKind) || typeof raw.value !== 'string' || raw.value.length > 254) {
+    throw new DeskPolicyError('Busca inválida.');
+  }
+  const kind = raw.kind as DeskSearchKind;
+  const value = raw.value.trim();
+  if (kind === 'NAME') {
+    const name = value.replace(/\s+/gu, ' ');
+    if (!/^[\p{L}\p{M} .'-]{3,80}$/u.test(name) || (name.match(/\p{L}/gu)?.length ?? 0) < 3) {
+      throw new DeskPolicyError('Informe ao menos três letras do nome.');
+    }
+    return { kind, value: name };
+  }
+  if (kind === 'EMAIL') {
+    const email = value.toLowerCase();
+    if (email.length > 254 || !EMAIL.test(email)) throw new DeskPolicyError('E-mail inválido.');
+    return { kind, value: email };
+  }
+  if (kind === 'DOCUMENT') {
+    if (!/^[A-Za-z0-9 ./-]{5,50}$/u.test(value)) throw new DeskPolicyError('Documento inválido.');
+    const document = value.replace(/[ ./-]/gu, '').toUpperCase();
+    if (document.length < 5 || document.length > 40) throw new DeskPolicyError('Documento inválido.');
+    return { kind, value: document };
+  }
+  const protocol = value.toUpperCase();
+  if (!PROTOCOL.test(protocol)) throw new DeskPolicyError('Protocolo inválido.');
+  return { kind, value: protocol };
+}
+
+export function normalizeReservationId(value: unknown): string {
+  if (typeof value !== 'string' || !RESERVATION_ID.test(value)) throw new DeskPolicyError('Inscrição inválida.');
+  return value;
+}
+
+export function normalizeActivityId(value: unknown): string {
+  if (typeof value !== 'string' || !ACTIVITY_ID.test(value)) throw new DeskPolicyError('Atividade inválida.');
+  return value;
+}
+
+export function deskDisplayName(data: unknown): string {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return 'Participante';
+  const record = data as Record<string, unknown>;
+  const preferred = typeof record.preferred_name === 'string' ? record.preferred_name.trim() : '';
+  const full = typeof record.full_name === 'string' ? record.full_name.trim() : '';
+  const name = preferred || full;
+  if (name.length < 2 || name.length > 180) return 'Participante';
+  return name;
+}
+
+export function deskCanConfirmFreeRegistration(finalPriceCents: number): boolean {
+  return finalPriceCents === 0;
+}
+
+export const SELF_SERVICE_METHODS = ['CPF', 'EMAIL', 'QR', 'PROTOCOL'] as const;
+export type SelfServiceMethod = (typeof SELF_SERVICE_METHODS)[number];
+
+const SELF_SERVICE_FLAGS = { CPF: 'cpf', EMAIL: 'email', QR: 'qr', PROTOCOL: 'protocol' } as const;
+
+export function readSelfServiceMethods(config: unknown): SelfServiceMethod[] {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return [];
+  const selfService = (config as { selfService?: unknown }).selfService;
+  if (!selfService || typeof selfService !== 'object' || Array.isArray(selfService)) return [];
+  const record = selfService as Record<string, unknown>;
+  return SELF_SERVICE_METHODS.filter((method) => record[SELF_SERVICE_FLAGS[method]] === true);
+}
+
+export function mergeSelfServiceConfig(current: unknown, methods: readonly SelfServiceMethod[]): Record<string, unknown> {
+  const base = current && typeof current === 'object' && !Array.isArray(current)
+    ? { ...(current as Record<string, unknown>) }
+    : {};
+  const enabled = new Set(methods);
+  return {
+    ...base,
+    selfService: {
+      cpf: enabled.has('CPF'),
+      email: enabled.has('EMAIL'),
+      qr: enabled.has('QR'),
+      protocol: enabled.has('PROTOCOL'),
+    },
+  };
+}
+
+export function normalizeSelfServiceMethods(input: unknown): SelfServiceMethod[] {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new DeskPolicyError('Configuração de autoatendimento inválida.');
+  }
+  const raw = input as Record<string, unknown>;
+  const required = ['cpf', 'email', 'qr'] as const;
+  const optional = ['protocol'] as const;
+  const allowed = new Set<string>([...required, ...optional]);
+  if (Object.keys(raw).some((key) => !allowed.has(key)) || required.some((flag) => typeof raw[flag] !== 'boolean')) {
+    throw new DeskPolicyError('Configuração de autoatendimento inválida.');
+  }
+  if (raw.protocol !== undefined && typeof raw.protocol !== 'boolean') {
+    throw new DeskPolicyError('Configuração de autoatendimento inválida.');
+  }
+  return SELF_SERVICE_METHODS.filter((method) => raw[SELF_SERVICE_FLAGS[method]] === true);
+}
+
+export function normalizeSelfServiceDocument(value: string): string {
+  const document = value.trim().replace(/[ .\/-]/gu, '').toUpperCase();
+  if (!/^[A-Z0-9]{5,40}$/u.test(document)) throw new DeskPolicyError('Informe um CPF ou passaporte válido.');
+  // A ficha também recusa 11 dígitos que não formam CPF válido, então nenhum passaporte assim chega ao hash.
+  if (/^\d{11}$/u.test(document) && !isValidCpf(document)) throw new DeskPolicyError('Informe um CPF válido.');
+  return document;
+}
+
+function isValidCpf(value: string): boolean {
+  if (!/^\d{11}$/u.test(value) || /^(\d)\1{10}$/u.test(value)) return false;
+  return [9, 10].every((size) => {
+    const sum = Array.from(value.slice(0, size)).reduce((total, digit, index) => total + Number(digit) * (size + 1 - index), 0);
+    const remainder = (sum * 10) % 11;
+    return Number(value[size]) === (remainder === 10 ? 0 : remainder);
+  });
+}
+
+export function normalizeSelfServiceRequest(input: unknown): { method: SelfServiceMethod; value: string } {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new DeskPolicyError('Identificação inválida.');
+  const raw = input as Record<string, unknown>;
+  if (Object.keys(raw).some((key) => key !== 'method' && key !== 'value') || !SELF_SERVICE_METHODS.includes(raw.method as SelfServiceMethod)) {
+    throw new DeskPolicyError('Identificação inválida.');
+  }
+  const method = raw.method as SelfServiceMethod;
+  if (typeof raw.value !== 'string' || raw.value.length > 254) throw new DeskPolicyError('Identificação inválida.');
+  if (method === 'CPF') {
+    return { method, value: normalizeSelfServiceDocument(raw.value) };
+  }
+  if (method === 'EMAIL') {
+    const email = raw.value.trim().toLowerCase();
+    if (email.length > 254 || !EMAIL.test(email)) throw new DeskPolicyError('Informe um e-mail válido.');
+    return { method, value: email };
+  }
+  if (method === 'PROTOCOL') {
+    const protocol = raw.value.trim().toUpperCase();
+    if (!PROTOCOL.test(protocol)) throw new DeskPolicyError('Informe o número da inscrição.');
+    return { method, value: protocol };
+  }
+  const code = raw.value.trim();
+  if (!/^EVQ1\.[a-z0-9]{10,40}\.[a-f0-9]{64}$/iu.test(code) && !/^EVB1\.[a-z0-9]{10,40}\.[a-f0-9]{16}$/iu.test(code)) {
+    throw new DeskPolicyError('QR Code inválido.');
+  }
+  return { method, value: code };
+}
+
+export const LABEL_PRESETS = {
+  '4x2': { widthMm: 40, heightMm: 20 },
+  '6x3': { widthMm: 60, heightMm: 30 },
+  '8x3': { widthMm: 80, heightMm: 30 },
+  '9x4': { widthMm: 90, heightMm: 40 },
+  '10x5': { widthMm: 100, heightMm: 50 },
+} as const;
+export type LabelPreset = keyof typeof LABEL_PRESETS | 'custom';
+export type LabelCodeMode = 'QR' | 'BARCODE' | 'BOTH';
+export type LabelConfig = {
+  preset: LabelPreset;
+  widthMm: number;
+  heightMm: number;
+  showName: boolean;
+  nameField: string;
+  showCompany: boolean;
+  companyField: string;
+  extraFields: string[];
+  showCategory: boolean;
+  codeMode: LabelCodeMode;
+};
+
+const LABEL_FIELD = /^[a-z][a-z0-9_]{1,63}$/u;
+const BLOCKED_LABEL_FIELDS = new Set([
+  'identity_document', 'email', 'phone', 'cnpj', 'birth_date', 'sex', 'participant_photo',
+  'professional_registration', 'postal_code', 'street', 'address_number', 'address_complement',
+  'district', 'terms_acceptance', 'registration_type', 'event_communications_consent',
+  'future_communications_consent', 'image_use_consent',
+]);
+
+export function labelFieldAllowed(code: string): boolean {
+  return LABEL_FIELD.test(code) && !BLOCKED_LABEL_FIELDS.has(code);
+}
+
+export function defaultLabelConfig(): LabelConfig {
+  return {
+    preset: '9x4',
+    widthMm: 90,
+    heightMm: 40,
+    showName: true,
+    nameField: 'preferred_name',
+    showCompany: true,
+    companyField: 'institution',
+    extraFields: [],
+    showCategory: true,
+    codeMode: 'QR',
+  };
+}
+
+export function readLabelConfig(config: unknown): LabelConfig {
+  const defaults = defaultLabelConfig();
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return defaults;
+  const label = (config as { label?: unknown }).label;
+  if (!label || typeof label !== 'object' || Array.isArray(label)) return defaults;
+  try {
+    // Old printer settings may predate extraFields or other optional controls.
+    // Hydrate only known keys on READ: a missing key must not reset valid
+    // historical name/company fields, paper size, category or barcode mode.
+    // Writes still use the strict normalizeLabelConfig contract below.
+    const stored = label as Record<string, unknown>;
+    const hydrated: Record<string, unknown> = { ...defaults };
+    for (const key of Object.keys(defaults)) {
+      if (Object.prototype.hasOwnProperty.call(stored, key)) hydrated[key] = stored[key];
+    }
+    return normalizeLabelConfig(hydrated);
+  } catch {
+    return defaults;
+  }
+}
+
+export function normalizeLabelConfig(input: unknown): LabelConfig {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new DeskPolicyError('Configuração da etiqueta inválida.');
+  const raw = input as Record<string, unknown>;
+  const allowed = new Set(['preset', 'widthMm', 'heightMm', 'showName', 'nameField', 'showCompany', 'companyField', 'extraFields', 'showCategory', 'codeMode']);
+  if (Object.keys(raw).some((key) => !allowed.has(key))) throw new DeskPolicyError('Configuração da etiqueta inválida.');
+  if (typeof raw.preset !== 'string' || (raw.preset !== 'custom' && !Object.hasOwn(LABEL_PRESETS, raw.preset))) {
+    throw new DeskPolicyError('Tamanho da etiqueta inválido.');
+  }
+  const preset = raw.preset as LabelPreset;
+  const size = preset === 'custom'
+    ? { widthMm: raw.widthMm, heightMm: raw.heightMm }
+    : LABEL_PRESETS[preset];
+  const widthMm = Number(size.widthMm);
+  const heightMm = Number(size.heightMm);
+  if (!Number.isInteger(widthMm) || !Number.isInteger(heightMm) || widthMm < 30 || widthMm > 120 || heightMm < 15 || heightMm > 80) {
+    throw new DeskPolicyError('A etiqueta personalizada precisa ter entre 3×1,5 cm e 12×8 cm.');
+  }
+  const nameField = typeof raw.nameField === 'string' ? raw.nameField : '';
+  const companyField = typeof raw.companyField === 'string' ? raw.companyField : '';
+  if (!labelFieldAllowed(nameField) || !labelFieldAllowed(companyField)) throw new DeskPolicyError('Escolha campos da ficha que podem sair na etiqueta.');
+  if (!Array.isArray(raw.extraFields) || raw.extraFields.length > 2 || raw.extraFields.some((field) => typeof field !== 'string' || !labelFieldAllowed(field))) {
+    throw new DeskPolicyError('Escolha até dois campos da ficha para as linhas da etiqueta.');
+  }
+  const extraFields = [...new Set(raw.extraFields)];
+  if (extraFields.includes(nameField) || extraFields.includes(companyField)) throw new DeskPolicyError('Use cada campo uma única vez na etiqueta.');
+  if (typeof raw.showName !== 'boolean' || typeof raw.showCompany !== 'boolean' || typeof raw.showCategory !== 'boolean') {
+    throw new DeskPolicyError('Configuração da etiqueta inválida.');
+  }
+  if (raw.codeMode !== 'QR' && raw.codeMode !== 'BARCODE' && raw.codeMode !== 'BOTH') throw new DeskPolicyError('Escolha o código da etiqueta.');
+  return {
+    preset,
+    widthMm,
+    heightMm,
+    showName: raw.showName,
+    nameField,
+    showCompany: raw.showCompany,
+    companyField,
+    extraFields,
+    showCategory: raw.showCategory,
+    codeMode: raw.codeMode,
+  };
+}
+
+export function mergeLabelConfig(current: unknown, label: LabelConfig): Record<string, unknown> {
+  const base = current && typeof current === 'object' && !Array.isArray(current)
+    ? { ...(current as Record<string, unknown>) }
+    : {};
+  // Updating printer controls must not silently erase unknown historical
+  // keys that may still be used by older label configurations. The current
+  // contract is validated before this merge; legacy keys remain inert here.
+  const previous = base.label && typeof base.label === 'object' && !Array.isArray(base.label)
+    ? base.label as Record<string, unknown>
+    : {};
+  return { ...base, label: { ...previous, ...label } };
+}
+
+function labelValue(data: Record<string, unknown>, code: string): string {
+  const value = data[code];
+  // Never truncate the historical label path before layout can measure it.
+  // The shared renderer scales text and warns about unreadable paper sizes.
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (code === 'city_state') {
+    return [labelValue(data, 'city'), labelValue(data, 'state')].filter(Boolean).join(' / ');
+  }
+  return '';
+}
+
+export function labelText(data: unknown, categoryName: string, config: LabelConfig) {
+  const record = data && typeof data === 'object' && !Array.isArray(data) ? data as Record<string, unknown> : {};
+  const named = labelValue(record, config.nameField) || deskDisplayName(data);
+  return {
+    name: config.showName ? named : null,
+    company: config.showCompany ? labelValue(record, config.companyField) || null : null,
+    lines: config.extraFields.map((field) => labelValue(record, field)).filter((line) => line.length > 0),
+    category: config.showCategory ? categoryName : null,
+  };
+}
+
+
