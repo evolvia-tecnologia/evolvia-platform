@@ -1,0 +1,877 @@
+EVOLVIA G08.2-B — Publication routes, authorization and persistence
+Develop: ec8d7fb4fade09e7c04bab04ea45c5f7c84c356d
+
+===== apps/api/src/event-publication/event-publication.controller.ts | blob 039b31f9a53760039218cb3aa847c31ea182dd9c =====
+import { Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
+import { AuthGuard, AuthenticatedRequest } from '../auth.guard';
+import {
+  CreateEventPublicationSectionDto,
+  ReorderEventPublicationSectionsDto,
+  RemoveEventPublicationSectionDto,
+  RemoveEventPublicationMediaDto,
+  TransitionEventPublicationDto,
+  UpdateEventPublicationDto,
+  UpdateEventPublicationSectionDto,
+  UploadEventPublicationMediaDto,
+} from './event-publication.dto';
+import { EVENT_MEDIA_USAGES, EventMediaUsageValue } from './event-publication-media.policy';
+import { EventPublicationMediaService } from './event-publication-media.service';
+import { EventPublicationPreviewService } from './event-publication-preview.service';
+import { EventPublicationSectionsService } from './event-publication-sections.service';
+import { EventPublicationService } from './event-publication.service';
+
+@UseGuards(AuthGuard)
+@Controller('events/:eventId/publication')
+export class EventPublicationController {
+  constructor(
+    private readonly publication: EventPublicationService,
+    private readonly preview: EventPublicationPreviewService,
+    private readonly sections: EventPublicationSectionsService,
+    private readonly media: EventPublicationMediaService,
+  ) {}
+
+  @Get()
+  getAdmin(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string) {
+    return this.publication.getAdmin(request.user!.id, eventId);
+  }
+
+  @Get('preview')
+  getPreview(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string) {
+    return this.preview.getPreview(request.user!.id, eventId);
+  }
+
+  @Patch()
+  updateAdmin(
+    @Req() request: AuthenticatedRequest,
+    @Param('eventId') eventId: string,
+    @Body() dto: UpdateEventPublicationDto,
+  ) {
+    return this.publication.updateAdmin(request.user!.id, eventId, dto);
+  }
+
+  @Post('media')
+  uploadMedia(
+    @Req() request: AuthenticatedRequest,
+    @Param('eventId') eventId: string,
+    @Body() dto: UploadEventPublicationMediaDto,
+  ) {
+    return this.media.upload(request.user!.id, eventId, dto);
+  }
+
+  @Get('media')
+  listMedia(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string) {
+    return this.media.listAdmin(request.user!.id, eventId);
+  }
+
+  @Get('media/:usage')
+  async getMedia(
+    @Req() request: AuthenticatedRequest,
+    @Param('eventId') eventId: string,
+    @Param('usage') rawUsage: string,
+    @Res() response: { setHeader(name: string, value: string | number): void; end(body: Buffer): void },
+  ) {
+    const usage = this.mediaUsage(rawUsage);
+    const result = await this.media.readAdmin(request.user!.id, eventId, usage);
+    response.setHeader('Content-Type', result.row.mimeType);
+    response.setHeader('Content-Length', result.bytes.length);
+    response.setHeader('Cache-Control', result.cacheControl);
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Content-Disposition', 'inline');
+    response.end(result.bytes);
+  }
+
+  @Delete('media/:usage')
+  removeMedia(
+    @Req() request: AuthenticatedRequest,
+    @Param('eventId') eventId: string,
+    @Param('usage') rawUsage: string,
+    @Body() dto: RemoveEventPublicationMediaDto,
+  ) {
+    return this.media.remove(request.user!.id, eventId, this.mediaUsage(rawUsage), dto);
+  }
+
+  @Post('status')
+  transitionStatus(
+    @Req() request: AuthenticatedRequest,
+    @Param('eventId') eventId: string,
+    @Body() dto: TransitionEventPublicationDto,
+  ) {
+    return this.publication.transitionStatus(request.user!.id, eventId, dto);
+  }
+
+  @Post('sections')
+  createSection(
+    @Req() request: AuthenticatedRequest,
+    @Param('eventId') eventId: string,
+    @Body() dto: CreateEventPublicationSectionDto,
+  ) {
+    return this.sections.create(request.user!.id, eventId, dto);
+  }
+
+  @Patch('sections/:sectionId')
+  updateSection(
+    @Req() request: AuthenticatedRequest,
+    @Param('eventId') eventId: string,
+    @Param('sectionId') sectionId: string,
+    @Body() dto: UpdateEventPublicationSectionDto,
+  ) {
+    return this.sections.update(request.user!.id, eventId, sectionId, dto);
+  }
+
+  @Put('sections/order')
+  reorderSections(
+    @Req() request: AuthenticatedRequest,
+    @Param('eventId') eventId: string,
+    @Body() dto: ReorderEventPublicationSectionsDto,
+  ) {
+    return this.sections.reorder(request.user!.id, eventId, dto);
+  }
+
+  @Delete('sections/:sectionId')
+  removeSection(
+    @Req() request: AuthenticatedRequest,
+    @Param('eventId') eventId: string,
+    @Param('sectionId') sectionId: string,
+    @Body() dto: RemoveEventPublicationSectionDto,
+  ) {
+    return this.sections.remove(request.user!.id, eventId, sectionId, dto);
+  }
+
+  private mediaUsage(rawUsage: string): EventMediaUsageValue {
+    if (!EVENT_MEDIA_USAGES.includes(rawUsage as EventMediaUsageValue)) {
+      throw new NotFoundException('Mídia não encontrada.');
+    }
+    return rawUsage as EventMediaUsageValue;
+  }
+}
+
+
+===== apps/api/src/event-publication/event-publication.dto.ts | blob 51b2c733316df494ac41fa5d7ff911b0897f764a =====
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsBoolean,
+  IsEmail,
+  IsIn,
+  IsInt,
+  IsObject,
+  IsOptional,
+  IsString,
+  MaxLength,
+  Max,
+  Min,
+} from 'class-validator';
+
+export const EVENT_PUBLICATION_SECTION_KINDS = [
+  'TEXT',
+  'HIGHLIGHT',
+  'CANONICAL_REFERENCE',
+] as const;
+
+export const EVENT_PUBLICATION_CANONICAL_SOURCE_TYPES = [
+  'SCIENTIFIC_GUEST',
+  'SCIENTIFIC_ACTIVITY',
+] as const;
+
+export class UpdateEventPublicationDto {
+  @IsInt()
+  @Min(0)
+  revision!: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(280)
+  shortDescription?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(12000)
+  fullDescription?: string | null;
+
+  @IsOptional()
+  @IsEmail()
+  @MaxLength(160)
+  publicContactEmail?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  publicContactPhone?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  seoTitle?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(320)
+  seoDescription?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  accessibilitySummary?: string | null;
+
+  @IsOptional()
+  @IsObject()
+  themeConfig?: Record<string, unknown> | null;
+}
+
+export const EVENT_PUBLICATION_TARGET_STATUSES = [
+  'HOMOLOGATION',
+  'READY_TO_PUBLISH',
+  'PUBLISHED',
+  'SETUP',
+] as const;
+
+export class TransitionEventPublicationDto {
+  @IsIn(EVENT_PUBLICATION_TARGET_STATUSES)
+  targetStatus!: (typeof EVENT_PUBLICATION_TARGET_STATUSES)[number];
+
+  @IsInt()
+  @Min(1)
+  publicationRevision!: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  confirmation?: string;
+}
+
+export class CreateEventPublicationSectionDto {
+  @IsIn(EVENT_PUBLICATION_SECTION_KINDS)
+  kind!: (typeof EVENT_PUBLICATION_SECTION_KINDS)[number];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  title?: string | null;
+
+  @IsBoolean()
+  enabled!: boolean;
+
+  @IsInt()
+  @Min(0)
+  @Max(9999)
+  sortOrder!: number;
+
+  @IsObject()
+  content!: Record<string, unknown>;
+
+  @IsOptional()
+  @IsIn(EVENT_PUBLICATION_CANONICAL_SOURCE_TYPES)
+  canonicalSourceType?: (typeof EVENT_PUBLICATION_CANONICAL_SOURCE_TYPES)[number] | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  canonicalSourceId?: string | null;
+}
+
+export class UpdateEventPublicationSectionDto {
+  @IsInt()
+  @Min(1)
+  revision!: number;
+
+  @IsOptional()
+  @IsIn(EVENT_PUBLICATION_SECTION_KINDS)
+  kind?: (typeof EVENT_PUBLICATION_SECTION_KINDS)[number];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  title?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  enabled?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(9999)
+  sortOrder?: number;
+
+  @IsOptional()
+  @IsObject()
+  content?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsIn(EVENT_PUBLICATION_CANONICAL_SOURCE_TYPES)
+  canonicalSourceType?: (typeof EVENT_PUBLICATION_CANONICAL_SOURCE_TYPES)[number] | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  canonicalSourceId?: string | null;
+}
+
+export class ReorderEventPublicationSectionsDto {
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  sectionIds!: string[];
+
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  sectionRevisions!: number[];
+}
+
+export class RemoveEventPublicationSectionDto {
+  @IsInt()
+  @Min(1)
+  revision!: number;
+}
+
+export const EVENT_PUBLICATION_MEDIA_USAGES = ['LOGO', 'COVER', 'SOCIAL_SHARE'] as const;
+
+export class UploadEventPublicationMediaDto {
+  @IsIn(EVENT_PUBLICATION_MEDIA_USAGES)
+  usage!: (typeof EVENT_PUBLICATION_MEDIA_USAGES)[number];
+
+  @IsString()
+  @MaxLength(7_000_000)
+  contentBase64!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  altText?: string | null;
+
+  @IsBoolean()
+  decorative!: boolean;
+
+  @IsInt()
+  @Min(0)
+  publicationRevision!: number;
+}
+
+export class RemoveEventPublicationMediaDto {
+  @IsInt()
+  @Min(1)
+  publicationRevision!: number;
+}
+
+
+===== apps/api/src/event-publication/event-publication.repository.ts | blob 07f9e34630d677059261d73620d9bed714f64d56 =====
+import { Injectable } from '@nestjs/common';
+import { EventFormat, EventStatus, Prisma } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
+import { PrismaService } from '../prisma.service';
+
+export type EventPublicationLockedEvent = {
+  id: string;
+  organizationId: string;
+  name: string;
+  slug: string;
+  status: EventStatus;
+  format: EventFormat;
+  startDate: Date | null;
+  endDate: Date | null;
+  timeZone: string | null;
+  venue: string | null;
+  updatedAt: Date;
+};
+
+export type EventPublicationRow = {
+  id: string;
+  organizationId: string;
+  eventId: string;
+  shortDescription: string | null;
+  fullDescription: string | null;
+  publicContactEmail: string | null;
+  publicContactPhone: string | null;
+  logoAssetId: string | null;
+  coverAssetId: string | null;
+  seoTitle: string | null;
+  seoDescription: string | null;
+  socialImageAssetId: string | null;
+  accessibilitySummary: string | null;
+  themeConfig: Prisma.JsonValue | null;
+  revision: number;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export type EventPublicationSectionRow = {
+  id: string;
+  organizationId: string;
+  eventId: string;
+  publicationId: string;
+  kind: string;
+  title: string | null;
+  enabled: boolean;
+  sortOrder: number;
+  content: Prisma.JsonValue;
+  canonicalSourceType: string | null;
+  canonicalSourceId: string | null;
+  revision: number;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export type EventPublicationEditable = Pick<
+  EventPublicationRow,
+  | 'shortDescription'
+  | 'fullDescription'
+  | 'publicContactEmail'
+  | 'publicContactPhone'
+  | 'seoTitle'
+  | 'seoDescription'
+  | 'accessibilitySummary'
+  | 'themeConfig'
+>;
+
+export type EventPublicationSectionEditable = Pick<
+  EventPublicationSectionRow,
+  | 'kind'
+  | 'title'
+  | 'enabled'
+  | 'sortOrder'
+  | 'content'
+  | 'canonicalSourceType'
+  | 'canonicalSourceId'
+>;
+
+type QueryClient = PrismaService | Prisma.TransactionClient;
+
+const PUBLICATION_COLUMNS = Prisma.sql`
+  "id",
+  "organizationId",
+  "eventId",
+  "shortDescription",
+  "fullDescription",
+  "publicContactEmail",
+  "publicContactPhone",
+  "logoAssetId",
+  "coverAssetId",
+  "seoTitle",
+  "seoDescription",
+  "socialImageAssetId",
+  "accessibilitySummary",
+  "themeConfig",
+  "revision",
+  "createdAt",
+  "updatedAt"
+`;
+
+const SECTION_COLUMNS = Prisma.sql`
+  "id",
+  "organizationId",
+  "eventId",
+  "publicationId",
+  "kind",
+  "title",
+  "enabled",
+  "sortOrder",
+  "content",
+  "canonicalSourceType",
+  "canonicalSourceId",
+  "revision",
+  "createdAt",
+  "updatedAt"
+`;
+
+@Injectable()
+export class EventPublicationRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async lockEventScope(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+    eventId: string,
+  ): Promise<EventPublicationLockedEvent | null> {
+    const rows = await tx.$queryRaw<EventPublicationLockedEvent[]>(Prisma.sql`
+      SELECT
+        "id",
+        "organizationId",
+        "name",
+        "slug",
+        "status",
+        "format",
+        "startDate",
+        "endDate",
+        "timeZone",
+        "venue",
+        "updatedAt"
+      FROM "Event"
+      WHERE "id" = ${eventId} AND "organizationId" = ${organizationId}
+      FOR UPDATE
+    `);
+    return rows[0] ?? null;
+  }
+
+  async transitionEventStatus(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+    eventId: string,
+    fromStatus: EventStatus,
+    toStatus: EventStatus,
+  ): Promise<{ status: EventStatus; updatedAt: Date } | null> {
+    const rows = await tx.$queryRaw<Array<{ status: EventStatus; updatedAt: Date }>>(Prisma.sql`
+      UPDATE "Event"
+      SET "status" = ${toStatus}::"EventStatus", "updatedAt" = CURRENT_TIMESTAMP
+      WHERE
+        "id" = ${eventId}
+        AND "organizationId" = ${organizationId}
+        AND "status" = ${fromStatus}::"EventStatus"
+      RETURNING "status", "updatedAt"
+    `);
+    return rows[0] ?? null;
+  }
+
+  async findByScope(
+    client: QueryClient,
+    organizationId: string,
+    eventId: string,
+  ): Promise<EventPublicationRow | null> {
+    const rows = await client.$queryRaw<EventPublicationRow[]>(Prisma.sql`
+      SELECT ${PUBLICATION_COLUMNS}
+      FROM "EventPublication"
+      WHERE "eventId" = ${eventId} AND "organizationId" = ${organizationId}
+      LIMIT 1
+    `);
+    return rows[0] ?? null;
+  }
+
+  async findSectionsByScope(
+    client: QueryClient,
+    organizationId: string,
+    eventId: string,
+    publicationId: string,
+  ): Promise<EventPublicationSectionRow[]> {
+    return client.$queryRaw<EventPublicationSectionRow[]>(Prisma.sql`
+      SELECT ${SECTION_COLUMNS}
+      FROM "EventPublicationSection"
+      WHERE
+        "organizationId" = ${organizationId}
+        AND "eventId" = ${eventId}
+        AND "publicationId" = ${publicationId}
+      ORDER BY "sortOrder" ASC, "id" ASC
+    `);
+  }
+
+  async findSectionByScope(
+    client: QueryClient,
+    organizationId: string,
+    eventId: string,
+    publicationId: string,
+    sectionId: string,
+  ): Promise<EventPublicationSectionRow | null> {
+    const rows = await client.$queryRaw<EventPublicationSectionRow[]>(Prisma.sql`
+      SELECT ${SECTION_COLUMNS}
+      FROM "EventPublicationSection"
+      WHERE
+        "id" = ${sectionId}
+        AND "organizationId" = ${organizationId}
+        AND "eventId" = ${eventId}
+        AND "publicationId" = ${publicationId}
+      LIMIT 1
+    `);
+    return rows[0] ?? null;
+  }
+
+  async create(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+    eventId: string,
+    editable: EventPublicationEditable,
+  ): Promise<EventPublicationRow> {
+    const id = randomUUID();
+    const themeConfigSql = this.jsonSql(editable.themeConfig);
+    const rows = await tx.$queryRaw<EventPublicationRow[]>(Prisma.sql`
+      INSERT INTO "EventPublication" (
+        "id",
+        "organizationId",
+        "eventId",
+        "shortDescription",
+        "fullDescription",
+        "publicContactEmail",
+        "publicContactPhone",
+        "seoTitle",
+        "seoDescription",
+        "accessibilitySummary",
+        "themeConfig",
+        "revision",
+        "createdAt",
+        "updatedAt"
+      ) VALUES (
+        ${id},
+        ${organizationId},
+        ${eventId},
+        ${editable.shortDescription},
+        ${editable.fullDescription},
+        ${editable.publicContactEmail},
+        ${editable.publicContactPhone},
+        ${editable.seoTitle},
+        ${editable.seoDescription},
+        ${editable.accessibilitySummary},
+        ${themeConfigSql},
+        1,
+        CURRENT_TIMESTAMP,
+        CURRENT_TIMESTAMP
+      )
+      RETURNING ${PUBLICATION_COLUMNS}
+    `);
+    return rows[0];
+  }
+
+  async updateIfRevision(
+    tx: Prisma.TransactionClient,
+    current: EventPublicationRow,
+    expectedRevision: number,
+    editable: EventPublicationEditable,
+  ): Promise<EventPublicationRow | null> {
+    const themeConfigSql = this.jsonSql(editable.themeConfig);
+    const rows = await tx.$queryRaw<EventPublicationRow[]>(Prisma.sql`
+      UPDATE "EventPublication"
+      SET
+        "shortDescription" = ${editable.shortDescription},
+        "fullDescription" = ${editable.fullDescription},
+        "publicContactEmail" = ${editable.publicContactEmail},
+        "publicContactPhone" = ${editable.publicContactPhone},
+        "seoTitle" = ${editable.seoTitle},
+        "seoDescription" = ${editable.seoDescription},
+        "accessibilitySummary" = ${editable.accessibilitySummary},
+        "themeConfig" = ${themeConfigSql},
+        "revision" = "revision" + 1,
+        "updatedAt" = CURRENT_TIMESTAMP
+      WHERE
+        "id" = ${current.id}
+        AND "eventId" = ${current.eventId}
+        AND "organizationId" = ${current.organizationId}
+        AND "revision" = ${expectedRevision}
+      RETURNING ${PUBLICATION_COLUMNS}
+    `);
+    return rows[0] ?? null;
+  }
+
+  async createSection(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+    eventId: string,
+    publicationId: string,
+    editable: EventPublicationSectionEditable,
+  ): Promise<EventPublicationSectionRow> {
+    const id = randomUUID();
+    const contentSql = this.jsonSql(editable.content);
+    const rows = await tx.$queryRaw<EventPublicationSectionRow[]>(Prisma.sql`
+      INSERT INTO "EventPublicationSection" (
+        "id",
+        "organizationId",
+        "eventId",
+        "publicationId",
+        "kind",
+        "title",
+        "enabled",
+        "sortOrder",
+        "content",
+        "canonicalSourceType",
+        "canonicalSourceId",
+        "revision",
+        "createdAt",
+        "updatedAt"
+      ) VALUES (
+        ${id},
+        ${organizationId},
+        ${eventId},
+        ${publicationId},
+        ${editable.kind},
+        ${editable.title},
+        ${editable.enabled},
+        ${editable.sortOrder},
+        ${contentSql},
+        ${editable.canonicalSourceType},
+        ${editable.canonicalSourceId},
+        1,
+        CURRENT_TIMESTAMP,
+        CURRENT_TIMESTAMP
+      )
+      RETURNING ${SECTION_COLUMNS}
+    `);
+    return rows[0];
+  }
+
+  async updateSectionIfRevision(
+    tx: Prisma.TransactionClient,
+    current: EventPublicationSectionRow,
+    expectedRevision: number,
+    editable: EventPublicationSectionEditable,
+  ): Promise<EventPublicationSectionRow | null> {
+    const contentSql = this.jsonSql(editable.content);
+    const rows = await tx.$queryRaw<EventPublicationSectionRow[]>(Prisma.sql`
+      UPDATE "EventPublicationSection"
+      SET
+        "kind" = ${editable.kind},
+        "title" = ${editable.title},
+        "enabled" = ${editable.enabled},
+        "sortOrder" = ${editable.sortOrder},
+        "content" = ${contentSql},
+        "canonicalSourceType" = ${editable.canonicalSourceType},
+        "canonicalSourceId" = ${editable.canonicalSourceId},
+        "revision" = "revision" + 1,
+        "updatedAt" = CURRENT_TIMESTAMP
+      WHERE
+        "id" = ${current.id}
+        AND "organizationId" = ${current.organizationId}
+        AND "eventId" = ${current.eventId}
+        AND "publicationId" = ${current.publicationId}
+        AND "revision" = ${expectedRevision}
+      RETURNING ${SECTION_COLUMNS}
+    `);
+    return rows[0] ?? null;
+  }
+
+  async removeSectionIfRevision(
+    tx: Prisma.TransactionClient,
+    current: EventPublicationSectionRow,
+    expectedRevision: number,
+  ): Promise<boolean> {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      DELETE FROM "EventPublicationSection"
+      WHERE
+        "id" = ${current.id}
+        AND "organizationId" = ${current.organizationId}
+        AND "eventId" = ${current.eventId}
+        AND "publicationId" = ${current.publicationId}
+        AND "revision" = ${expectedRevision}
+      RETURNING "id"
+    `);
+    return rows.length === 1;
+  }
+
+  async reorderSections(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+    eventId: string,
+    publicationId: string,
+    orderedSections: Array<{ id: string; revision: number }>,
+  ): Promise<boolean> {
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE "EventPublicationSection"
+      SET "sortOrder" = "sortOrder" + 1000000
+      WHERE
+        "organizationId" = ${organizationId}
+        AND "eventId" = ${eventId}
+        AND "publicationId" = ${publicationId}
+    `);
+
+    for (let index = 0; index < orderedSections.length; index += 1) {
+      const section = orderedSections[index];
+      const affected = await tx.$executeRaw(Prisma.sql`
+        UPDATE "EventPublicationSection"
+        SET
+          "sortOrder" = ${index},
+          "revision" = "revision" + 1,
+          "updatedAt" = CURRENT_TIMESTAMP
+        WHERE
+          "id" = ${section.id}
+          AND "organizationId" = ${organizationId}
+          AND "eventId" = ${eventId}
+          AND "publicationId" = ${publicationId}
+          AND "revision" = ${section.revision}
+      `);
+      if (affected !== 1) return false;
+    }
+    return true;
+  }
+
+  private jsonSql(value: Prisma.JsonValue | null): Prisma.Sql {
+    if (value === null) return Prisma.sql`NULL`;
+    return Prisma.sql`CAST(${JSON.stringify(value)} AS JSONB)`;
+  }
+}
+
+
+===== apps/api/src/authorization.service.ts | blob ce7159504f6171d1654237438c24719721a20a17 =====
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { MembershipRole, MembershipStatus } from '@prisma/client';
+import { PrismaService } from './prisma.service';
+
+@Injectable()
+export class AuthorizationService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async requireMembership(userId: string, organizationId: string) {
+    const membership = await this.prisma.organizationMembership.findUnique({
+      where: { organizationId_userId: { organizationId, userId } },
+      include: { organization: true },
+    });
+
+    if (!membership || membership.status !== MembershipStatus.ACTIVE) {
+      throw new NotFoundException('Organização não encontrada.');
+    }
+    return membership;
+  }
+
+  async requireRole(userId: string, organizationId: string, roles: readonly MembershipRole[]) {
+    const membership = await this.requireMembership(userId, organizationId);
+    if (!roles.includes(membership.role)) {
+      throw new NotFoundException('Organização não encontrada.');
+    }
+    return membership;
+  }
+}
+
+
+===== apps/api/src/membership-policy.ts | blob fa9e38498a8146419633666e3fe93b8fc9d8c06f =====
+import { MembershipRole } from '@prisma/client';
+
+export const EVENT_EDITOR_ROLES: readonly MembershipRole[] = [
+  MembershipRole.OWNER,
+  MembershipRole.ADMIN,
+  MembershipRole.MANAGER,
+];
+
+export function canManageMembers(role: MembershipRole): boolean {
+  return role === MembershipRole.OWNER || role === MembershipRole.ADMIN;
+}
+
+export function canAssignRole(
+  actorRole: MembershipRole,
+  currentTargetRole: MembershipRole | null,
+  requestedRole: MembershipRole,
+): boolean {
+  if (!canManageMembers(actorRole)) return false;
+  if (actorRole === MembershipRole.OWNER) return true;
+  return currentTargetRole !== MembershipRole.OWNER && requestedRole !== MembershipRole.OWNER;
+}
+
+export function requiresAnotherOwner(
+  currentRole: MembershipRole,
+  requestedRole: MembershipRole | null,
+): boolean {
+  return currentRole === MembershipRole.OWNER && requestedRole !== MembershipRole.OWNER;
+}
+
+
+===== apps/api/src/auth.guard.ts | blob 954fe328c506811a9836ce54086bab3fe7d4b52a =====
+import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { JWT_VERIFY_OPTIONS } from './access-shield';
+
+export interface AuthenticatedRequest {
+  user?: { id: string; email: string };
+  headers: { authorization?: string };
+}
+
+@Injectable()
+export class AuthGuard implements CanActivate {
+  constructor(private readonly jwt: JwtService) {}
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
+    const authorization = request.headers.authorization;
+    if (!authorization?.startsWith('Bearer ')) throw new UnauthorizedException('Sessão não informada.');
+    try {
+      const payload = await this.jwt.verifyAsync<{ sub?: unknown; email?: unknown }>(authorization.slice(7), JWT_VERIFY_OPTIONS);
+      if (!payload || typeof payload.sub !== 'string' || payload.sub.length < 8 || typeof payload.email !== 'string' || !payload.email.includes('@')) {
+        throw new UnauthorizedException('Sessão inválida ou expirada.');
+      }
+      request.user = { id: payload.sub, email: payload.email };
+      return true;
+    } catch { throw new UnauthorizedException('Sessão inválida ou expirada.'); }
+  }
+}
