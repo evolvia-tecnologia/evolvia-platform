@@ -1,0 +1,863 @@
+EVOLVIA G08.4-B — Label configuration, preview and rendering
+Develop: ec8d7fb4fade09e7c04bab04ea45c5f7c84c356d
+Static audit only. Cross-reference G08.3 and G08.4-A.
+
+===== apps/api/src/credential-category-template.policy.ts | blob fcacd88ddac0b870ec7e2a5a874194bbead24db2 =====
+import { DeskPolicyError, deskDisplayName, labelFieldAllowed } from './event-desk-policy';
+
+/**
+ * Models are stored in eventCapability.config.categoryLabelTemplates, not in
+ * registration fields or a global printer setting. Every lookup is by category ID.
+ */
+export type LabelFieldStyle = { align: 'left' | 'center' | 'right'; bold: boolean; color: string; fontFamily?: 'sans' | 'serif' | 'mono'; fontSizeMm?: number };
+export type CategoryLabelTemplate = { categoryId: string; fields: string[]; styles?: Record<string, LabelFieldStyle> };
+export type CategoryBadgeItem = { code: string; kind: 'text' | 'qr' | 'barcode'; value: string; style?: LabelFieldStyle };
+const DEFAULT_FIELDS = ['preferred_name', 'institution', 'city_state', 'qr'] as const;
+const MAX_FIELDS = 12;
+const SAFE_ID = /^[a-zA-Z0-9_-]{8,64}$/u;
+const VIRTUAL_FIELDS = new Set(['city_state', 'institution', 'preferred_name', 'job_title']);
+
+export function defaultCategoryLabelFields(): string[] { return [...DEFAULT_FIELDS]; }
+// Etiquetas são impressas em papel branco: manter contraste >= 4,5:1 para texto.
+const COLORS = new Set(['#111827', '#1d4ed8', '#065f46', '#9a3412', '#7c2d12', '#6b21a8', '#be123c']);
+const FONT_SIZES_MM = new Set([2, 2.5, 3, 3.5, 4, 4.5, 5, 6]);
+export function normalizeLabelFieldStyles(raw: unknown, fields: ReadonlyArray<string>): Record<string, LabelFieldStyle> {
+  if (raw === undefined || raw === null) return {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new DeskPolicyError('Formatação da etiqueta inválida.');
+  const result: Record<string, LabelFieldStyle> = {};
+  for (const [code, value] of Object.entries(raw)) {
+    if (code === '__proto__' || !fields.includes(code) || !value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new DeskPolicyError('A formatação precisa corresponder a um campo da etiqueta.');
+    }
+    const row = value as Record<string, unknown>;
+    if (Object.keys(row).some((key) => !['align', 'bold', 'color', 'fontFamily', 'fontSizeMm'].includes(key))
+      || typeof row.align !== 'string' || !['left', 'center', 'right'].includes(row.align)
+      || typeof row.bold !== 'boolean' || typeof row.color !== 'string'
+      || !COLORS.has(row.color.toLowerCase())
+      || (row.fontFamily !== undefined && (typeof row.fontFamily !== 'string' || !['sans', 'serif', 'mono'].includes(row.fontFamily)))
+      || (row.fontSizeMm !== undefined && (typeof row.fontSizeMm !== 'number' || !FONT_SIZES_MM.has(row.fontSizeMm)))) {
+      throw new DeskPolicyError('Alinhamento, negrito ou cor não permitidos.');
+    }
+    result[code] = {
+      align: row.align as LabelFieldStyle['align'], bold: row.bold, color: row.color.toLowerCase(),
+      ...(row.fontFamily !== undefined ? { fontFamily: row.fontFamily as LabelFieldStyle['fontFamily'] } : {}),
+      ...(row.fontSizeMm !== undefined ? { fontSizeMm: row.fontSizeMm as number } : {}),
+    };
+  }
+  return result;
+}
+
+
+function availableCode(code: string, available: ReadonlyArray<string>): boolean {
+  return code === 'qr' || code === 'barcode' || (labelFieldAllowed(code)
+    && (available.includes(code) || VIRTUAL_FIELDS.has(code)));
+}
+
+export function normalizeCategoryLabelFields(raw: unknown, available: ReadonlyArray<string>): string[] {
+  if (!Array.isArray(raw) || raw.length > MAX_FIELDS || raw.some((code) =>
+    typeof code !== 'string' || code === '__proto__' || !availableCode(code, available))) {
+    throw new DeskPolicyError('Escolha somente campos permitidos da ficha de inscrição (até 12).');
+  }
+  if (new Set(raw).size !== raw.length) throw new DeskPolicyError('Não repita campos na mesma etiqueta.');
+  return [...raw] as string[];
+}
+
+function configObject(input: unknown): Record<string, unknown> {
+  return input && typeof input === 'object' && !Array.isArray(input)
+    ? input as Record<string, unknown> : {};
+}
+
+export function categoryLabelTemplates(config: unknown): CategoryLabelTemplate[] {
+  const raw = configObject(config).categoryLabelTemplates;
+  if (!Array.isArray(raw)) return [];
+  const valid = raw.flatMap((item): CategoryLabelTemplate[] => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
+    const record = item as Record<string, unknown>;
+    if (typeof record.categoryId !== 'string' || !SAFE_ID.test(record.categoryId)
+      || !Array.isArray(record.fields) || record.fields.length > MAX_FIELDS
+      || new Set(record.fields).size !== record.fields.length
+      || record.fields.some((field) =>
+        typeof field !== 'string' || field === '__proto__' || (field !== 'qr' && field !== 'barcode' && !labelFieldAllowed(field)))) return [];
+    let styles: Record<string, LabelFieldStyle> | undefined;
+    if (record.styles && typeof record.styles === 'object' && !Array.isArray(record.styles)) {
+      // Leitura tolerante de legado: descartar somente o estilo inválido,
+      // sem perder formatações válidas de outros campos ou sua ordem.
+      const validStyles: Record<string, LabelFieldStyle> = {};
+      for (const [code, value] of Object.entries(record.styles)) {
+        try {
+          Object.assign(validStyles, normalizeLabelFieldStyles(Object.fromEntries([[code, value]]), record.fields));
+        } catch { /* Nunca aceitar campo desconhecido, CSS arbitrário ou chave reservada. */ }
+      }
+      if (Object.keys(validStyles).length) styles = validStyles;
+    }
+    return [{ categoryId: record.categoryId, fields: record.fields, ...(styles ? { styles } : {}) }];
+  });
+  // Registros legados duplicados não podem tornar ambígua a etiqueta da categoria.
+  // A última configuração válida prevalece; uma entrada corrompida não apaga a válida.
+  const byCategory = new Map<string, CategoryLabelTemplate>();
+  for (const template of valid) byCategory.set(template.categoryId, template);
+  return [...byCategory.values()];
+}
+
+export function labelTemplateForCategory(config: unknown, categoryId: string): string[] {
+  return categoryLabelTemplates(config).find((item) => item.categoryId === categoryId)?.fields
+    ?? defaultCategoryLabelFields();
+}
+
+export function updateCategoryLabelTemplate(config: unknown, categoryId: string, fields: string[], styles: Record<string, LabelFieldStyle> = {}): Record<string, unknown> {
+  const current = configObject(config);
+  const raw = current.categoryLabelTemplates;
+  // Never normalize the whole persisted array on write: tolerant reads omit
+  // malformed and duplicate legacy entries, but silently deleting those rows
+  // would destroy data belonging to other categories.
+  if (raw !== undefined && !Array.isArray(raw)) {
+    throw new DeskPolicyError('Configuração histórica de etiquetas inválida. Solicite revisão antes de salvar.');
+  }
+  const stored = Array.isArray(raw) ? [...raw] : [];
+  const templates = categoryLabelTemplates(config);
+  const existing = templates.some((item) => item.categoryId === categoryId);
+  if (!existing && templates.length >= 100) throw new DeskPolicyError('O evento excedeu o limite de categorias com etiquetas configuradas.');
+  const updated = { categoryId, fields, ...(Object.keys(styles).length ? { styles } : {}) };
+  // Replace only the last valid model for this category, preserving every
+  // unrelated raw record (including malformed, duplicate or future schemas).
+  // Earlier duplicates remain untouched; the tolerant reader still uses the
+  // last valid record, which now contains the organizer's requested model.
+  let index = -1;
+  for (let i = stored.length - 1; i >= 0; i -= 1) {
+    if (categoryLabelTemplates({ categoryLabelTemplates: [stored[i]] })
+      .some((item) => item.categoryId === categoryId)) {
+      index = i;
+      break;
+    }
+  }
+  if (index === -1) stored.push(updated);
+  else stored[index] = updated;
+  return { ...current, categoryLabelTemplates: stored };
+}
+
+export function categoryBadgeItems(
+  registrationData: unknown, fields: ReadonlyArray<string>, styles: Record<string, LabelFieldStyle> = {},
+): CategoryBadgeItem[] {
+  const data = configObject(registrationData);
+  // Não truncar silenciosamente valores escolhidos para impressão: o renderizador
+  // estima o encaixe físico e avisa quando a etiqueta é pequena demais.
+  const value = (code: string): string => {
+    if (code === 'city_state') {
+      const combined = data.city_state;
+      if (typeof combined === 'string' && combined.trim()) return combined.trim();
+      return [data.city, data.state].filter((item) => typeof item === 'string' && item.trim())
+        .map((item) => String(item).trim()).join(' / ');
+    }
+    const raw = data[code];
+    if (typeof raw === 'string' && raw.trim()) return raw.trim();
+    if (typeof raw === 'number' && Number.isFinite(raw)) return String(raw);
+    if (code === 'preferred_name') {
+      // Use the same safe display-name fallback already used in the desk/search.
+      return deskDisplayName(data).trim();
+    }
+    if (code === 'institution') {
+      // Campos legados podem existir vazios: escolher o primeiro valor preenchido.
+      const organization = [data.company, data.company_name, data.organization]
+        .find((candidate) => typeof candidate === 'string' && candidate.trim());
+      return typeof organization === 'string' ? organization.trim() : '';
+    }
+    return '';
+  };
+  return fields.flatMap((code): CategoryBadgeItem[] => {
+    // Nunca herdar propriedades do protótipo como "constructor" de um mapa de estilos vazio.
+    const style = Object.prototype.hasOwnProperty.call(styles, code) ? styles[code] : undefined;
+    if (code === 'qr') return [{ code, kind: 'qr', value: '', ...(style ? { style } : {}) }];
+    if (code === 'barcode') return [{ code, kind: 'barcode', value: '', ...(style ? { style } : {}) }];
+    if (code === '__proto__' || !labelFieldAllowed(code)) return [];
+    const result = value(code);
+    return result ? [{ code, kind: 'text', value: result, ...(style ? { style } : {}) }] : [];
+  });
+}
+
+
+===== apps/api/src/credential-label.ts | blob 710a41413efce9fdbdcf5aa8e1264c26f1ba6cff =====
+import { issueBarcodeValue, issueCheckInCode } from './check-in-policy';
+import { labelText, type LabelConfig } from './event-desk-policy';
+
+export function printedCredential(
+  eventName: string,
+  data: unknown,
+  categoryName: string,
+  protocol: string,
+  eventId: string,
+  reservationId: string,
+  secret: string,
+  config: LabelConfig,
+) {
+  return {
+    eventName,
+    ...labelText(data, categoryName, config),
+    protocol,
+    widthMm: config.widthMm,
+    heightMm: config.heightMm,
+    codeMode: config.codeMode,
+    qr: config.codeMode === 'BARCODE' ? null : issueCheckInCode(eventId, reservationId, secret),
+    barcode: config.codeMode === 'QR' ? null : issueBarcodeValue(eventId, reservationId, secret),
+  };
+}
+
+
+===== apps/web/components/credential-label-settings.tsx | blob 341bfed5bfbba6e30dc69bd9c5c2738abce0b436 =====
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { api } from '../lib/api';
+import styles from './credential-label-settings.module.css';
+
+type LabelField = { code: string; label: string };
+type Preset = '4x2' | '6x3' | '8x3' | '9x4' | '10x5' | 'custom';
+type CodeMode = 'QR' | 'BARCODE' | 'BOTH';
+export type LabelSettings = {
+  preset: Preset;
+  widthMm: number;
+  heightMm: number;
+  showName: boolean;
+  nameField: string;
+  showCompany: boolean;
+  companyField: string;
+  extraFields: string[];
+  showCategory: boolean;
+  codeMode: CodeMode;
+};
+
+const PRESETS: Array<[Preset, string, number, number]> = [
+  ['4x2', '4×2 cm', 40, 20],
+  ['6x3', '6×3 cm', 60, 30],
+  ['8x3', '8×3 cm', 80, 30],
+  ['9x4', '9×4 cm', 90, 40],
+  ['10x5', '10×5 cm', 100, 50],
+  ['custom', 'Personalizada', 0, 0],
+];
+
+export default function CredentialLabelSettings({
+  eventId,
+  initial,
+  fields,
+  onSaved,
+  onError,
+}: {
+  eventId: string;
+  initial: LabelSettings;
+  fields: LabelField[];
+  onSaved: (message: string, label: LabelSettings) => void;
+  onError: (message: string) => void;
+}) {
+  const [draft, setDraft] = useState(() => ({ ...initial, extraFields: Array.isArray(initial.extraFields) ? initial.extraFields : [] }));
+  const [busy, setBusy] = useState(false);
+  // An in-flight save belongs to exactly one event/session. Never let an old
+  // response replace another event's printer settings or unblock its editor.
+  const session = useRef(0);
+  const inFlight = useRef<number | null>(null);
+  useEffect(() => {
+    session.current += 1;
+    inFlight.current = null;
+    setBusy(false);
+    setDraft({ ...initial, extraFields: Array.isArray(initial.extraFields) ? [...initial.extraFields] : [] });
+    return () => { session.current += 1; inFlight.current = null; };
+  }, [eventId]);
+  const choices = ['preferred_name', 'institution', 'job_title', 'city_state', draft.nameField, draft.companyField, ...draft.extraFields]
+    .reduce<LabelField[]>((list, code) => list.some((field) => field.code === code) ? list : [...list, {
+      code,
+      label: code === 'institution' ? 'Empresa / instituição' : code === 'preferred_name' ? 'Como deseja ser chamado' : code === 'job_title' ? 'Cargo / função' : code === 'city_state' ? 'Cidade / UF (combinadas)' : code,
+    }], Array.isArray(fields) ? fields : []);
+  function setPreset(preset: Preset) {
+    const known = PRESETS.find((item) => item[0] === preset);
+    setDraft((current) => ({
+      ...current,
+      preset,
+      widthMm: preset === 'custom' ? current.widthMm : known?.[2] ?? current.widthMm,
+      heightMm: preset === 'custom' ? current.heightMm : known?.[3] ?? current.heightMm,
+    }));
+  }
+
+  async function save() {
+    const currentSession = session.current;
+    if (inFlight.current === currentSession) return;
+    inFlight.current = currentSession;
+    setBusy(true);
+    const payload = { ...draft, extraFields: [...draft.extraFields] };
+    try {
+      const result = await api<{ label: LabelSettings }>(`/events/${encodeURIComponent(eventId)}/desk/label`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (currentSession !== session.current) return;
+      if (!result?.label || (result.label.extraFields !== undefined && !Array.isArray(result.label.extraFields))) {
+        throw new Error('Resposta inválida do servidor.');
+      }
+      const saved = { ...result.label, extraFields: Array.isArray(result.label.extraFields) ? [...result.label.extraFields] : [] };
+      // Do not report a successful save if an older or faulty API returned
+      // another printer configuration. Compare every requested setting, including
+      // field order and code mode, before showing a persisted state.
+      const confirmed = (Object.keys(payload) as Array<keyof LabelSettings>).every((key) =>
+        key === 'extraFields'
+          ? saved.extraFields.length === payload.extraFields.length
+            && saved.extraFields.every((field, index) => field === payload.extraFields[index])
+          : saved[key] === payload[key]);
+      if (!confirmed) throw new Error('Configuração não confirmada pelo servidor.');
+      setDraft(saved);
+      onSaved('Etiqueta do credenciamento atualizada.', saved);
+    } catch {
+      if (currentSession === session.current) {
+        // Do not expose API errors containing SQL, tokens or another tenant's data.
+        onError('Não foi possível salvar a etiqueta. Confira os campos e tente novamente.');
+      }
+    } finally {
+      if (inFlight.current === currentSession) {
+        inFlight.current = null;
+        setBusy(false);
+      }
+    }
+  }
+
+  return <section className={styles.settings} aria-labelledby="label-settings-title">
+    <header><h3 id="label-settings-title">Papel e impressão</h3><p>O tamanho do papel vale para todas as categorias. A prévia única acima mostra a etiqueta usada na impressão da categoria selecionada.</p></header>
+    <div className={styles.form}>
+    <fieldset className={styles.group}>
+    <legend>1. Tamanho da etiqueta</legend>
+    <p>Use o mesmo tamanho configurado na impressora térmica.</p>
+    <div className={styles.choices}>
+      {PRESETS.map(([preset, label]) => <label key={preset}>
+        <input type="radio" name="label-size" checked={draft.preset === preset} onChange={() => setPreset(preset)} />
+        {label}
+      </label>)}
+    </div>
+    {draft.preset === 'custom' && <div className={styles.choices}>
+      <label>Largura (cm)
+        <input type="number" min={3} max={12} step={0.1} value={draft.widthMm / 10} onChange={(event) => setDraft((current) => ({ ...current, widthMm: Math.round(Number(event.target.value) * 10) }))} />
+      </label>
+      <label>Altura (cm)
+        <input type="number" min={1.5} max={8} step={0.1} value={draft.heightMm / 10} onChange={(event) => setDraft((current) => ({ ...current, heightMm: Math.round(Number(event.target.value) * 10) }))} />
+      </label>
+    </div>}
+    </fieldset>
+    <details className={styles.legacy}>
+    <summary>Configuração histórica: campos e códigos de categorias sem modelo salvo</summary>
+    <p>Estas opções só são usadas quando a categoria ainda não tem um modelo próprio salvo. Para configurar os campos, a ordem, o QR Code e os estilos das novas etiquetas, utilize o editor por categoria acima. Não existe uma segunda prévia.</p>
+    <fieldset className={styles.group}><legend>Campos da etiqueta histórica</legend>
+    <p>Para nome, empresa, cargo e cidade/UF: use o nome preferido e a instituição; nas duas linhas abaixo selecione Cargo / função e Cidade / UF (combinadas). Preencha esses dados na ficha de inscrição.</p>
+    <label className={styles.toggle}><input type="checkbox" checked={draft.showName} onChange={(event) => setDraft((current) => ({ ...current, showName: event.target.checked }))} /> Nome para crachá</label>
+    <label>Campo do nome
+      <select disabled={!draft.showName} value={draft.nameField} onChange={(event) => setDraft((current) => ({ ...current, nameField: event.target.value }))}>
+        {choices.map((field) => <option key={field.code} value={field.code}>{field.label}</option>)}
+      </select>
+    </label>
+    <label className={styles.toggle}><input type="checkbox" checked={draft.showCompany} onChange={(event) => setDraft((current) => ({ ...current, showCompany: event.target.checked }))} /> Empresa / instituição</label>
+    <label>Campo da empresa
+      <select disabled={!draft.showCompany} value={draft.companyField} onChange={(event) => setDraft((current) => ({ ...current, companyField: event.target.value }))}>
+        {choices.map((field) => <option key={field.code} value={field.code}>{field.label}</option>)}
+      </select>
+    </label>
+    {[0, 1].map((index) => <label key={index}>Linha {index + 1} da ficha
+      <select value={draft.extraFields[index] ?? ''} onChange={(event) => setDraft((current) => {
+        const extraFields = [...current.extraFields];
+        if (event.target.value) extraFields[index] = event.target.value;
+        else extraFields.splice(index, 1);
+        return { ...current, extraFields: extraFields.filter(Boolean).slice(0, 2) };
+      })}>
+        <option value="">Não usar</option>
+        {choices.map((field) => <option key={field.code} value={field.code}>{field.label}</option>)}
+      </select>
+    </label>)}
+    <label className={styles.toggle}><input type="checkbox" checked={draft.showCategory} onChange={(event) => setDraft((current) => ({ ...current, showCategory: event.target.checked }))} /> Categoria na tarja</label>
+    </fieldset>
+    <fieldset className={styles.group}><legend>Códigos da etiqueta histórica</legend>
+    <div className={styles.choices}>
+      {([['QR', 'Só QR Code'], ['BOTH', 'Código de barras e QR Code'], ['BARCODE', 'Só código de barras']] as const).map(([mode, label]) => <label key={mode}>
+        <input type="radio" name="label-code" checked={draft.codeMode === mode} onChange={() => setDraft((current) => ({ ...current, codeMode: mode }))} />
+        {label}
+      </label>)}
+    </div>
+    {draft.widthMm < 70 && draft.codeMode !== 'QR' && <p>Neste tamanho, o QR Code é lido com mais folga do que o código de barras.</p>}
+    </fieldset>
+    </details>
+    <div className={styles.actions}><button type="button" disabled={busy} onClick={() => void save()}>{busy ? 'Salvando…' : 'Salvar etiqueta'}</button></div>
+    </div>
+  </section>;
+}
+
+
+
+
+===== apps/web/components/credential-label.tsx | blob dd1289bd5272fbd7a710c293918f220e9ed16a2c =====
+'use client';
+
+import { type CSSProperties } from 'react';
+import PrintSurface from './print-surface';
+import CredentialBarcode from './credential-barcode';
+import CredentialQr from './credential-qr';
+import styles from './credential-label.module.css';
+
+export type CredentialLabelData = {
+  eventName: string;
+  orderedContent?: Array<{ code: string; kind: 'text' | 'qr' | 'barcode'; value: string; style?: { align: 'left' | 'center' | 'right'; bold: boolean; color: string; fontFamily?: 'sans' | 'serif' | 'mono'; fontSizeMm?: number } }>;
+  name: string | null;
+  company: string | null;
+  lines: string[];
+  category: string | null;
+  protocol: string;
+  // Explicit mode from the desk API: required legacy codes must never print blank.
+  codeMode?: 'QR' | 'BARCODE' | 'BOTH';
+  qr: string | null;
+  barcode: string | null;
+  widthMm: number;
+  heightMm: number;
+};
+
+const SAFE_FONTS = { sans: 'Arial, Helvetica, sans-serif', serif: 'Georgia, Times New Roman, serif', mono: 'Courier New, monospace' } as const;
+
+/**
+ * Shared physical fit estimate for preview, printing and the desk print guard.
+ * A label that cannot fit legibly must not be auto-printed or silently cropped.
+ */
+export function credentialLabelLayout(label: CredentialLabelData) {
+  const lines = Array.isArray(label.lines) ? label.lines : [];
+  const ordered = Array.isArray(label.orderedContent) ? label.orderedContent : null;
+  // A categoria pode ficar sem conteúdo após remover campos ou receber dados vazios.
+  // Nunca imprimir uma credencial totalmente em branco nesse caso.
+  const emptyOrdered = Boolean(ordered && ordered.length === 0);
+  const firstTextIndex = ordered?.findIndex((item) => item.kind === 'text') ?? -1;
+  const hasBarcode = Boolean(label.barcode) && !ordered;
+  const hasOrderedBarcode = Boolean(ordered?.some((item) => item.kind === 'barcode')) && Boolean(label.barcode);
+  const missingOrderedBarcode = Boolean(ordered?.some((item) => item.kind === 'barcode')) && !label.barcode;
+  const hasOrderedQr = Boolean(ordered?.some((item) => item.kind === 'qr')) && Boolean(label.qr);
+  // A categoria pediu QR, mas o servidor não entregou o token: jamais imprimir um crachá sem código.
+  const missingOrderedQr = Boolean(ordered?.some((item) => item.kind === 'qr')) && !label.qr;
+  // Category templates can intentionally omit codes. Legacy labels cannot omit a code
+  // that the organizer explicitly enabled, even when an incomplete API response does.
+  const missingLegacyQr = !ordered && (label.codeMode === 'QR' || label.codeMode === 'BOTH') && !label.qr;
+  const missingLegacyBarcode = !ordered && (label.codeMode === 'BARCODE' || label.codeMode === 'BOTH') && !label.barcode;
+  const barcodeHeight = Math.min(7, Math.max(4, label.heightMm * .18));
+  const availableHeight = label.heightMm - 3 - (hasBarcode ? barcodeHeight + 1 : 0);
+  const rows = ordered ? 1 + ordered.length : 1 + (label.name ? 1 : 0) + (label.company ? 1 : 0) + lines.length + (label.category ? 1 : 0) + (hasBarcode ? 1 : 0);
+  // Legacy QR occupies a separate grid column; subtract its real width before
+  // estimating text wrapping, or long names can be clipped on narrow paper.
+  const qrSize = Math.max(0, Math.min(24, label.widthMm * .36, availableHeight));
+  const textWidthMm = Math.max(6, label.widthMm - 3 - (label.qr && !ordered ? qrSize + 1 : 0));
+  const approxLines = (value: string, emphasis = false) =>
+    Math.max(1, Math.ceil(value.length / Math.max(5, Math.floor(textWidthMm / (emphasis ? 2.2 : 1.35)))));
+  const orderedTextOnlyHeight = ordered?.reduce((height, item, index) => {
+    if (item.kind === 'qr' || item.kind === 'barcode') return height;
+    const fontMm = item.style?.fontSizeMm ?? (index === firstTextIndex ? 4.2 : 2.4);
+    const charsPerLine = Math.max(4, Math.floor(textWidthMm / (fontMm * .55)));
+    return height + Math.max(1, Math.ceil(item.value.length / charsPerLine)) * fontMm * 1.15 + .6;
+  }, 0) ?? 0;
+  // A QR-only 4×2 cm label can use the available height; text-heavy layouts
+  // reserve their measured text area first and warn when QR would be too small.
+  // Reserve the QR's physical area before scaling text. The previous formula
+  // subtracted unscaled text first, collapsing the QR to 0 mm on crowded labels.
+  // When the paper cannot fit both legibly, the print guard still blocks output.
+  const orderedQrSize = hasOrderedQr
+    ? Math.max(0, Math.min(16, label.widthMm * .34, availableHeight))
+    : 0;
+  const orderedMediaHeight = orderedQrSize + (hasOrderedBarcode ? barcodeHeight + 1 : 0);
+  const orderedTextHeight = orderedTextOnlyHeight + orderedMediaHeight;
+  const textHeight = ordered
+    ? orderedTextHeight
+    : 2.64 + (label.name ? approxLines(label.name, true) * 4.5 : 0)
+      + (label.company ? approxLines(label.company) * 3.5 : 0)
+      + lines.reduce((height, line) => height + approxLines(line) * 2.7, 0)
+      + (label.category ? approxLines(label.category) * 3.5 : 0)
+      + (hasBarcode ? 2.42 : 0) + Math.max(0, rows - 1) * .6;
+  const estimatedFitRatio = ordered
+    ? (orderedTextOnlyHeight > 0
+      ? Math.max(0, availableHeight - orderedMediaHeight) / orderedTextOnlyHeight
+      : orderedMediaHeight <= availableHeight ? 1 : 0)
+    : availableHeight / Math.max(1, textHeight);
+  const scale = Math.min(1, Math.max(.24, estimatedFitRatio));
+
+  // Conservative minimum for thermal legibility: never auto-print text shrunk to 45%.
+  // Physical printer validation may tighten this threshold further.
+  const fitWarning = emptyOrdered || missingOrderedQr || missingOrderedBarcode || missingLegacyQr || missingLegacyBarcode || estimatedFitRatio < .65 || (hasOrderedQr && orderedQrSize < 12)
+    || (!ordered && Boolean(label.qr) && qrSize < 12);
+  return { ordered, emptyOrdered, firstTextIndex, hasBarcode, missingOrderedQr, missingOrderedBarcode, missingLegacyQr, missingLegacyBarcode, scale, qrSize, orderedQrSize, barcodeHeight, fitWarning };
+}
+
+export default function CredentialLabel({ label, preview = false }: { label: CredentialLabelData; preview?: boolean }) {
+  const lines = Array.isArray(label.lines) ? label.lines : [];
+  const { ordered, emptyOrdered, firstTextIndex, hasBarcode, missingOrderedQr, missingOrderedBarcode, missingLegacyQr, missingLegacyBarcode, scale, qrSize, orderedQrSize, barcodeHeight, fitWarning } = credentialLabelLayout(label);
+  const dimensions = {
+    width: `${label.widthMm}mm`, height: `${label.heightMm}mm`,
+    '--label-scale': scale,
+    '--label-qr-size': `${qrSize}mm`,
+    '--ordered-qr-size': `${orderedQrSize}mm`,
+    '--label-barcode-height': `${barcodeHeight}mm`,
+  } as CSSProperties;
+  const sheet = <section
+    className={preview ? styles.preview : styles.sheet}
+    style={dimensions}
+    data-qr={Boolean(label.qr) && !ordered}
+    data-barcode={hasBarcode}
+    data-fit-warning={fitWarning}
+    aria-label={preview ? 'Prévia da etiqueta' : 'Etiqueta para impressão'}
+  >
+    <div className={styles.copy}>
+      {!ordered && <p className={styles.event}>{label.eventName}</p>}
+      {ordered
+        ? ordered.map((item, index) => item.kind === 'qr'
+          ? (label.qr ? <div className={styles.orderedQr} key={`${index}-qr`} style={item.style?.align ? { justifySelf: item.style.align === 'center' ? 'center' : item.style.align === 'right' ? 'end' : 'start' } : undefined}><CredentialQr code={label.qr} compact /></div> : null)
+          : item.kind === 'barcode'
+          ? (label.barcode ? <div className={styles.orderedBarcode} key={`${index}-barcode`}><CredentialBarcode value={label.barcode} /></div> : null)
+          : <p key={`${index}-${item.code}`} className={index === firstTextIndex ? styles.orderedFirst : styles.line}
+              style={item.style ? { textAlign: item.style.align, fontWeight: item.style.bold ? 700 : 400, color: item.style.color,
+                fontFamily: item.style.fontFamily ? SAFE_FONTS[item.style.fontFamily] : undefined,
+                fontSize: item.style.fontSizeMm ? `${(item.style.fontSizeMm * scale).toFixed(2)}mm` : undefined } : undefined}>{item.value}</p>)
+        : [
+          label.name && <h2 key="name">{label.name}</h2>,
+          label.company && <p key="company" className={styles.company}>{label.company}</p>,
+          ...lines.map((line, index) => <p key={`${index}-${line}`} className={styles.line}>{line}</p>),
+          label.category && <p key="category" className={styles.category}>{label.category}</p>,
+          label.barcode && <p key="barcode" className={styles.code}>Código {label.protocol}</p>,
+        ]}
+    </div>
+    {label.qr && !ordered && <div className={styles.codes}><CredentialQr code={label.qr} compact /></div>}
+    {label.barcode && !ordered && <div className={styles.barcode}><CredentialBarcode value={label.barcode} /></div>}
+  </section>;
+  return preview ? <>
+    {fitWarning && <p role="alert">{emptyOrdered
+      ? 'A etiqueta está sem campos preenchidos. Adicione um campo ou QR antes de imprimir.'
+      : missingOrderedQr
+      ? 'O código QR da credencial não está disponível. Não imprima esta etiqueta; tente novamente após atualizar a inscrição.'
+      : missingOrderedBarcode ? 'O código de barras da categoria não está disponível. Não imprima esta etiqueta; tente novamente após atualizar a inscrição.'
+      : missingLegacyQr ? 'O código QR exigido na configuração não está disponível. Não imprima esta etiqueta; tente novamente após atualizar a inscrição.'
+      : missingLegacyBarcode ? 'O código de barras exigido na configuração não está disponível. Não imprima esta etiqueta; tente novamente após atualizar a inscrição.'
+      : 'Atenção: o conteúdo ou o QR pode não caber com legibilidade nesta dimensão. Aumente a etiqueta ou reduza campos e tamanho da fonte.'}</p>}
+    {sheet}
+  </> : fitWarning ? null : <PrintSurface widthMm={label.widthMm} heightMm={label.heightMm}>{sheet}</PrintSurface>;
+}
+
+
+
+
+===== apps/web/components/credential-category-templates.tsx | blob e29b936b3dc84136f7eb57583dd15463468aa1b2 =====
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { api } from '../lib/api';
+import CredentialLabel, { type CredentialLabelData } from './credential-label';
+import type { LabelSettings } from './credential-label-settings';
+import styles from './credential-category-templates.module.css';
+
+export type LabelFieldStyle = { align: 'left' | 'center' | 'right'; bold: boolean; color: string; fontFamily?: 'sans' | 'serif' | 'mono'; fontSizeMm?: number };
+export type CategoryLabelTemplate = { categoryId: string; fields: string[]; styles?: Record<string, LabelFieldStyle> };
+const DEFAULT_STYLE: LabelFieldStyle = { align: 'left', bold: false, color: '#111827' };
+// Sem estilo salvo, o QR legado permanece centralizado também no seletor da prévia.
+const DEFAULT_QR_STYLE: LabelFieldStyle = { ...DEFAULT_STYLE, align: 'center' };
+// Cores com contraste >= 4,5:1 em etiqueta de papel branco.
+const COLORS = [{ value: '#111827', label: 'Preto' }, { value: '#1d4ed8', label: 'Azul' }, { value: '#065f46', label: 'Verde' }, { value: '#9a3412', label: 'Laranja' }, { value: '#7c2d12', label: 'Marrom' }, { value: '#6b21a8', label: 'Roxo' }, { value: '#be123c', label: 'Vermelho' }];
+const FONT_FAMILIES = [{ value: 'sans', label: 'Sem serifa' }, { value: 'serif', label: 'Com serifa' }, { value: 'mono', label: 'Monoespaçada' }] as const;
+const FONT_SIZES_MM = [2, 2.5, 3, 3.5, 4, 4.5, 5, 6] as const;
+type Field = { code: string; label: string; appliesToCategoryIds?: string[] };
+type Category = { id: string; name: string };
+const DEFAULT = ['preferred_name', 'institution', 'city_state', 'qr'];
+const FALLBACK: Field[] = [
+  { code: 'preferred_name', label: 'Nome para crachá (como gostaria de ser chamado)' },
+  { code: 'institution', label: 'Empresa' },
+  { code: 'city_state', label: 'Cidade / Estado' },
+  { code: 'qr', label: 'Código QR' },
+  { code: 'barcode', label: 'Código de barras' },
+  { code: 'job_title', label: 'Cargo / função' },
+];
+const SAMPLES: Record<string, string> = {
+  preferred_name: 'Ana Pesquisadora', full_name: 'Ana Beatriz Martins',
+  institution: 'Empresa Exemplo', city_state: 'Osasco / SP', job_title: 'Palestrante',
+};
+
+export default function CredentialCategoryTemplates({
+  eventId, categories, fields, templates, widthMm, heightMm, labelConfig, organizer, onSaved, onError,
+}: {
+  eventId: string;
+  categories: Category[];
+  fields: Field[];
+  templates: CategoryLabelTemplate[];
+  widthMm: number;
+  heightMm: number;
+  labelConfig?: LabelSettings | null;
+  organizer: boolean;
+  onSaved: (template: CategoryLabelTemplate) => void;
+  onError: (message: string) => void;
+}) {
+  const [categoryId, setCategoryId] = useState(categories[0]?.id ?? '');
+  const [draft, setDraft] = useState<string[]>([...DEFAULT]);
+  const [selectedField, setSelectedField] = useState('');
+  const [format, setFormat] = useState<Record<string, LabelFieldStyle>>({});
+  const [busy, setBusy] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
+  const inFlight = useRef<number | null>(null);
+  const session = useRef(0);
+  const savedTemplate = templates.find((item) => item.categoryId === categoryId);
+
+  useEffect(() => {
+    if (!categories.some((category) => category.id === categoryId)) setCategoryId(categories[0]?.id ?? '');
+  }, [categories, categoryId]);
+  useEffect(() => {
+    session.current += 1;
+    // Um POST antigo não pode bloquear a edição de outro evento/categoria.
+    inFlight.current = null;
+    setBusy(false);
+    setIsEditing(false);
+    setDraft(savedTemplate ? [...savedTemplate.fields] : [...DEFAULT]);
+    setFormat(savedTemplate?.styles ? { ...savedTemplate.styles } : {});
+    setSelectedField('');
+    return () => {
+      // Ao desmontar (inclusive key={eventId}), invalidar o POST da sessão antiga.
+      // Sem isto, a resposta tardia poderia chamar onSaved no contexto de outro evento.
+      session.current += 1;
+      inFlight.current = null;
+    };
+  }, [eventId, categoryId, savedTemplate]);
+
+  const choices = [...fields, ...FALLBACK]
+    .filter((field) =>
+      !field.appliesToCategoryIds?.length || field.appliesToCategoryIds.includes(categoryId))
+    .filter((field, index, all) => all.findIndex((candidate) => candidate.code === field.code) === index);
+  const available = choices.filter((field) => !draft.includes(field.code) && field.code !== 'qr' && field.code !== 'barcode');
+  const hasQr = draft.includes('qr');
+  const hasBarcode = draft.includes('barcode');
+  const categoryCodeMode = hasQr && hasBarcode ? 'BOTH' : hasQr ? 'QR' : hasBarcode ? 'BARCODE' : 'NONE';
+  function changeCodeMode(mode: 'QR' | 'BARCODE' | 'BOTH' | 'NONE') {
+    const codes = mode === 'BOTH' ? ['qr', 'barcode'] : mode === 'QR' ? ['qr'] : mode === 'BARCODE' ? ['barcode'] : [];
+    const firstCode = draft.findIndex((field) => field === 'qr' || field === 'barcode');
+    const withoutCodes = draft.filter((field) => field !== 'qr' && field !== 'barcode');
+    if (withoutCodes.length + codes.length > 12) {
+      onError('A etiqueta admite até 12 itens. Remova um campo antes de selecionar dois códigos.');
+      return;
+    }
+    const index = firstCode < 0 ? Math.min(3, withoutCodes.length) : Math.min(firstCode, withoutCodes.length);
+    setDraft([...withoutCodes.slice(0, index), ...codes, ...withoutCodes.slice(index)]);
+    setSelectedField('');
+    setIsEditing(true);
+  }
+  const move = (index: number, step: number) => {
+    setIsEditing(true);
+    setDraft((current) => {
+    const next = [...current];
+    const target = index + step;
+    if (target < 0 || target >= next.length) return current;
+    [next[index], next[target]] = [next[target], next[index]];
+    return next;
+    });
+  };
+  const display = (code: string) => choices.find((field) => field.code === code)?.label ?? code;
+  // Códigos customizados como "constructor" não devem herdar valores de Object.prototype.
+  const ownStyle = (code: string): LabelFieldStyle | undefined =>
+    Object.prototype.hasOwnProperty.call(format, code) ? format[code] : undefined;
+  const sample = (code: string): string =>
+    Object.prototype.hasOwnProperty.call(SAMPLES, code) ? SAMPLES[code] : display(code);
+  const changeStyle = (code: string, patch: Partial<LabelFieldStyle>) => {
+    setIsEditing(true);
+    setFormat((current) => ({
+      ...current,
+      [code]: { ...(Object.prototype.hasOwnProperty.call(current, code) ? current[code] : DEFAULT_STYLE), ...patch },
+    }));
+  };
+  // A impressão utiliza o modelo persistido da categoria ou, se ausente,
+  // a configuração histórica de etiqueta do evento (CheckInService).
+  // Ao editar, mostramos na MESMA prévia o rascunho, sinalizando que não está em uso.
+  const selectedCategory = categories.find((item) => item.id === categoryId);
+  const visibleTemplate = isEditing ? { fields: draft, styles: format } : savedTemplate;
+  const legacyValue = (code: string): string =>
+    Object.prototype.hasOwnProperty.call(SAMPLES, code) ? SAMPLES[code] : '';
+  // Dados legados incompletos usam os mesmos padrões seguros da política de impressão.
+  const legacyCodeMode = labelConfig?.codeMode === 'BARCODE' || labelConfig?.codeMode === 'BOTH'
+    ? labelConfig.codeMode : 'QR';
+  const legacyExtraFields = Array.isArray(labelConfig?.extraFields) ? labelConfig.extraFields : [];
+  const preview: CredentialLabelData = visibleTemplate ? {
+    eventName: 'Exemplo de evento', name: null, company: null, lines: [], category: null,
+    protocol: 'EXEMPLO-0001',
+    qr: visibleTemplate.fields.includes('qr') ? 'EVQ1.preview' : null,
+    barcode: visibleTemplate.fields.includes('barcode') ? 'EVB1.preview' : null, widthMm, heightMm,
+    orderedContent: visibleTemplate.fields.map((code) => ({
+      code, kind: code === 'qr' ? 'qr' as const : code === 'barcode' ? 'barcode' as const : 'text' as const,
+      value: code === 'qr' || code === 'barcode' ? '' : sample(code),
+      style: Object.prototype.hasOwnProperty.call(visibleTemplate.styles ?? {}, code)
+        ? visibleTemplate.styles?.[code] : undefined,
+    })),
+  } : {
+    eventName: 'Exemplo de evento',
+    name: labelConfig?.showName !== false ? legacyValue(labelConfig?.nameField ?? 'preferred_name') || SAMPLES.preferred_name : null,
+    company: labelConfig?.showCompany !== false ? legacyValue(labelConfig?.companyField ?? 'institution') || null : null,
+    lines: legacyExtraFields.map(legacyValue).filter(Boolean),
+    category: labelConfig?.showCategory !== false ? selectedCategory?.name ?? 'Categoria' : null,
+    protocol: 'EXEMPLO-0001', codeMode: legacyCodeMode,
+    qr: legacyCodeMode === 'BARCODE' ? null : 'EVQ1.preview',
+    barcode: legacyCodeMode === 'QR' ? null : 'EVB1.preview',
+    widthMm, heightMm,
+  };
+
+  async function save() {
+    const currentSession = session.current;
+    if (inFlight.current === currentSession || !organizer || !categoryId || !isEditing) return;
+    inFlight.current = currentSession;
+    setBusy(true);
+    const targetId = categoryId;
+    const chosen = [...draft];
+    const styles: Record<string, LabelFieldStyle> = Object.fromEntries(
+      chosen.flatMap((code): [string, LabelFieldStyle][] => {
+        const style = ownStyle(code);
+        return style ? [[code, style]] : [];
+      }),
+    );
+    try {
+      const result = await api<CategoryLabelTemplate>(
+        `/events/${encodeURIComponent(eventId)}/desk/labels/categories/${encodeURIComponent(targetId)}`,
+        { method: 'POST', body: JSON.stringify({ fields: chosen, styles }) },
+      );
+      if (currentSession !== session.current || targetId !== categoryId) return;
+      // Resposta vazia ou inválida não confirma persistência; não atualizar a prévia.
+      if (!result || result.categoryId !== targetId || !Array.isArray(result.fields)
+        || result.fields.some((field) => typeof field !== 'string')) {
+        throw new Error('O servidor não confirmou o modelo da categoria selecionada.');
+      }
+      // Confirm the API persisted the exact field order and every requested style.
+      // Never present a local draft as "saved" when an older API silently ignores styles.
+      const confirmedStyles = result.styles;
+      if (result.fields.length !== chosen.length
+        || result.fields.some((field, index) => field !== chosen[index])
+        || !confirmedStyles || typeof confirmedStyles !== 'object' || Array.isArray(confirmedStyles)
+        || Object.keys(confirmedStyles).length !== Object.keys(styles).length
+        || Object.entries(styles).some(([code, expected]) => {
+          const actual = Object.prototype.hasOwnProperty.call(confirmedStyles, code) ? confirmedStyles[code] : undefined;
+          return !actual || actual.align !== expected.align || actual.bold !== expected.bold
+            || actual.color !== expected.color || actual.fontFamily !== expected.fontFamily
+            || actual.fontSizeMm !== expected.fontSizeMm;
+        })) {
+        throw new Error('O servidor não confirmou a persistência dos campos e estilos da etiqueta.');
+      }
+      onSaved({ categoryId: targetId, fields: [...result.fields], styles: confirmedStyles });
+    } catch {
+      if (currentSession === session.current) {
+        // Nunca exibir mensagens brutas da API (stack, SQL, identificadores ou PII).
+        onError('Não foi possível salvar o modelo da etiqueta. Confira os campos e tente novamente.');
+      }
+    } finally {
+      // Resposta antiga nunca deve destravar um POST da nova sessão.
+      if (inFlight.current === currentSession) {
+        inFlight.current = null;
+        setBusy(false);
+      }
+    }
+  }
+
+  return <section className={styles.section} aria-labelledby="category-badge-title">
+    <header>
+      <h3 id="category-badge-title">Modelos de etiquetas por categoria</h3>
+      <p>Defina o que será impresso no crachá de cada categoria. Você não precisa ter participantes inscritos para configurar.</p>
+    </header>
+    {categories.length === 0
+      ? <p role="status">Crie uma categoria em Inscrições e vendas para configurar sua etiqueta.</p>
+      : <>
+        <label className={styles.category}>Categoria do evento
+          <select value={categoryId} disabled={busy} onChange={(event) => { setIsEditing(false); setCategoryId(event.target.value); }}>
+            {categories.map((category) => <option value={category.id} key={category.id}>{category.name}</option>)}
+          </select>
+        </label>
+        <div className={styles.columns}>
+          <div className={styles.editor}>
+            <h4>Campos da etiqueta</h4>
+            {!savedTemplate && <p role="status">
+              Esta categoria utiliza a etiqueta histórica enquanto não existir modelo personalizado salvo.
+              Configure os campos aqui e salve para ativar o modelo da categoria. O tamanho do papel permanece compartilhado.
+            </p>}
+            {!savedTemplate && !isEditing && <button type="button" disabled={busy || !organizer}
+              onClick={() => setIsEditing(true)}>Preparar modelo padrão desta categoria</button>}
+            <p>Organize de cima para baixo com as setas. Em cada campo, escolha alinhamento, negrito, cor, família e tamanho da fonte. A prévia acompanha as mudanças.</p>
+            <fieldset className={styles.codeChoices}>
+              <legend>Códigos da etiqueta (campo 4 do modelo padrão)</legend>
+              <p>Escolha o que será impresso na mesma prévia e no crachá real da categoria.</p>
+              <label>Tipo de código
+                <select aria-label="Códigos da etiqueta da categoria" value={categoryCodeMode} disabled={busy || !organizer}
+                  onChange={(event) => changeCodeMode(event.target.value as 'QR' | 'BARCODE' | 'BOTH' | 'NONE')}>
+                  <option value="QR">Somente QR Code</option>
+                  <option value="BARCODE">Somente código de barras</option>
+                  <option value="BOTH">Código de barras e QR Code</option>
+                  <option value="NONE">Sem código (modelo excepcional)</option>
+                </select>
+              </label>
+            </fieldset>
+            {draft.length === 0 && <p>Nenhum campo selecionado. Adicione um campo abaixo.</p>}
+            <ol className={styles.fields}>
+              {draft.map((code, index) => <li key={code}>
+                <span><strong>{index + 1}.</strong> {display(code)}</span>
+                <div className={styles.actions} role="group" aria-label={`Alterar a ordem de ${display(code)}`}>
+                  <button type="button" disabled={busy || !organizer || index === 0}
+                    aria-label={`Subir ${display(code)}`} onClick={() => move(index, -1)}>↑</button>
+                  <button type="button" disabled={busy || !organizer || index === draft.length - 1}
+                    aria-label={`Descer ${display(code)}`} onClick={() => move(index, 1)}>↓</button>
+                  <button type="button" disabled={busy || !organizer}
+                    aria-label={`Remover ${display(code)}`}
+                    onClick={() => { setIsEditing(true); setDraft((current) => current.filter((item) => item !== code)); }}>Remover</button>
+                </div>
+                <div className={styles.formatBar} role="group" aria-label={`Formatação de ${display(code)}`}>
+                  {code !== 'barcode' && <label>Alinhamento
+                    <select aria-label={`Alinhamento de ${display(code)}`} value={(ownStyle(code) ?? (code === 'qr' || code === 'barcode' ? DEFAULT_QR_STYLE : DEFAULT_STYLE)).align}
+                      disabled={busy || !organizer} onChange={(event) => changeStyle(code, { align: event.target.value as LabelFieldStyle['align'] })}>
+                      <option value="left">À esquerda</option><option value="center">Centralizado</option><option value="right">À direita</option>
+                    </select>
+                  </label>}
+                  {code === 'barcode' && <p>O código de barras usa toda a largura disponível para favorecer a leitura no scanner.</p>}
+                  {code !== 'qr' && code !== 'barcode' && <>
+                    <label className={styles.boldOption}><input type="checkbox" aria-label={`Negrito de ${display(code)}`} disabled={busy || !organizer}
+                      checked={(ownStyle(code) ?? DEFAULT_STYLE).bold} onChange={(event) => changeStyle(code, { bold: event.target.checked })} /> Negrito</label>
+                    <label>Cor do texto
+                      <select aria-label={`Cor de ${display(code)}`} disabled={busy || !organizer}
+                        value={(ownStyle(code) ?? DEFAULT_STYLE).color} onChange={(event) => changeStyle(code, { color: event.target.value })}>
+                        {COLORS.map((color) => <option key={color.value} value={color.value}>{color.label}</option>)}
+                      </select>
+                    </label>
+                    <label>Tipo de fonte
+                      <select aria-label={`Tipo de fonte de ${display(code)}`} disabled={busy || !organizer}
+                        value={(ownStyle(code) ?? DEFAULT_STYLE).fontFamily ?? 'sans'}
+                        onChange={(event) => changeStyle(code, { fontFamily: event.target.value as LabelFieldStyle['fontFamily'] })}>
+                        {FONT_FAMILIES.map((font) => <option key={font.value} value={font.value}>{font.label}</option>)}
+                      </select>
+                    </label>
+                    <label>Tamanho da fonte
+                      <select aria-label={`Tamanho da fonte de ${display(code)}`} disabled={busy || !organizer}
+                        value={(ownStyle(code) ?? DEFAULT_STYLE).fontSizeMm ?? ''}
+                        onChange={(event) => changeStyle(code, { fontSizeMm: event.target.value ? Number(event.target.value) : undefined })}>
+                        <option value="">Automático</option>
+                        {FONT_SIZES_MM.map((mm) => <option key={mm} value={mm}>{mm} mm</option>)}
+                      </select>
+                    </label>
+                  </>}
+                </div>
+              </li>)}
+            </ol>
+            <div className={styles.add}>
+              <label>Novo campo da ficha
+                <select value={selectedField} disabled={busy || !organizer} onChange={(event) => setSelectedField(event.target.value)}>
+                  <option value="">Selecione o campo</option>
+                  {available.map((field) => <option key={field.code} value={field.code}>{field.label}</option>)}
+                </select>
+              </label>
+              <button type="button" disabled={busy || !organizer || !selectedField || draft.length >= 12}
+                onClick={() => { setIsEditing(true); setDraft((current) => [...current, selectedField]); setSelectedField(''); }}>Adicionar campo</button>
+            </div>
+            <div className={styles.footer}>
+              <button type="button" disabled={busy || !organizer}
+                onClick={() => { setIsEditing(true); setDraft([...DEFAULT]); setFormat({}); }}>Restaurar padrão</button>
+              <button type="button" disabled={busy || !organizer || !isEditing} onClick={() => void save()}>
+                {busy ? 'Salvando…' : 'Salvar modelo da categoria'}
+              </button>
+            </div>
+          </div>
+          <aside className={styles.preview} aria-label="Prévia do crachá da categoria">
+            <h4>Prévia única da impressão · {selectedCategory?.name}</h4>
+            <p role="status">{isEditing
+              ? 'Rascunho não salvo. A impressão continua usando a configuração anterior até você salvar este modelo.'
+              : savedTemplate
+                ? 'Modelo salvo e utilizado na impressão desta categoria.'
+                : 'Etiqueta histórica em uso nesta categoria (sem modelo próprio salvo).'}</p>
+            <p>Dados fictícios para visualização · {widthMm / 10} × {heightMm / 10} cm. A impressão utiliza dados reais da inscrição.</p>
+            <CredentialLabel label={preview} preview />
+          </aside>
+        </div>
+      </>}
+  </section>;
+}
