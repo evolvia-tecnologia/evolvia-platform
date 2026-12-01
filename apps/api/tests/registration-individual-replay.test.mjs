@@ -44,3 +44,25 @@ for (const mode of ['different','missing','foreign']) {
     assert.deepEqual(f.counts(),{notifications:0,reads:1});
   });
 }
+
+test('individual existing replay rejects a foreign tenant before any writes', async () => {
+  let transactions = 0;
+  let notifications = 0;
+  const prisma = {
+    $transaction: async (callback) => {
+      transactions++;
+      return callback({
+        event: { findUnique: async () => event },
+        eventRegistrationReservation: { findUnique: async ({ where }) => {
+          assert.deepEqual(where, { eventId_idempotencyKeyHash: { eventId: event.id, idempotencyKeyHash: hash(key) } });
+          return { organizationId: 'org_other', payloadHash: hash(canonicalPayload(normalizePublicRegistration(input))) };
+        } },
+      });
+    },
+  };
+  const service = new RegistrationReservationsService(prisma, { isConfigured: () => false },
+    { notifyRegistrationConfirmed: async () => { notifications++; } }, {});
+  await assert.rejects(() => service.reserve('evento-teste', input, key), error => error.getStatus?.() === 409);
+  assert.equal(transactions, 1);
+  assert.equal(notifications, 0);
+});
