@@ -1031,6 +1031,7 @@ model MockRefundReceipt {
 }
 
 model RegistrationRefundRequest {
+  sandboxOperation SandboxRefundOperation?
   mockReceipt             MockRefundReceipt?
   sandboxPaymentId        String? @db.VarChar(200)
   preparedAmountCents     Int?
@@ -2617,4 +2618,20 @@ model EventCommunicationRecipient {
   @@unique([batchId, emailFingerprint], map: "EventCommunicationRecipient_batch_email_key")
   @@index([organizationId, eventId, batchId, status], map: "EventCommunicationRecipient_scope_status_idx")
   @@index([organizationId, eventId, status, nextAttemptAt], map: "EventCommunicationRecipient_dispatch_idx")
+}
+
+model SandboxRefundOperation {
+  requestId      String                    @id
+  request        RegistrationRefundRequest @relation(fields: [requestId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  organizationId String
+  eventId        String
+  paymentId      String
+  amountCents    Int
+  attempts       Int                       @default(1)
+  status         String                    @default("PROCESSING")
+  createdAt      DateTime                  @default(now()) @db.Timestamptz(6)
+  reconciledAt   DateTime?                 @db.Timestamptz(6)
+  nextCheckAt    DateTime                  @default(now()) @db.Timestamptz(6)
+
+  @@index([organizationId, status, nextCheckAt, paymentId], map: "SandboxRefundOperation_recovery_idx")
 }
