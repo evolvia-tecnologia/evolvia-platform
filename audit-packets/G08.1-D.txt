@@ -1,0 +1,1412 @@
+EVOLVIA G08.1-D — Database, provisioning and recovery
+Source HEAD: 23166b5e5aa195b1b0638644cec2c901867f620b
+Static review only; no runtime or deployment evidence.
+
+===== apps/api/prisma/platform-master-identity.prisma | blob a332273a9934ba469405bfb18e82d41bf6f25aef =====
+enum PlatformMasterRole {
+  OWNER
+  DELEGADO
+}
+
+enum PlatformMasterStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum PlatformCeremonyKind {
+  REGISTRATION
+  AUTHENTICATION
+}
+
+model PlatformMasterIdentity {
+  id                       String                @id @default(cuid())
+  userId                   String                @unique
+  role                     PlatformMasterRole
+  status                   PlatformMasterStatus  @default(ACTIVE)
+  provisionedByNote        String                @db.VarChar(200)
+  provisionedAt            DateTime              @default(now())
+  pendingChallenge         String?               @unique @db.VarChar(255)
+  pendingChallengeKind     PlatformCeremonyKind?
+  pendingChallengeExpires  DateTime?
+
+  enrollmentWindows PlatformMasterEnrollmentWindow[]
+
+  @@index([role, status])
+}
+
+model PlatformWebAuthnCredential {
+  id           String   @id @default(cuid())
+  identityId   String
+  credentialId String   @unique @db.VarChar(255)
+  publicKey    String   @db.VarChar(1024)
+  counter      Int      @default(0)
+  label        String   @db.VarChar(80)
+  backedUp     Boolean  @default(false)
+  transports   String   @default("") @db.VarChar(120)
+  createdAt    DateTime @default(now())
+  lastUsedAt   DateTime?
+
+  @@index([identityId, createdAt])
+}
+
+model PlatformMasterSession {
+  id             String    @id @default(cuid())
+  identityId     String
+  tokenHash      String    @unique @db.VarChar(64)
+  secondFactorAt DateTime
+  stepUpAt       DateTime?
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([identityId, createdAt])
+  @@index([expiresAt])
+}
+
+enum PlatformEnrollmentPurpose {
+  BOOTSTRAP
+  RECOVERY
+}
+
+model PlatformMasterEnrollmentWindow {
+  id            String                    @id
+  identityId    String
+  identity      PlatformMasterIdentity    @relation(fields: [identityId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  secretDigest  String                    @unique @db.Char(64)
+  purpose       PlatformEnrollmentPurpose
+  openedByNote  String                    @db.VarChar(200)
+  correlationId String                    @db.VarChar(64)
+  expiresAt     DateTime
+  consumedAt    DateTime?
+  revokedAt     DateTime?
+  challengeHash String?                   @db.Char(64)
+  createdAt     DateTime                  @default(now())
+
+  @@index([identityId, expiresAt])
+}
+
+
+===== apps/api/prisma/migrations/20261125154000_platform_master_enrollment_window/migration.sql | blob 3457c777a723ec90df36f6f5798f186fe0d581ce =====
+CREATE TYPE "PlatformEnrollmentPurpose" AS ENUM ('BOOTSTRAP', 'RECOVERY');
+
+CREATE TABLE "PlatformMasterEnrollmentWindow" (
+  "id"            TEXT NOT NULL,
+  "identityId"    TEXT NOT NULL,
+  -- sha256(segredo:finalidade:identityId), em hexadecimal. 64 caracteres fixos.
+  "secretDigest"  CHAR(64) NOT NULL,
+  "purpose"       "PlatformEnrollmentPurpose" NOT NULL,
+  "openedByNote"  VARCHAR(200) NOT NULL,
+  "correlationId" VARCHAR(64) NOT NULL,
+  "expiresAt"     TIMESTAMP(3) NOT NULL,
+  "consumedAt"    TIMESTAMP(3),
+  "revokedAt"     TIMESTAMP(3),
+  "challengeHash" CHAR(64),
+  "createdAt"     TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+  CONSTRAINT "PlatformMasterEnrollmentWindow_pkey" PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "PlatformMasterEnrollmentWindow_secretDigest_key"
+  ON "PlatformMasterEnrollmentWindow"("secretDigest");
+
+CREATE INDEX "PlatformMasterEnrollmentWindow_identityId_expiresAt_idx"
+  ON "PlatformMasterEnrollmentWindow"("identityId", "expiresAt");
+
+-- O digest tem de ser hexadecimal de 64. Sem isto, um valor truncado gravado
+-- por engano aceitaria comparacao por prefixo em algum chamador futuro.
+ALTER TABLE "PlatformMasterEnrollmentWindow"
+  ADD CONSTRAINT "PlatformMasterEnrollmentWindow_digest_shape"
+  CHECK ("secretDigest" ~ '^[0-9a-f]{64}$');
+
+-- Janela consumida nao pode ter sido consumida antes de existir.
+ALTER TABLE "PlatformMasterEnrollmentWindow"
+  ADD CONSTRAINT "PlatformMasterEnrollmentWindow_consumo_coerente"
+  CHECK ("consumedAt" IS NULL OR "consumedAt" >= "createdAt");
+
+-- Sem ON DELETE CASCADE de proposito: apagar identidade Master nao e operacao
+-- prevista, e cascata silenciosa apagaria o rastro de que houve inscricao.
+ALTER TABLE "PlatformMasterEnrollmentWindow"
+  ADD CONSTRAINT "PlatformMasterEnrollmentWindow_identityId_fkey"
+  FOREIGN KEY ("identityId") REFERENCES "PlatformMasterIdentity"("id")
+  ON DELETE RESTRICT ON UPDATE CASCADE;
+
+
+===== scripts/provisionar-proprietario-master.policy.mjs | blob 4f7958c7c08cee8d8038214a1510fbfeac5a45fb =====
+/**
+ * Provisionamento da primeira identidade Master (#665): decisões e SQL.
+ *
+ * Por que não existe rota HTTP equivalente: rota que cria o próprio poder é
+ * porta aberta. O nascimento do primeiro proprietário exige acesso ao banco,
+ * privilégio que já não se obtém pela aplicação.
+ *
+ * Divisão deliberada de responsabilidade:
+ *
+ *  - **Aqui, em JS:** só o que se sabe SEM banco — ambiente, host confirmado,
+ *    formato do e-mail e tamanho da nota.
+ *  - **No SQL gerado:** as condições de DADOS — usuário existe, e-mail
+ *    verificado, não há identidade para ele, não há proprietário ativo.
+ *
+ * As condições de dados ficam só no SQL de propósito. Repeti-las em JS criaria
+ * uma segunda regra sobre o mesmo fato, e duas regras divergem — além de que a
+ * checagem em JS aconteceria ANTES da escrita, numa conexão diferente, deixando
+ * janela para o estado mudar entre conferir e gravar. No SQL elas são
+ * verificadas e aplicadas na MESMA transação.
+ *
+ * `deny-by-default`: entrada inesperada nega.
+ */
+
+import { randomInt } from 'node:crypto';
+
+/** Limite da coluna `provisionedByNote` em `PlatformMasterIdentity`. */
+export const LIMITE_DA_NOTA = 200;
+
+/**
+ * Namespace dos atores que NÃO são pessoas.
+ *
+ * O relatório de auditoria precisa separar ação humana de ação sistêmica, e
+ * comparar com uma string solta espalharia a mesma literal por cada consulta.
+ * Um prefixo resolve melhor que um valor único: a próxima ação sistêmica que
+ * aparecer — reconciliação, rotina agendada, webhook — cabe aqui sem alterar o
+ * predicado.
+ *
+ * O prefixo não pode colidir com id de pessoa: `User.id` é `cuid()`, que é
+ * alfanumérico e não contém dois-pontos. Há teste prendendo isso.
+ */
+export const PREFIXO_DE_ATOR_SISTEMICO = 'sistema:';
+
+/** Ator desta operação de bootstrap. */
+export const ATOR_DO_BOOTSTRAP = `${PREFIXO_DE_ATOR_SISTEMICO}bootstrap-master`;
+
+/**
+ * Para o relatório decidir se a linha foi ação de pessoa ou do sistema, sem
+ * reimplementar a comparação em cada consulta.
+ */
+export function ehAtorSistemico(actorUserId) {
+  return typeof actorUserId === 'string' && actorUserId.startsWith(PREFIXO_DE_ATOR_SISTEMICO);
+}
+
+/** Conservador de propósito: recusar um e-mail válido raro é barato; aceitar
+ *  um que leve caractere de controle para dentro de SQL não é. */
+const EMAIL_ACEITO = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/u;
+/** Nota: texto imprimível de uma linha. Sem controle, sem quebra. */
+const NOTA_ACEITA = /^[^\p{Cc}\p{Cf}]+$/u;
+
+export const MOTIVOS = {
+  ambiente_de_producao: 'Recusado: NODE_ENV é produção. Este script não provisiona poder em produção.',
+  host_ausente: 'Recusado: não foi possível ler o host do DATABASE_URL.',
+  host_de_socket_unix:
+    'Recusado: o DATABASE_URL aponta para socket Unix, que não tem host para confirmar. Use a URL TCP do mesmo banco, com host e porta: --confirmar-host é a única guarda contra executar no banco errado.',
+  host_nao_confirmado:
+    'Recusado: o host confirmado não corresponde ao host do DATABASE_URL. Informe --confirmar-host com o host exato do banco de destino.',
+  email_invalido: 'Recusado: informe --email com o endereço da conta que será proprietária.',
+  nota_obrigatoria: 'Recusado: informe --nota com quem autorizou este provisionamento.',
+  nota_muito_longa: `Recusado: a nota deve ter no máximo ${LIMITE_DA_NOTA} caracteres.`,
+  valor_com_marca: 'Recusado: valor contém a marca de delimitação do bloco SQL.',
+  nota_com_controle: 'Recusado: a nota deve ser texto imprimível de uma linha.',
+  segundo_proprietario_por_script:
+    'Recusado: --permitir-segundo-proprietario foi REMOVIDO. Ele desligava por completo a guarda de proprietário único, que é a única coisa que este script existe para garantir — com a flag, nasciam dois OWNER ativos. Nomear um segundo proprietário é prerrogativa do proprietário principal, pela Área Master, com trilha de auditoria e autoria preservada. Não há caminho por script para isso.',
+};
+
+const texto = (v) => (typeof v === 'string' ? v.trim() : '');
+
+/** Host do DATABASE_URL, ou null quando não der para ler. */
+export function hostDoBanco(databaseUrl) {
+  if (typeof databaseUrl !== 'string' || databaseUrl === '') return null;
+  try {
+    const host = new URL(databaseUrl).hostname;
+    return host === '' ? null : host;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * URL de conexão por socket Unix: `postgresql:///banco`, ou host no parâmetro
+ * `host=`. O `hostname` vem vazio nos dois casos, e por isso `hostDoBanco`
+ * devolve `null` — o mesmo `null` de uma URL ilegível, que é coisa bem
+ * diferente. Separar os dois casos é o que permite dizer ao operador o que
+ * fazer, em vez de mandá-lo conferir um DATABASE_URL que está correto.
+ *
+ * A recusa permanece, e é deliberada: `--confirmar-host` é a única guarda
+ * contra executar no banco errado, e socket Unix não tem host para confirmar.
+ * Aceitar host vazio removeria a guarda exatamente no caso em que o operador
+ * não tem como perceber o alvo errado.
+ */
+export function ehUrlDeSocketUnix(databaseUrl) {
+  if (typeof databaseUrl !== 'string' || databaseUrl === '') return false;
+  let url;
+  try {
+    url = new URL(databaseUrl);
+  } catch {
+    return false;
+  }
+  if (!/^postgres(ql)?:$/u.test(url.protocol)) return false;
+  if (url.hostname !== '') return false;
+  // `postgresql://` sozinho não nomeia banco nenhum: é URL incompleta, não
+  // socket. Socket nomeia o banco no caminho, ou o diretório em `host=`.
+  return url.pathname.replace(/^\//u, '') !== '' || (url.searchParams.get('host') ?? '') !== '';
+}
+
+/**
+ * Decide se vale gerar o SQL. A ordem é deliberada: o que protege o alvo vem
+ * antes do que valida o conteúdo, para que um erro de banco de destino seja
+ * recusado antes de qualquer outra coisa.
+ */
+export function decidirEntrada(entrada) {
+  const { nodeEnv, databaseUrl, hostConfirmado, email, nota, segundoProprietarioPedido } = entrada ?? {};
+
+  if (texto(nodeEnv).toLowerCase() === 'production') return recusa('ambiente_de_producao');
+
+  // Logo depois da recusa de produção, e antes de qualquer validação de
+  // conteúdo: pedir a antiga flag é pedir para desligar a proteção, e isso é
+  // recusado de saída. A recusa é EXPLÍCITA, e não um silêncio: ignorar o
+  // argumento deixaria o operador com um runbook antigo acreditando que
+  // conseguiu o comportamento de antes, quando o SQL gerado seria outro.
+  if (segundoProprietarioPedido === true) return recusa('segundo_proprietario_por_script');
+
+  const host = hostDoBanco(databaseUrl);
+  if (host === null) return recusa(ehUrlDeSocketUnix(databaseUrl) ? 'host_de_socket_unix' : 'host_ausente');
+  if (texto(hostConfirmado) !== host) return recusa('host_nao_confirmado');
+
+  const emailLimpo = texto(email).toLowerCase();
+  if (!EMAIL_ACEITO.test(emailLimpo)) return recusa('email_invalido');
+
+  const notaLimpa = texto(nota);
+  if (notaLimpa === '') return recusa('nota_obrigatoria');
+  if (notaLimpa.length > LIMITE_DA_NOTA) return recusa('nota_muito_longa');
+  if (notaLimpa.includes('$evolvia$')) return recusa('valor_com_marca');
+  if (!NOTA_ACEITA.test(notaLimpa)) return recusa('nota_com_controle');
+
+  return { permitido: true, motivo: null, mensagem: null, email: emailLimpo, nota: notaLimpa, host };
+}
+
+function recusa(motivo) {
+  return { permitido: false, motivo, mensagem: MOTIVOS[motivo], email: '', nota: '', host: null };
+}
+
+/** Alfabeto do cuid do Prisma: base36 minúsculo. */
+const ALFABETO_CUID = 'abcdefghijklmnopqrstuvwxyz0123456789';
+/** Comprimento do cuid do Prisma, contando o `c` inicial. */
+export const TAMANHO_DO_CUID = 25;
+/** A forma que a coluna exige, e a que este módulo tem de produzir. */
+export const FORMA_DO_CUID = /^c[a-z0-9]{24}$/u;
+
+/**
+ * Id com a FORMA de cuid, gerado aqui porque o SQL não pode inventá-lo.
+ *
+ * `PlatformMasterIdentity.id` e `PlatformAuditLog.id` são `@default(cuid())`.
+ * Em Prisma, `cuid()` é gerado no cliente, não pelo banco: a coluna não tem
+ * DEFAULT no PostgreSQL, então o INSERT é obrigado a fornecer o id. O script
+ * fornecia `gen_random_uuid()::text`, que é um UUID — tem hífen, tem 36
+ * caracteres e não começa com `c`. Nenhuma validação de forma de cuid aceita
+ * isso, e o id ficaria diferente de todos os outros da mesma coluna.
+ *
+ * Isto reproduz a FORMA (prefixo, alfabeto, comprimento), não as entranhas do
+ * cuid — não há contador monotônico nem impressão de máquina, porque nada aqui
+ * depende de ordenação por id. A aleatoriedade vem de `node:crypto`, não de
+ * `Math.random`, já que o valor identifica uma concessão de poder.
+ */
+export function idEstiloCuid(sorteia = (limite) => randomInt(limite)) {
+  let id = 'c';
+  while (id.length < TAMANHO_DO_CUID) id += ALFABETO_CUID[sorteia(ALFABETO_CUID.length)];
+  return id;
+}
+
+/** Literal SQL. Só é chamada depois de `decidirEntrada`, que já restringiu o
+ *  conjunto de caracteres; a duplicação da apóstrofe é a segunda barreira. */
+export function literal(valor) {
+  if (String(valor).includes('$evolvia$')) throw new Error(MOTIVOS.valor_com_marca);
+  return `'${String(valor).replaceAll("'", "''")}'`;
+}
+
+/**
+ * SQL idempotente, em UMA transação, com as condições de dados verificadas
+ * dentro dela.
+ *
+ * Propriedades que o texto gerado tem de ter, e que o teste prende:
+ *
+ *  - uma transação só: ou nasce a identidade e a trilha, ou nada;
+ *  - `RAISE EXCEPTION` para cada condição de dados, em vez de `INSERT` que
+ *    simplesmente não casa — mensagem explícita vale mais que zero linhas
+ *    afetadas, que o operador pode ler como sucesso;
+ *  - idempotente: rodar de novo informa e não altera;
+ *  - nenhuma senha, hash ou token aparece;
+ *  - a trilha é gravada na mesma transação, com as colunas reais do modelo;
+ *  - o nascimento é serializado por trava, porque o esquema não o serializa.
+ */
+export function montarSql({
+  email, nota, correlacao,
+  identidadeId = idEstiloCuid(), auditoriaId = idEstiloCuid(),
+  ...resto
+}) {
+  // Defesa em profundidade para quem chama o módulo por código, não pela CLI.
+  // Silenciosamente ignorar a chave seria FECHADO e portanto seguro, mas
+  // deixaria um chamador convencido de que obteve o SQL sem guarda. Lançar diz
+  // a verdade na hora.
+  if ('permitirSegundoProprietario' in resto) {
+    throw new Error(MOTIVOS.segundo_proprietario_por_script);
+  }
+  const e = literal(email);
+  const n = literal(nota);
+  const c = literal(correlacao);
+  const idIdentidade = literal(identidadeId);
+  const idAuditoria = literal(auditoriaId);
+
+  return `-- Nascimento do primeiro proprietario da Area Master (#665).
+-- Gerado por scripts/provisionar-proprietario-master.mjs. Revise antes de executar.
+-- Executar com: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f <este arquivo>
+BEGIN;
+
+DO $evolvia$
+DECLARE
+  alvo_id text;
+  ja_existe text;
+  papel_existente text;
+  situacao_existente text;
+BEGIN
+  -- Trava antes de qualquer leitura de estado, e e ela que torna a guarda de
+  -- proprietario confiavel. "PlatformMasterIdentity" tem indice em
+  -- (role, status), NAO restricao de unicidade: sob READ COMMITTED, duas
+  -- transacoes concorrentes para DOIS usuarios diferentes passariam as duas
+  -- pelo IF EXISTS abaixo, e as duas inseririam: nasceriam dois OWNER
+  -- ativos, que e exatamente o que este script existe para impedir.
+  -- O replay do MESMO usuario ja e barrado por "userId" @unique: a segunda
+  -- transacao falha na unicidade e desfaz tudo. A trava cobre o caso que o
+  -- indice nao cobre. Advisory lock de transacao: liberada quando a transacao
+  -- termina, com sucesso ou com erro, sem tocar no esquema e sem bloquear
+  -- leitura de ninguem.
+  PERFORM pg_advisory_xact_lock(665, 1);
+
+  SELECT id INTO alvo_id FROM "User" WHERE lower(email) = ${e};
+  IF alvo_id IS NULL THEN
+    RAISE EXCEPTION 'Nao existe usuario com esse e-mail. O proprietario precisa ja ter conta na plataforma.';
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM "User" WHERE id = alvo_id AND "emailVerifiedAt" IS NOT NULL) THEN
+    RAISE EXCEPTION 'O usuario existe mas nao tem e-mail verificado.';
+  END IF;
+
+  -- Idempotencia SO para a mesma identidade OWNER ATIVA. Ler apenas o id e
+  -- dar RETURN para QUALQUER identidade existente era falso sucesso: um
+  -- DELEGADO, ou um OWNER suspenso, faziam o script sair com codigo 0 dizendo
+  -- "nada a fazer" sem criar proprietario nenhum e sem gravar trilha. O
+  -- operador le sucesso e conclui que a area tem titular; nao tem.
+  -- Qualquer outra situacao RECUSA, e a recusa desfaz a transacao: este script
+  -- faz NASCER o primeiro proprietario, e nao promove papel, nao reativa
+  -- identidade suspensa e nao altera identidade existente. Promover ou
+  -- reativar sao atos do proprietario, pela area, com autoria registrada.
+  SELECT id, role::text, status::text
+    INTO ja_existe, papel_existente, situacao_existente
+    FROM "PlatformMasterIdentity" WHERE "userId" = alvo_id;
+  IF ja_existe IS NOT NULL THEN
+    IF papel_existente = 'OWNER' AND situacao_existente = 'ACTIVE' THEN
+      RAISE NOTICE 'Nada a fazer: este usuario ja e proprietario Master ativo (%).', ja_existe;
+      RETURN;
+    END IF;
+    RAISE EXCEPTION 'Este usuario ja possui identidade Master % / % (%). Este script faz nascer o PRIMEIRO proprietario; ele nao promove papel, nao reativa identidade suspensa e nao altera identidade existente. Trate pela area, com trilha e autoria.',
+      papel_existente, situacao_existente, ja_existe;
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM "PlatformMasterIdentity" WHERE role = 'OWNER' AND status = 'ACTIVE') THEN
+    RAISE EXCEPTION 'Ja existe proprietario Master ativo. Nomear outro e prerrogativa do proprietario principal, pela area, nao por script.';
+  END IF;
+
+  INSERT INTO "PlatformMasterIdentity" ("id", "userId", "role", "status", "provisionedByNote", "provisionedAt")
+  VALUES (${idIdentidade}, alvo_id, 'OWNER', 'ACTIVE', ${n}, now());
+
+  -- actorUserId recebe o ator sistemico, nao o id do novo proprietario:
+  -- registrar o proprio alvo como ator afirmaria que ele se autoconcedeu poder
+  -- pela aplicacao, o que nao aconteceu. Quem autorizou esta em "reason".
+  -- O prefixo "sistema:" permite ao relatorio separar acao sistemica de acao
+  -- humana por predicado, sem comparar literal espalhada por cada consulta, e
+  -- nao colide com id de pessoa porque cuid nao contem dois-pontos.
+  INSERT INTO "PlatformAuditLog"
+    ("id", "actorUserId", "action", "scopeKind", "organizationId", "eventId",
+     "targetUserId", "reason", "result", "correlationId", "occurredAt")
+  VALUES (${idAuditoria}, ${literal(ATOR_DO_BOOTSTRAP)},
+     'platform.master_identity_provisioned', 'GLOBAL', '', '',
+     alvo_id, ${n}, 'ALLOWED', ${c}, now());
+
+  RAISE NOTICE 'Identidade Master OWNER criada para %.', ${e};
+END
+$evolvia$;
+
+COMMIT;
+`;
+}
+
+
+===== scripts/recuperar-acesso-master.policy.mjs | blob ca077c29fb9ea1da301cbbd13e71871bf1529b01 =====
+/**
+ * Inscricao de autenticador da Area Master: bootstrap e recuperacao (#690).
+ *
+ * POR QUE ESTE ARQUIVO EXISTE
+ * ---------------------------
+ * A Area Master, como integrada em develop@ab02d8d8, nao tem como receber a
+ * PRIMEIRA chave. A cadeia e circular e foi lida de ponta a ponta:
+ *
+ *   registrar credencial  -> exige PlatformSessionGuard (sessao Master)
+ *   sessao                -> exige concluirAutenticacao
+ *   autenticacao          -> `desafioDeAutenticacao` RECUSA com zero credenciais
+ *
+ * O provisionamento de #690 cria a identidade sem credencial, entao o
+ * proprietario provisionado nao entra. O mesmo circulo prende quem perdeu o
+ * autenticador. Um mecanismo resolve os dois casos, e e este.
+ *
+ * O QUE ESTE SCRIPT NAO FAZ, E ISSO E O PONTO
+ * -------------------------------------------
+ * Ele NAO cria credencial, NAO define senha, NAO gera sessao e NAO guarda
+ * segredo recuperavel. Ele abre uma JANELA: uma autorizacao de uso unico, curta,
+ * que permite ao titular executar a cerimonia WebAuthn normal no navegador
+ * dele. A chave privada continua sendo a unica prova de quem e o titular; o
+ * script so diz QUANDO e PARA QUEM a inscricao pode acontecer.
+ *
+ * Por isso as restricoes permanentes do fundador ficam de pe: sem senha mestra,
+ * sem backdoor, sem usuario administrativo oculto, sem e-mail como fator unico,
+ * e sem endpoint publico desprotegido.
+ *
+ * O segredo cru existe por alguns minutos, na tela do operador. O banco guarda
+ * apenas `sha256(segredo:finalidade:identityId)`. Quem ler a tabela depois nao
+ * consegue usar a janela: o digest nao volta a ser segredo. E porque a
+ * finalidade e a identidade entram no digest, uma janela de BOOTSTRAP nao serve
+ * para RECOVERY, e a janela de uma identidade nao serve para outra — mesmo que
+ * o segredo vaze.
+ *
+ * SEM PRISMA E SEM REDE
+ * ---------------------
+ * Um builtin, para o digest, e uma constante da politica irma — que tambem nao
+ * toca banco nem rede. O modulo roda e e testavel sozinho, como
+ * `provisionar-proprietario-master.policy.mjs`, que e o padrao que o fundador
+ * mandou reusar.
+ *
+ * A constante importada e `PREFIXO_DE_ATOR_SISTEMICO`. Repetir a literal aqui
+ * foi o defeito corrigido em 26/11: este modulo gravava a trilha com
+ * `sistema-operacional`, que NAO casa o prefixo, e por isso `ehAtorSistemico`
+ * classificava a abertura de janela como acao HUMANA. O relatorio de auditoria
+ * separa pessoa de sistema por esse predicado — a linha aparecia como se
+ * alguem tivesse agido pela aplicacao, e nenhuma pessoa agiu.
+ *
+ * Nomes de tabela e coluna foram LIDOS de `apps/api/prisma/platform-master-identity.prisma`
+ * (blob de8dc35a) e `platform-master.prisma` (blob d2658e05) em develop@ab02d8d8.
+ * Nao foram adivinhados. Dois achados dessa leitura mudaram o SQL:
+ *
+ *   - `PlatformWebAuthnCredential` NAO tem `revokedAt`. Revogar e DELETE.
+ *   - `PlatformMasterSession` TEM `revokedAt`, e `lerSessao` o honra. Invalidar
+ *     sessao e UPDATE, nao DELETE: assim a sessao invalidada continua auditavel.
+ */
+
+import { createHash, randomInt } from 'node:crypto';
+import { PREFIXO_DE_ATOR_SISTEMICO } from './provisionar-proprietario-master.policy.mjs';
+
+/**
+ * Ator desta operacao na trilha. Nao e pessoa: quem executa e o operador, pelo
+ * cliente dele, e o namespace `sistema:` e o que faz o relatorio saber disso.
+ */
+export const ATOR_DA_INSCRICAO = `${PREFIXO_DE_ATOR_SISTEMICO}inscricao-master`;
+
+/** As duas finalidades. Entram no digest, entao nao sao intercambiaveis. */
+export const FINALIDADES = Object.freeze(['BOOTSTRAP', 'RECOVERY']);
+
+/** Minimo do segredo cru, em caracteres base64url. 43 = 32 bytes. */
+export const MINIMO_DO_SEGREDO = 43;
+
+export const JANELA_PADRAO_MINUTOS = 15;
+export const JANELA_MAXIMA_MINUTOS = 60;
+
+/** Marca de dollar-quoting do bloco. Nenhum valor pode conte-la. */
+const MARCA = '$evolvia_inscricao_master$';
+
+export const MOTIVOS = Object.freeze({
+  finalidade_invalida:
+    'Recusado: informe --finalidade bootstrap (primeira chave) ou --finalidade recuperacao (chave perdida).',
+  host_nao_confirmado:
+    'Recusado: --confirmar-host precisa repetir exatamente o host do DATABASE_URL. E a guarda que impede rodar no banco errado.',
+  sem_banco:
+    'Recusado: DATABASE_URL ausente ou sem host. Nao ha o que confirmar.',
+  producao:
+    'Recusado: producao. Esta etapa e de homologacao, e o fundador bloqueou execucao em producao aqui.',
+  confirmacao_ausente:
+    'Recusado: falta a confirmacao explicita desta finalidade (--confirmar-bootstrap ou --confirmar-recuperacao). A confirmacao e por finalidade de proposito: assim um comando de bootstrap nunca revoga credencial por engano.',
+  confirmacao_divergente:
+    'Recusado: a confirmacao informada nao e a desta finalidade. Nao assumo qual das duas voce quis.',
+  email_invalido:
+    'Recusado: informe --email do titular, em forma valida e com até 254 caracteres.',
+  identidade_invalida:
+    'Recusado: informe --identidade com o id da identidade Master do titular. O SQL exige que ela pertenca a este e-mail.',
+  segredo_curto:
+    `Recusado: o segredo precisa de ao menos ${MINIMO_DO_SEGREDO} caracteres base64url. Gere com randomBytes(32).toString('base64url').`,
+  segredo_nao_base64url:
+    'Recusado: o segredo tem caractere fora de base64url. Isso quebraria a comparacao no navegador.',
+  janela_invalida:
+    `Recusado: --minutos precisa ser inteiro de 1 a ${JANELA_MAXIMA_MINUTOS}. Janela longa e janela aberta.`,
+  nota_invalida:
+    'Recusado: informe --nota com o registro de quem autorizou e por que, de 1 a 200 caracteres.',
+  correlacao_invalida:
+    'Recusado: --correlacao aceita de 1 a 64 caracteres [A-Za-z0-9_-]. E a chave que liga esta operacao a trilha.',
+  transferencia_de_titularidade:
+    'Recusado: este script NAO transfere titularidade. Ele abre inscricao de autenticador para o titular que JA consta na identidade. Nenhum delegado assume a propriedade da Evolvia por aqui.',
+  valor_com_marca:
+    'Recusado: valor contem a marca de delimitacao do bloco SQL.',
+  valor_com_nulo:
+    'Recusado: valor contem byte nulo.',
+});
+
+/** Marcadores de producao. Prefixo conta: `prod` casa `producao` e `prod-db`. */
+const MARCAS_DE_PRODUCAO = Object.freeze(['prod', 'production', 'producao', 'live']);
+
+const BASE64URL = /^[A-Za-z0-9_-]+$/u;
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/u;
+const CORRELACAO = /^[A-Za-z0-9_-]{1,64}$/u;
+const IDENTIDADE = /^[A-Za-z0-9_-]{1,64}$/u;
+
+/**
+ * O digest que vai para o banco.
+ *
+ * Liga o segredo a finalidade E a identidade. Sem a finalidade, uma janela
+ * aberta para bootstrap serviria para recuperacao, que revoga credenciais —
+ * efeitos muito diferentes sob a mesma autorizacao. Sem a identidade, um
+ * segredo vazado valeria em qualquer identidade Master.
+ */
+export function digestDaInscricao(segredo, finalidade, identityId) {
+  if (typeof segredo !== 'string' || segredo.length < MINIMO_DO_SEGREDO) {
+    throw new Error(MOTIVOS.segredo_curto);
+  }
+  if (!FINALIDADES.includes(finalidade)) throw new Error(MOTIVOS.finalidade_invalida);
+  if (typeof identityId !== 'string' || !IDENTIDADE.test(identityId)) {
+    throw new Error(MOTIVOS.identidade_invalida);
+  }
+  return createHash('sha256').update(`${segredo}:${finalidade}:${identityId}`).digest('hex');
+}
+
+/** Host do DATABASE_URL, ou null. Socket Unix nao tem host e cai em null. */
+export function hostDoBanco(databaseUrl) {
+  if (typeof databaseUrl !== 'string' || databaseUrl.length === 0) return null;
+  let url;
+  try { url = new URL(databaseUrl); } catch { return null; }
+  const host = url.hostname;
+  return host.length === 0 ? null : host;
+}
+
+/**
+ * Marcador de producao em qualquer dos valores dados.
+ *
+ * Exportada porque `revogar-inscricao-master.policy.mjs` precisa da MESMA
+ * decisao. Uma terceira copia da regra de "o que e producao" seria a forma mais
+ * provavel de um dos scripts aceitar um banco que o outro recusa.
+ */
+export function pareceProducao(...valores) {
+  for (const valor of valores) {
+    if (typeof valor !== 'string') continue;
+    const baixo = valor.toLowerCase();
+    for (const marca of MARCAS_DE_PRODUCAO) {
+      // Prefixo e nao igualdade: `prod-db-01` e producao, e `producao` tambem.
+      if (baixo.split(/[^a-z]+/u).some((parte) => parte.startsWith(marca))) return true;
+    }
+  }
+  return false;
+}
+
+/** Le os argumentos. Nao decide nada: so transporta o que foi pedido. */
+export function lerArgumentos(argv) {
+  const entrada = {
+    finalidade: null,
+    email: null,
+    identidade: null,
+    nota: null,
+    correlacao: null,
+    minutos: JANELA_PADRAO_MINUTOS,
+    confirmarHost: null,
+    confirmouBootstrap: false,
+    confirmouRecuperacao: false,
+    /**
+     * LIDA DE PROPOSITO, SO PARA SER RECUSADA.
+     *
+     * Ignorar em silencio seria seguro — o SQL nunca troca o titular — mas
+     * deixaria um runbook antigo convencido de ter transferido a titularidade.
+     * Mesma licao do `--permitir-segundo-proprietario` em #690.
+     */
+    transferenciaPedida: false,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const bruto = argv[i];
+    const [chave, embutido] = bruto.startsWith('--') && bruto.includes('=')
+      ? [bruto.slice(0, bruto.indexOf('=')), bruto.slice(bruto.indexOf('=') + 1)]
+      : [bruto, null];
+    const proximo = () => (embutido !== null ? embutido : argv[(i += 1)]);
+    switch (chave) {
+      case '--finalidade': {
+        const valor = proximo();
+        entrada.finalidade = typeof valor === 'string' ? valor.trim().toUpperCase() : valor;
+        break;
+      }
+      case '--email': entrada.email = proximo(); break;
+      case '--identidade': entrada.identidade = proximo(); break;
+      case '--nota': entrada.nota = proximo(); break;
+      case '--correlacao': entrada.correlacao = proximo(); break;
+      case '--minutos': entrada.minutos = Number(proximo()); break;
+      case '--confirmar-host': entrada.confirmarHost = proximo(); break;
+      case '--confirmar-bootstrap': entrada.confirmouBootstrap = true; break;
+      case '--confirmar-recuperacao': entrada.confirmouRecuperacao = true; break;
+      case '--transferir-titularidade': entrada.transferenciaPedida = true; break;
+      default: break;
+    }
+  }
+  return entrada;
+}
+
+const recusa = (motivo) => ({ autorizado: false, motivo });
+
+/**
+ * Decide se a operacao pode ser montada.
+ *
+ * A ordem das recusas e deliberada: producao e host ANTES de qualquer validacao
+ * de conteudo. Um comando malformado apontado para producao deve ser recusado
+ * por ser producao, nao por estar malformado — senao o operador corrige o
+ * formato e dispara no banco errado.
+ */
+export function decidirEntrada(entrada, env = {}) {
+  const banco = env.DATABASE_URL;
+  const host = hostDoBanco(banco);
+  if (host === null) return recusa(MOTIVOS.sem_banco);
+  if (pareceProducao(host, new URL(banco).pathname, env.NODE_ENV, env.EVOLVIA_AMBIENTE)) return recusa(MOTIVOS.producao);
+  if (env.EVOLVIA_AMBIENTE !== 'homologacao') return recusa('Defina o ambiente autorizado de homologação antes de abrir a janela.');
+  if (entrada.confirmarHost !== host) return recusa(MOTIVOS.host_nao_confirmado);
+
+  // Lida para ser recusada, antes de qualquer sucesso possivel.
+  if (entrada.transferenciaPedida === true) return recusa(MOTIVOS.transferencia_de_titularidade);
+
+  if (!FINALIDADES.includes(entrada.finalidade)) return recusa(MOTIVOS.finalidade_invalida);
+
+  const confirmou = entrada.finalidade === 'BOOTSTRAP'
+    ? entrada.confirmouBootstrap
+    : entrada.confirmouRecuperacao;
+  const confirmouAOutra = entrada.finalidade === 'BOOTSTRAP'
+    ? entrada.confirmouRecuperacao
+    : entrada.confirmouBootstrap;
+  if (!confirmou) {
+    return recusa(confirmouAOutra ? MOTIVOS.confirmacao_divergente : MOTIVOS.confirmacao_ausente);
+  }
+
+  if (typeof entrada.email !== 'string' || entrada.email.length > 254 || !EMAIL.test(entrada.email)) {
+    return recusa(MOTIVOS.email_invalido);
+  }
+  if (typeof entrada.identidade !== 'string' || !IDENTIDADE.test(entrada.identidade)) {
+    return recusa(MOTIVOS.identidade_invalida);
+  }
+  if (typeof entrada.nota !== 'string' || entrada.nota.trim().length === 0 || entrada.nota.length > 200) {
+    return recusa(MOTIVOS.nota_invalida);
+  }
+  if (typeof entrada.correlacao !== 'string' || !CORRELACAO.test(entrada.correlacao)) {
+    return recusa(MOTIVOS.correlacao_invalida);
+  }
+  if (!Number.isSafeInteger(entrada.minutos) || entrada.minutos < 1 || entrada.minutos > JANELA_MAXIMA_MINUTOS) {
+    return recusa(MOTIVOS.janela_invalida);
+  }
+  return { autorizado: true, host };
+}
+
+/** Literal de texto para o PostgreSQL. Dobra a aspa simples. */
+function texto(valor) {
+  if (typeof valor !== 'string') throw new Error(MOTIVOS.valor_com_nulo);
+  if (valor.includes('\u0000')) throw new Error(MOTIVOS.valor_com_nulo);
+  if (valor.includes(MARCA)) throw new Error(MOTIVOS.valor_com_marca);
+  return `'${valor.replace(/'/gu, "''")}'`;
+}
+
+/**
+ * Monta o SQL. Um bloco, uma transacao.
+ *
+ * `DO` roda em transacao implicita: qualquer `RAISE EXCEPTION` desfaz TUDO —
+ * revogacao, invalidacao de sessao, janela e trilha. Entao nao existe estado
+ * intermediario onde as credenciais foram apagadas e a janela nao abriu, que
+ * seria o pior resultado possivel: titular sem chave e sem autorizacao para
+ * registrar outra.
+ *
+ * A trilha e o ULTIMO INSERT de proposito. Se ela falhar, o bloco inteiro cai e
+ * nada aconteceu — a decisao da #665, de que mudanca privilegiada sem auditoria
+ * e desfeita, vale aqui como vale para conceder.
+ */
+export function montarSql(pedido) {
+  const { finalidade, email, identidade, nota, correlacao, minutos, segredo, atorUserId = ATOR_DA_INSCRICAO } = pedido;
+  if (!FINALIDADES.includes(finalidade)) throw new Error(MOTIVOS.finalidade_invalida);
+  if (typeof segredo !== 'string' || segredo.length < MINIMO_DO_SEGREDO) throw new Error(MOTIVOS.segredo_curto);
+  if (!BASE64URL.test(segredo)) throw new Error(MOTIVOS.segredo_nao_base64url);
+  if (!Number.isSafeInteger(minutos) || minutos < 1 || minutos > JANELA_MAXIMA_MINUTOS) {
+    throw new Error(MOTIVOS.janela_invalida);
+  }
+  if ('transferirTitularidade' in pedido) throw new Error(MOTIVOS.transferencia_de_titularidade);
+
+  const digest = digestDaInscricao(segredo, finalidade, identidade);
+  const ehRecuperacao = finalidade === 'RECOVERY';
+  const acao = ehRecuperacao ? 'recuperar_acesso_master' : 'bootstrap_autenticador_master';
+
+  const revogacao = ehRecuperacao
+    ? `
+  -- Revoga os autenticadores comprometidos. DELETE porque a tabela nao tem
+  -- revokedAt; a trilha abaixo guarda quantos eram.
+  DELETE FROM "PlatformWebAuthnCredential" WHERE "identityId" = ident_id;
+
+  -- Invalida as sessoes anteriores. UPDATE e nao DELETE: lerSessao honra
+  -- revokedAt, e a sessao invalidada continua auditavel.
+  UPDATE "PlatformMasterSession"
+     SET "revokedAt" = timezone('utc', now())
+   WHERE "identityId" = ident_id AND "revokedAt" IS NULL;
+`
+    : '';
+
+  return `DO ${MARCA}
+DECLARE
+  alvo_id        text;
+  ident_id       text;
+  ident_role     text;
+  ident_status   text;
+  credenciais    integer;
+  janela_vence   timestamptz;
+BEGIN
+  -- O titular, pelo e-mail. Case-insensitive porque e-mail nao distingue caixa.
+  SELECT u."id" INTO alvo_id FROM "User" u WHERE lower(u."email") = lower(${texto(email)});
+  IF alvo_id IS NULL THEN
+    RAISE EXCEPTION 'Nao existe usuario com este e-mail. Nada foi alterado.';
+  END IF;
+
+  SELECT i."id", i."role"::text, i."status"::text
+    INTO ident_id, ident_role, ident_status
+    FROM "PlatformMasterIdentity" i
+   WHERE i."userId" = alvo_id FOR UPDATE;
+  IF ident_id IS NULL THEN
+    RAISE EXCEPTION 'Este usuario nao tem identidade Master. Use o provisionamento do primeiro proprietario (#690); este script nao cria identidade.';
+  END IF;
+
+  -- A identidade informada tem de ser a DESTE e-mail. E esta guarda que impede
+  -- transferencia de titularidade: nao ha como abrir inscricao da identidade de
+  -- A apresentando o e-mail de B.
+  IF ident_id <> ${texto(identidade)} THEN
+    RAISE EXCEPTION 'A identidade informada (%) nao pertence a este e-mail (identidade real: %). Este script nao transfere titularidade.', ${texto(identidade)}, ident_id;
+  END IF;
+
+  IF ident_status <> 'ACTIVE' THEN
+    RAISE EXCEPTION 'Esta identidade Master esta % . Reative-a antes; abrir inscricao para identidade suspensa devolveria acesso por via indireta.', ident_status;
+  END IF;
+
+  SELECT count(*) INTO credenciais
+    FROM "PlatformWebAuthnCredential" c WHERE c."identityId" = ident_id;
+
+  -- Bootstrap SO quando nao ha autenticador ativo. Com credencial existente, o
+  -- caminho normal (sessao + registro de chave de reserva) ja funciona, e abrir
+  -- janela seria superficie desnecessaria.
+  IF ${ehRecuperacao ? 'false' : 'true'} AND credenciais > 0 THEN
+    RAISE EXCEPTION 'Esta identidade ja possui % autenticador(es). Bootstrap recusado: registre a chave de reserva pela Area Master, ou use --finalidade recuperacao se houve perda.', credenciais;
+  END IF;
+
+  -- Recuperacao exige que haja o que revogar. Sem isso, "recuperacao" seria um
+  -- bootstrap disfarcado, sem a guarda de zero credenciais.
+  IF ${ehRecuperacao ? 'true' : 'false'} AND credenciais = 0 THEN
+    RAISE EXCEPTION 'Esta identidade nao possui autenticador. Nao ha o que revogar: use --finalidade bootstrap.';
+  END IF;
+
+  -- Repeticao: uma janela aberta e nao vencida por vez. Sem isto, duas
+  -- execucoes deixariam dois segredos validos simultaneos.
+  SELECT w."expiresAt" INTO janela_vence
+    FROM "PlatformMasterEnrollmentWindow" w
+   WHERE w."identityId" = ident_id AND w."consumedAt" IS NULL AND w."revokedAt" IS NULL AND w."expiresAt" > timezone('utc', now())
+   ORDER BY w."expiresAt" DESC
+   LIMIT 1;
+  IF janela_vence IS NOT NULL THEN
+    RAISE EXCEPTION 'Ja existe autorizacao aberta para esta identidade, valida ate %. Aguarde o vencimento ou consuma-a; nao abro uma segunda.', janela_vence;
+  END IF;
+${revogacao}
+  -- Limpa cerimonia pendente. Um desafio antigo sobrevivente permitiria
+  -- concluir uma cerimonia aberta antes da revogacao.
+  UPDATE "PlatformMasterIdentity"
+     SET "pendingChallenge" = NULL, "pendingChallengeKind" = NULL, "pendingChallengeExpires" = NULL
+   WHERE "id" = ident_id;
+
+  -- A janela. Guarda o DIGEST, nunca o segredo.
+  INSERT INTO "PlatformMasterEnrollmentWindow"
+    ("id", "identityId", "secretDigest", "purpose", "openedByNote", "correlationId", "expiresAt")
+  VALUES
+    (${texto(pedido.janelaId ?? idEstiloCuid())}, ident_id, ${texto(digest)}, ${texto(finalidade)}::"PlatformEnrollmentPurpose",
+     ${texto(nota)}, ${texto(correlacao)}, timezone('utc', now()) + interval '${minutos} minutes');
+
+  -- A trilha, por ultimo. Se ela falhar, o bloco cai e nada aconteceu.
+  INSERT INTO "PlatformAuditLog"
+    ("id", "actorUserId", "action", "scopeKind", "organizationId", "eventId", "targetUserId",
+     "reason", "result", "changes", "correlationId")
+  VALUES
+    (${texto(pedido.auditoriaId ?? idEstiloCuid())}, ${texto(atorUserId)}, ${texto(acao)}, 'GLOBAL', '', '', alvo_id,
+     ${texto(nota)}, 'ALLOWED',
+     jsonb_build_object(
+       'finalidade', ${texto(finalidade)},
+       'minutos', ${minutos},
+       'credenciaisRevogadas', ${ehRecuperacao ? 'credenciais' : '0'},
+       'identityId', ident_id
+     ),
+     ${texto(correlacao)});
+
+  RAISE NOTICE 'Inscricao autorizada para % (identidade %), finalidade %, por % minuto(s).', ${texto(email)}, ident_id, ${texto(finalidade)}, ${minutos};
+END
+${MARCA};
+`;
+}
+
+/** Id no estilo cuid, só para a chave primaria. Nao e segredo. */
+export function idEstiloCuid() {
+  const alfabeto = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  let saida = 'c';
+  for (let i = 0; i < 24; i += 1) saida += alfabeto[randomInt(alfabeto.length)];
+  return saida;
+}
+
+
+===== scripts/revogar-inscricao-master.policy.mjs | blob f09262e91c689ea8db85c51d82de0ab17b54bd2b =====
+/**
+ * Revogacao de janela de inscricao da Area Master (#571, achado A3).
+ *
+ * POR QUE ESTE ARQUIVO EXISTE
+ * ---------------------------
+ * `PlatformMasterEnrollmentWindow.revokedAt` era honrado na LEITURA em cinco
+ * lugares — quatro no servico e um no SQL de abertura — e nao era escrito por
+ * nenhum caminho de producao. A unica escrita no repositorio estava numa
+ * fixture de teste. Medido em 26/11 sobre o HEAD 02514d0b da #740.
+ *
+ * O efeito pratico: operador que abriu janela para a pessoa errada, com a nota
+ * errada, ou depois de descobrir que o canal de entrega do segredo vazou, nao
+ * tinha operacao para cancela-la. Restava esperar o vencimento — ate 60 minutos
+ * com um segredo valido em transito — ou escrever UPDATE a mao em producao, que
+ * e exatamente o que os scripts desta familia existem para evitar.
+ *
+ * Revogacao aplicada e revogacao nao operavel nao sao a mesma coisa.
+ *
+ * O QUE ELE FAZ, E O QUE NAO FAZ
+ * ------------------------------
+ * NAO escreve no banco. Imprime SQL, para o operador LER antes de executar —
+ * mesma escolha de `provisionar-proprietario-master.mjs` e
+ * `recuperar-acesso-master.mjs`, e mesma razao: script que se conecta ao banco
+ * precisa de credencial, e credencial em script e o que o fundador proibiu.
+ *
+ * NAO apaga credencial, NAO encerra sessao, NAO toca identidade. Ele fecha a
+ * autorizacao pendente e mais nada. Confundir revogar janela com recuperar
+ * acesso foi a razao de separar os dois comandos: recuperar APAGA
+ * autenticadores, e ninguem deve chegar nesse efeito querendo cancelar um
+ * convite.
+ *
+ * DUAS DIFERENCAS DELIBERADAS EM RELACAO A ABERTURA
+ * -------------------------------------------------
+ *  1. Identidade SUSPENDED tambem pode ter janela revogada. Abrir para
+ *     identidade suspensa devolveria acesso por via indireta e por isso e
+ *     recusado la; FECHAR uma autorizacao pendente e sempre seguro, e exigir
+ *     ACTIVE aqui deixaria sem recurso justamente o caso em que alguem
+ *     suspendeu a identidade por suspeita.
+ *  2. Nao recebe `--finalidade`. A intencao do operador e "cancele o que esta
+ *     em aberto", e o digest que liga segredo a finalidade nao esta disponivel
+ *     para ele. A guarda de janela unica da abertura ja faz desse conjunto, na
+ *     pratica, uma linha so; o SQL devolve a contagem em vez de supor.
+ */
+
+import { randomInt } from 'node:crypto';
+import { hostDoBanco, pareceProducao } from './recuperar-acesso-master.policy.mjs';
+
+/** Marca de dollar-quoting deste bloco. Nenhum valor pode conte-la. */
+const MARCA = '$evolvia_revogacao_master$';
+
+/** Ator desta operacao na trilha. Reusa o namespace da politica irma. */
+export { ATOR_DA_INSCRICAO } from './recuperar-acesso-master.policy.mjs';
+import { ATOR_DA_INSCRICAO } from './recuperar-acesso-master.policy.mjs';
+
+export const MOTIVOS = Object.freeze({
+  sem_banco:
+    'Recusado: DATABASE_URL ausente ou sem host. Nao ha o que confirmar.',
+  producao:
+    'Recusado: producao. Esta etapa e de homologacao, e o fundador bloqueou execucao em producao aqui.',
+  ambiente_nao_declarado:
+    'Recusado: defina EVOLVIA_AMBIENTE=homologacao antes de revogar.',
+  host_nao_confirmado:
+    'Recusado: --confirmar-host precisa repetir exatamente o host do DATABASE_URL. E a guarda que impede rodar no banco errado.',
+  confirmacao_ausente:
+    'Recusado: falta --confirmar-revogacao. Fechar autorizacao pendente e ato deliberado, nao efeito colateral de um comando digitado pela metade.',
+  confirmacao_com_valor:
+    'Recusado: --confirmar-revogacao nao aceita valor. Escreva a flag sozinha. `--confirmar-revogacao=false` era lido como SIM, porque o valor apos o = era descartado — quem escreveu false autorizava. Agora e recusado, e nao reinterpretado.',
+  email_invalido:
+    'Recusado: informe --email do titular, em forma valida e com ate 254 caracteres.',
+  identidade_invalida:
+    'Recusado: informe --identidade com o id da identidade Master do titular. O SQL exige que ela pertenca a este e-mail.',
+  nota_invalida:
+    'Recusado: informe --nota com o registro de quem autorizou e por que, de 1 a 200 caracteres.',
+  correlacao_invalida:
+    'Recusado: --correlacao aceita de 1 a 64 caracteres [A-Za-z0-9_-]. E a chave que liga esta operacao a trilha.',
+  valor_com_marca:
+    'Recusado: valor contem a marca de delimitacao do bloco SQL.',
+  valor_com_nulo:
+    'Recusado: valor contem byte nulo.',
+});
+
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/u;
+const CORRELACAO = /^[A-Za-z0-9_-]{1,64}$/u;
+const IDENTIDADE = /^[A-Za-z0-9_-]{1,64}$/u;
+
+/** Le os argumentos. Nao decide nada: so transporta o que foi pedido. */
+export function lerArgumentos(argv) {
+  const entrada = {
+    email: null,
+    identidade: null,
+    nota: null,
+    correlacao: null,
+    confirmarHost: null,
+    confirmouRevogacao: false,
+    confirmacaoComValor: false,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const bruto = argv[i];
+    const [chave, embutido] = bruto.startsWith('--') && bruto.includes('=')
+      ? [bruto.slice(0, bruto.indexOf('=')), bruto.slice(bruto.indexOf('=') + 1)]
+      : [bruto, null];
+    const proximo = () => (embutido !== null ? embutido : argv[(i += 1)]);
+    switch (chave) {
+      case '--email': entrada.email = proximo(); break;
+      case '--identidade': entrada.identidade = proximo(); break;
+      case '--nota': entrada.nota = proximo(); break;
+      case '--correlacao': entrada.correlacao = proximo(); break;
+      case '--confirmar-host': entrada.confirmarHost = proximo(); break;
+      // Flag booleana. Valor embutido nao e aceito NEM reinterpretado: antes
+      // este case ignorava `embutido` e marcava true, entao
+      // `--confirmar-revogacao=false` autorizava a revogacao. Marcar e deixar
+      // `decidirEntrada` recusar, para a recusa sair com motivo proprio.
+      case '--confirmar-revogacao':
+        if (embutido !== null) entrada.confirmacaoComValor = true;
+        else entrada.confirmouRevogacao = true;
+        break;
+      default: break;
+    }
+  }
+  return entrada;
+}
+
+const recusa = (motivo) => ({ autorizado: false, motivo });
+
+/**
+ * Decide se a operacao pode ser montada.
+ *
+ * A ordem das recusas repete a da abertura, e por isso: producao e host ANTES
+ * de qualquer validacao de conteudo. Um comando malformado apontado para
+ * producao deve ser recusado por ser producao — senao o operador corrige o
+ * formato e dispara no banco errado.
+ */
+export function decidirEntrada(entrada, env = {}) {
+  const banco = env.DATABASE_URL;
+  const host = hostDoBanco(banco);
+  if (host === null) return recusa(MOTIVOS.sem_banco);
+  if (pareceProducao(host, new URL(banco).pathname, env.NODE_ENV, env.EVOLVIA_AMBIENTE)) {
+    return recusa(MOTIVOS.producao);
+  }
+  if (env.EVOLVIA_AMBIENTE !== 'homologacao') return recusa(MOTIVOS.ambiente_nao_declarado);
+  if (entrada.confirmarHost !== host) return recusa(MOTIVOS.host_nao_confirmado);
+  if (entrada.confirmacaoComValor === true) return recusa(MOTIVOS.confirmacao_com_valor);
+  if (entrada.confirmouRevogacao !== true) return recusa(MOTIVOS.confirmacao_ausente);
+
+  if (typeof entrada.email !== 'string' || entrada.email.length > 254 || !EMAIL.test(entrada.email)) {
+    return recusa(MOTIVOS.email_invalido);
+  }
+  if (typeof entrada.identidade !== 'string' || !IDENTIDADE.test(entrada.identidade)) {
+    return recusa(MOTIVOS.identidade_invalida);
+  }
+  if (typeof entrada.nota !== 'string' || entrada.nota.trim().length === 0 || entrada.nota.length > 200) {
+    return recusa(MOTIVOS.nota_invalida);
+  }
+  if (typeof entrada.correlacao !== 'string' || !CORRELACAO.test(entrada.correlacao)) {
+    return recusa(MOTIVOS.correlacao_invalida);
+  }
+  return { autorizado: true, host };
+}
+
+/**
+ * Literal de texto para o PostgreSQL. Dobra a aspa simples.
+ *
+ * Copia de cinco linhas da politica irma, de proposito: a guarda confere a
+ * marca DESTE bloco, e importar a de la checaria a marca errada — o que e pior
+ * que duplicar, porque passaria desapercebido.
+ */
+function texto(valor) {
+  if (typeof valor !== 'string') throw new Error(MOTIVOS.valor_com_nulo);
+  if (valor.includes('\u0000')) throw new Error(MOTIVOS.valor_com_nulo);
+  if (valor.includes(MARCA)) throw new Error(MOTIVOS.valor_com_marca);
+  return `'${valor.replace(/'/gu, "''")}'`;
+}
+
+/**
+ * Id no estilo cuid, so para a chave primaria da trilha. Nao e segredo.
+ *
+ * `randomInt` e nao `Math.random`: a politica irma ja gera este mesmo id com
+ * `randomInt` (`recuperar-acesso-master.policy.mjs`, na funcao equivalente), e
+ * duas familias de aleatoriedade para a mesma coisa no mesmo fluxo e divergencia
+ * sem ganho. O efeito pratico de um id previsivel aqui e modesto mas real: quem
+ * pudesse inserir a linha antes faria a PK colidir, o `RAISE` do bloco desfaria
+ * TUDO, e a revogacao nao aconteceria — negacao de uma operacao de seguranca.
+ * `sorteia` continua injetavel porque o teste precisa de id estavel.
+ */
+export function idEstiloCuid(sorteia) {
+  const alfabeto = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const pega = sorteia ?? ((limite) => randomInt(limite));
+  let saida = 'c';
+  for (let i = 0; i < 24; i += 1) saida += alfabeto[pega(alfabeto.length)];
+  return saida;
+}
+
+/**
+ * Monta o SQL. Um bloco, uma transacao.
+ *
+ * `DO` roda em transacao implicita: qualquer `RAISE EXCEPTION` desfaz TUDO —
+ * revogacao e trilha. Entao nao existe estado em que as janelas foram fechadas
+ * e o registro de quem fechou nao existe.
+ *
+ * A trilha e o ULTIMO INSERT, como na abertura: se ela falhar, o bloco cai e
+ * nada aconteceu. Mudanca privilegiada sem auditoria e desfeita — decisao da
+ * #665, que vale aqui como vale para conceder.
+ */
+export function montarSql(pedido) {
+  const {
+    email, identidade, nota, correlacao,
+    atorUserId = ATOR_DA_INSCRICAO, auditoriaId = idEstiloCuid(),
+  } = pedido;
+  if (typeof identidade !== 'string' || !IDENTIDADE.test(identidade)) {
+    throw new Error(MOTIVOS.identidade_invalida);
+  }
+  if (typeof correlacao !== 'string' || !CORRELACAO.test(correlacao)) {
+    throw new Error(MOTIVOS.correlacao_invalida);
+  }
+
+  return `DO ${MARCA}
+DECLARE
+  alvo_id    text;
+  ident_id   text;
+  revogadas  integer;
+BEGIN
+  -- O titular, pelo e-mail. Case-insensitive porque e-mail nao distingue caixa.
+  SELECT u."id" INTO alvo_id FROM "User" u WHERE lower(u."email") = lower(${texto(email)});
+  IF alvo_id IS NULL THEN
+    RAISE EXCEPTION 'Nao existe usuario com este e-mail. Nada foi alterado.';
+  END IF;
+
+  -- Mesma ordem de travas da abertura e do consumo: identidade antes da janela.
+  -- Sem isto, revogar e abrir ao mesmo tempo poderiam se cruzar e deixar uma
+  -- janela nova revogada, ou uma antiga aberta.
+  SELECT i."id" INTO ident_id
+    FROM "PlatformMasterIdentity" i
+   WHERE i."userId" = alvo_id FOR UPDATE;
+  IF ident_id IS NULL THEN
+    RAISE EXCEPTION 'Este usuario nao tem identidade Master. Nao ha janela a revogar.';
+  END IF;
+
+  -- A identidade informada tem de ser a DESTE e-mail. A mesma guarda da
+  -- abertura: nao ha como agir na identidade de A apresentando o e-mail de B.
+  IF ident_id <> ${texto(identidade)} THEN
+    RAISE EXCEPTION 'A identidade informada (%) nao pertence a este e-mail (identidade real: %).', ${texto(identidade)}, ident_id;
+  END IF;
+
+  -- Status NAO e conferido aqui, de proposito. Fechar autorizacao pendente e
+  -- seguro em identidade suspensa, e exigir ACTIVE deixaria sem recurso o caso
+  -- em que a suspeita foi justamente o motivo da suspensao.
+
+  -- UPDATE e nao DELETE: a janela revogada continua auditavel, e o servico ja
+  -- honra "revokedAt" nas quatro leituras. "challengeHash" vai a NULL junto
+  -- porque desafio gravado nao tem mais uso e e material a menos numa linha que
+  -- permanece no banco.
+  UPDATE "PlatformMasterEnrollmentWindow"
+     SET "revokedAt" = timezone('utc', now()), "challengeHash" = NULL
+   WHERE "identityId" = ident_id
+     AND "consumedAt" IS NULL
+     AND "revokedAt" IS NULL
+     AND "expiresAt" > timezone('utc', now());
+  GET DIAGNOSTICS revogadas = ROW_COUNT;
+
+  -- Zero linhas afetadas NAO pode sair como sucesso. O operador que revoga
+  -- quer saber se havia o que revogar: ler silencio como "fechado" e como ele
+  -- deixaria de procurar um segredo que continua valido em outro lugar.
+  IF revogadas = 0 THEN
+    RAISE EXCEPTION 'Nao havia autorizacao aberta para esta identidade. Nada foi alterado. Se o segredo ja foi usado, a credencial existe e o caminho e a recuperacao.';
+  END IF;
+
+  -- Janela consumida e historico e NAO e tocada: marcar revogacao nela diria
+  -- que o registro do autenticador foi desfeito, e nao foi.
+
+  -- A trilha, por ultimo. Se ela falhar, o bloco cai e nada aconteceu.
+  INSERT INTO "PlatformAuditLog"
+    ("id", "actorUserId", "action", "scopeKind", "organizationId", "eventId", "targetUserId",
+     "reason", "result", "changes", "correlationId")
+  VALUES
+    (${texto(auditoriaId)}, ${texto(atorUserId)}, 'revogar_inscricao_master', 'GLOBAL', '', '', alvo_id,
+     ${texto(nota)}, 'ALLOWED',
+     jsonb_build_object(
+       'janelasRevogadas', revogadas,
+       'identityId', ident_id
+     ),
+     ${texto(correlacao)});
+
+  RAISE NOTICE 'Revogada(s) % autorizacao(oes) de % (identidade %).', revogadas, ${texto(email)}, ident_id;
+END
+${MARCA};
+`;
+}
+
+
+===== docs/area-master-primeiro-proprietario.md | blob f0b9fe89a21f0dd1b2e616e99e2b51802c156016 =====
+# Área Master — nascimento do primeiro proprietário
+
+Procedimento para a primeira identidade `PlatformMasterIdentity` com `role: OWNER`
+(issue #665). Depois dela, toda nomeação acontece **pela própria Área Master**,
+pelo proprietário principal, com trilha — não por este procedimento.
+
+## Por que não existe um botão
+
+Não há rota HTTP que crie identidade Master. Uma rota que cria o próprio poder é
+porta aberta: quem a alcançasse viraria dono da plataforma. O nascimento exige
+acesso ao banco, que é um privilégio já fora da aplicação.
+
+Por isso o script **não escreve nada**. Ele valida e **gera SQL**, para que você
+leia antes de executar. Provisionamento de poder não deve acontecer como efeito
+colateral de um comando que ninguém inspecionou.
+
+## Pré-requisitos
+
+1. A conta que será proprietária **já existe** na plataforma e tem **e-mail
+   verificado**. Crie pelo cadastro normal, não por SQL.
+2. As migrations da Área Master estão aplicadas no banco de destino: a da
+   identidade (PR #675) e a da janela de inscrição,
+   `20261125154000_platform_master_enrollment_window`. Sem a segunda, a janela
+   temporária não tem onde existir e o primeiro acesso não acontece.
+3. Você tem o `DATABASE_URL` do ambiente de destino.
+
+## Passo 1 — gerar o SQL
+
+```bash
+export DATABASE_URL='postgresql://...'   # ambiente de destino
+export NODE_ENV=development              # o script recusa 'production'
+
+node scripts/provisionar-proprietario-master.mjs \
+  --email rosberg@exemplo.com \
+  --nota "Autorizado pelo proprietário do CNPJ em 18/11/2026" \
+  --confirmar-host db.homologacao.interno \
+  > /tmp/master-owner.sql
+```
+
+`--confirmar-host` tem de ser **igual** ao host do `DATABASE_URL` em uso. É a
+guarda contra rodar no banco errado: se divergir, o script recusa e não gera nada.
+
+`--nota` é obrigatória, vai para a coluna `provisionedByNote` e para a trilha, e
+é o que responde "quem autorizou". Máximo de 200 caracteres, uma linha.
+
+**O `DATABASE_URL` tem de ser TCP, com host e porta.** URL de socket Unix
+(`postgresql:///banco`, ou host em `host=`) não tem host para confirmar, e o
+script recusa com essa mensagem. A limitação é deliberada e não é para
+contornar: `--confirmar-host` é a única guarda contra executar no banco errado,
+e com host vazio não existiria guarda nenhuma — exatamente no caso em que você
+não teria como perceber o alvo trocado. Se o ambiente de destino só for
+alcançável por socket, use a URL TCP do mesmo banco para gerar o SQL e execute
+o arquivo gerado pelo caminho que você já usa.
+
+### Não existe parâmetro para um segundo proprietário
+
+Houve um `--permitir-segundo-proprietario`, e ele **foi removido**. Se você tem
+um runbook ou um histórico de shell com essa opção, o comando agora **recusa**,
+com mensagem explicando — e não gera SQL.
+
+A recusa é deliberada, e a opção continua sendo *lida* só para poder ser
+recusada: ignorá-la em silêncio deixaria você convencido de ter obtido o
+comportamento antigo, quando o SQL gerado seria outro.
+
+O motivo é medido, não teórico. A opção transformava a guarda de proprietário
+único em comentário, e em PostgreSQL 16.15 o resultado era **dois `OWNER`
+ativos** — exatamente o que este procedimento existe para impedir. Nomear um
+segundo proprietário é ato do proprietário principal, pela Área Master, com
+autoria e trilha. Não há caminho por script.
+
+## Passo 2 — ler o SQL
+
+Abra `/tmp/master-owner.sql`. Ele deve ter, nesta ordem: `BEGIN`,
+`PERFORM pg_advisory_xact_lock(665, 1)`, **quatro** `RAISE EXCEPTION` (usuário
+inexistente, e-mail não verificado, identidade Master incompatível,
+proprietário já existente), o caminho idempotente, um `INSERT` em
+`PlatformMasterIdentity`, um `INSERT` em `PlatformAuditLog` e `COMMIT`. Se algo
+estiver diferente, pare.
+
+Três coisas na lista merecem explicação, porque são o que mudou depois da
+revisão independente da PR #690:
+
+- **A trava vem antes de qualquer leitura de estado, e é ela que torna a guarda
+  de proprietário confiável.** `PlatformMasterIdentity` tem índice em
+  `(role, status)`, não restrição de unicidade. Sem a trava, duas execuções
+  simultâneas para **usuários diferentes** passariam as duas pela verificação
+  "já existe proprietário ativo?" e inseririam as duas: nasceriam dois `OWNER`
+  ativos. Repetir o **mesmo** usuário já era barrado por `userId @unique`. A
+  trava é liberada quando a transação termina, de um jeito ou de outro, e não
+  bloqueia leitura de ninguém.
+- **A quarta exceção é nova, e substitui um falso sucesso.** Antes, encontrar
+  *qualquer* identidade Master para o usuário levava a `RETURN` — caminho de
+  sucesso. Então um `DELEGADO`, ou um `OWNER` suspenso, faziam o comando sair
+  com código 0 dizendo "nada a fazer", sem criar proprietário e sem gravar
+  trilha. Você leria sucesso e concluiria que a área tem titular; não teria, e
+  nada avisaria. Agora a idempotência vale **somente** para a mesma identidade
+  `OWNER` **ativa**; qualquer outra situação recusa, dizendo o papel e a
+  situação encontrados. Este procedimento faz *nascer* o primeiro proprietário:
+  ele não promove papel, não reativa identidade suspensa e não altera identidade
+  existente.
+- **Os dois `id` vêm escritos no arquivo, como literais no formato `c…`**, em
+  vez de `gen_random_uuid()`. As colunas são `@default(cuid())`, e em Prisma o
+  `cuid()` é gerado no cliente — a coluna não tem `DEFAULT` no banco, então o
+  `INSERT` é obrigado a trazer o id. Um UUID ali ficaria com hífen, com 36
+  caracteres e sem o `c` inicial: diferente de todos os outros id da mesma
+  coluna. Se você reexecutar o gerador, os literais mudam — isso é esperado, e
+  não torna o arquivo anterior inválido.
+
+## Passo 3 — executar
+
+```bash
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f /tmp/master-owner.sql
+```
+
+Resultados possíveis:
+
+| saída | significado | o que fazer |
+|---|---|---|
+| `NOTICE: Identidade Master OWNER criada para ...` | pronto | siga para o passo 4 |
+| `NOTICE: Nada a fazer: este usuario ja e proprietario Master ativo` | já estava feito; nada mudou | siga para o passo 4 |
+| `ERROR: Nao existe usuario com esse e-mail` | a conta não existe | crie pelo cadastro normal |
+| `ERROR: O usuario existe mas nao tem e-mail verificado` | conta sem verificação | verifique o e-mail primeiro |
+| `ERROR: Este usuario ja possui identidade Master <papel> / <situacao>` | há identidade, mas não é proprietário ativo | trate pela Área Master: promover papel ou reativar identidade suspensa são atos do proprietário, com autoria registrada — não deste script |
+| `ERROR: Ja existe proprietario Master ativo` | a área já tem titular | nomeie o novo pela área, não por script |
+
+É uma transação só: em qualquer erro, nem a identidade nem a trilha ficam. Isso
+vale também para falha **tardia**, depois das duas escritas — e é esse o caso que
+tem prova em PostgreSQL, porque metade gravada seria pior que nada:
+proprietário sem trilha é poder sem origem registrada, e trilha sem proprietário
+é registro de algo que não aconteceu.
+
+Reexecutar é seguro **para o mesmo proprietário ativo**. O caminho idempotente
+informa e não altera.
+
+## Passo 4 — cadastrar a chave de segurança
+
+A identidade nasce **sem** credencial WebAuthn. A primeira chave é registrada por
+você, na própria Área Master, pela cerimônia de registro. Antes disso, confira as
+três variáveis no ambiente da API:
+
+| variável | em homologação |
+|---|---|
+| `PLATFORM_MASTER_RP_ID` | o domínio, sem esquema e sem porta |
+| `PLATFORM_MASTER_ORIGIN` | a URL exata, com esquema |
+| `PLATFORM_MASTER_RP_NAME` | o nome que aparece na cerimônia |
+
+Se o `rpID` não for o domínio ou o `origin` não for a URL exata, a biblioteca
+recusa **toda** assertion. É a causa mais comum de WebAuthn que "não funciona".
+
+## O que este procedimento não faz
+
+- Não cria conta de usuário.
+- Não registra chave de segurança.
+- Não concede nada a delegados — isso é pela área, pelo proprietário.
+- Não promove papel nem reativa identidade suspensa.
+- Não nomeia um segundo proprietário, e não há parâmetro que permita isso.
+- Não roda em produção: o script recusa `NODE_ENV=production`.
+
+## Nota sobre a trilha: ação sistêmica não é ação humana
+
+O `actorUserId` do registro de auditoria recebe `sistema:bootstrap-master`, e não
+o id do novo proprietário. Registrar o alvo como ator afirmaria que ele se
+autoconcedeu poder pela aplicação, o que não aconteceu. Quem autorizou está em
+`reason`.
+
+O prefixo `sistema:` é um namespace, não um valor solto. Relatórios devem chamar
+`ehAtorSistemico(actorUserId)` em vez de comparar a literal, para que a próxima
+ação sistêmica — reconciliação, rotina agendada, webhook — seja classificada sem
+alterar cada consulta.
+
+O namespace não colide com id de pessoa: `User.id` é `cuid()`, alfanumérico e sem
+dois-pontos. Há teste prendendo essa propriedade, que falha se o formato do id
+mudar.
+
+Consequência a aceitar: relatórios que juntem `actorUserId` com `User` não
+encontram pessoa nestas linhas. Isso é correto — não houve pessoa agindo pela
+aplicação — e é por isso que a distinção tem de ser feita pelo predicado, e não
+pela presença do usuário.
+
+## Decisão de arquitetura — primeiro autenticador em homologação
+
+O provisionamento da #690 cria a identidade do proprietário com e-mail verificado. O operador autorizado usa o procedimento da #739 para abrir uma janela temporária vinculada à identidade e à finalidade. Entregue o segredo diretamente ao titular por canal seguro. O titular entra com sua conta, abre /master em homologação e escolhe “Cadastrar chave com autorização temporária”. Depois do cadastro, deve autenticar-se com a chave para abrir a sessão Master.
+
+A API verifica o desafio, a origem, o RP e a verificação do usuário. A transação bloqueia a identidade e condiciona o consumo à validade da janela, à ausência de revogação e ao desafio vigente. Gravação da credencial, consumo e auditoria ocorrem na mesma transação. A recuperação invalida credenciais e sessões anteriores. A autorização temporária só é aceita na homologação canônica e pelo cenário descartável do CI. A publicação requer revisão independente, CI no SHA candidato e identificação do SHA implantado.
+
+Para habilitar a inscrição na homologação, o operador configura EVOLVIA_AMBIENTE=homologacao e EVOLVIA_PUBLIC_BASE_URL=https://homologacao.evolviatecnologia.com na API. PLATFORM_MASTER_RP_ID deve ser homologacao.evolviatecnologia.com e PLATFORM_MASTER_ORIGIN deve coincidir com a URL pública. O comando de emissão no host exige EVOLVIA_AMBIENTE=homologacao e a confirmação explícita do host PostgreSQL. Guarde a identificação da janela e a correlação da operação para auditoria.
+
+## Revogar uma janela aberta
+
+A janela dura no máximo 60 minutos, e às vezes isso é tempo demais: o segredo
+foi entregue à pessoa errada, a nota registrou o chamado errado, ou o canal de
+entrega vazou. Esperar o vencimento com um segredo válido em trânsito não é
+resposta, e `UPDATE` à mão em banco de homologação é exatamente o que estes
+scripts existem para evitar.
+
+```bash
+node scripts/revogar-inscricao-master.mjs \
+  --email titular@exemplo.org \
+  --identidade cmasteridentidade... \
+  --nota "Canal de entrega do segredo comprometido, chamado CH-7" \
+  --correlacao ch-7 \
+  --confirmar-host homologacao-db \
+  --confirmar-revogacao > revogacao.sql
+
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f revogacao.sql
+```
+
+Como os outros, ele **não escreve no banco**: imprime SQL para você ler antes de
+executar. O bloco é uma transação só — ou a revogação e a trilha acontecem
+juntas, ou nada acontece.
+
+O que ele faz: marca `revokedAt` nas janelas **abertas** daquela identidade,
+limpa o desafio gravado e registra a trilha com quantas janelas fechou. O que
+ele **não** faz: não apaga credencial, não encerra sessão, não altera a
+identidade. Para isso o comando é `recuperar-acesso-master.mjs --finalidade
+recuperacao`, e a diferença importa — recuperar **apaga** autenticadores, e
+ninguém deve chegar nesse efeito querendo cancelar um convite.
+
+Duas escolhas que surpreendem e são deliberadas:
+
+- **Identidade suspensa também pode ter janela revogada.** Abrir para identidade
+  suspensa devolveria acesso por via indireta e por isso é recusado; fechar uma
+  autorização pendente é sempre seguro. Exigir `ACTIVE` aqui deixaria sem recurso
+  justamente o caso em que a suspeita foi o motivo da suspensão.
+- **Se não havia nada aberto, o comando FALHA.** Zero linhas afetadas não sai
+  como sucesso: quem revoga precisa saber se havia o que revogar, porque ler
+  silêncio como "fechado" é como deixar de procurar um segredo que continua
+  valendo em outro lugar. Se o segredo já foi consumido, a credencial existe e o
+  caminho é a recuperação.
+
+Janela já consumida não é tocada. Marcar revogação nela diria que o registro do
+autenticador foi desfeito, e não foi.
+
+Depois de revogar, abrir outra é o caminho normal: a guarda de janela única
+passa a deixar, porque não há mais autorização em aberto.
+
+## Nota sobre a migration: o que é idempotente, e o que não é
+
+A distinção tem consequência operacional, então vale escrita precisa.
+
+`20261125154000_platform_master_enrollment_window` **não é um SQL
+re-executável**. São sete comandos `CREATE`/`ALTER` sem `IF NOT EXISTS`: rodar o
+arquivo duas vezes contra o mesmo banco falha no primeiro `CREATE TYPE`. Medido
+em PostgreSQL 16.15: a segunda execução para na primeira instrução, com
+`type "PlatformEnrollmentPurpose" already exists`.
+
+O que é idempotente é o **`prisma migrate deploy`**. Ele registra cada migration
+aplicada em `_prisma_migrations` e salta as que já estão lá, então uma segunda
+publicação do mesmo SHA não reaplica nada. O CI comprova esse comportamento, e
+não o outro — é o passo que grava `migrate-segunda-execucao.log` e exige
+`No pending migrations to apply`.
+
+Na prática: publicar duas vezes é seguro; executar o arquivo `.sql` à mão duas
+vezes não é. E não se corrige isso editando a migration depois de aplicada — o
+`migrate` guarda o checksum do arquivo, e alterá-lo passa a acusar divergência
+em todo ambiente onde ela já rodou.
+
+O SQL **do provisionamento** é outra coisa, e esse sim é re-executável para o
+mesmo proprietário ativo, como o Passo 3 explica. Os dois sentidos de
+"idempotente" conviviam neste procedimento sem serem distinguidos, e confundi-los
+é o que faz alguém reaplicar o arquivo errado.
