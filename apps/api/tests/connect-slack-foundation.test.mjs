@@ -48,3 +48,21 @@ test('Slack adapter distinguishes accepted, rejected, throttled and ambiguous re
   assert.equal(await sendSlackRegistration(url, notice, async () => { throw new Error(url); }), 'UNKNOWN');
   await assert.rejects(() => sendSlackRegistration('https://evil.test', notice, async () => { assert.fail('must not send'); }));
 });
+
+test('connector scope rejects missing and coerced runtime values', () => {
+  const key = randomBytes(32).toString('base64url');
+  for (const field of ['organizationId','eventId','connector']) {
+    for (const invalid of [undefined,null,123,true,{},['org_a']]) {
+      assert.throws(() => sealConnectorSecret(url,{...scope,[field]:invalid},key), /Invalid connector scope/);
+      const sealed = sealConnectorSecret(url,scope,key);
+      assert.throws(() => openConnectorSecret(sealed,{...scope,[field]:invalid},key), /Invalid connector scope/);
+    }
+  }
+  assert.throws(() => sealConnectorSecret(url,null,key), /Invalid connector scope/);
+});
+test('Slack rejects malformed runtime notices before transport', async () => {
+  for (const invalid of [null,undefined,{}, {...notice,slug:null},{...notice,slug:undefined},{...notice,slug:123},{...notice,slug:['evento-teste']},{...notice,protocol:null},{...notice,protocol:[notice.protocol]}]) {
+    assert.throws(() => slackRegistrationMessage(invalid), /Invalid registration notice/);
+    await assert.rejects(() => sendSlackRegistration(url,invalid,async()=>assert.fail('must not send')), /Invalid registration notice/);
+  }
+});

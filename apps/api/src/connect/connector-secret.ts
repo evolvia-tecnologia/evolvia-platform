@@ -9,8 +9,9 @@ function key(value: string | undefined): Buffer {
   return bytes;
 }
 function aad(scope: ConnectorScope): Buffer {
+  if (!scope || typeof scope !== 'object') throw new Error('Invalid connector scope.');
   for (const value of [scope.organizationId, scope.eventId, scope.connector]) {
-    if (!/^[A-Za-z0-9_-]{1,128}$/u.test(value)) throw new Error('Invalid connector scope.');
+    if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/u.test(value)) throw new Error('Invalid connector scope.');
   }
   return Buffer.from(JSON.stringify(['evolvia-connect', 1, scope.organizationId, scope.eventId, scope.connector]));
 }

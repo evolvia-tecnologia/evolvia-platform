@@ -9,7 +9,7 @@ export function validateSlackWebhook(value: unknown): string {
   return value;
 }
 export function slackRegistrationMessage(notice: Pick<ConfirmedRegistrationNotice, 'slug' | 'protocol'>) {
-  if (!/^[A-Za-z0-9_-]{1,150}$/u.test(notice.slug) || !/^EVO-[A-F0-9]{16}$/u.test(notice.protocol)) {
+  if (!notice || typeof notice.slug !== 'string' || typeof notice.protocol !== 'string' || !/^[A-Za-z0-9_-]{1,150}$/u.test(notice.slug) || !/^EVO-[A-F0-9]{16}$/u.test(notice.protocol)) {
     throw new Error('Invalid registration notice.');
   }
   // No name, email, document, payment data, or registration answers.
