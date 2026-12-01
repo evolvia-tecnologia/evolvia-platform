@@ -1,0 +1,151 @@
+EVOLVIA REV-01 — PR 758
+HEAD: 749894eb23811430bbc6f389c991d4a1512320be
+Previous HEAD: 0bfab08c172af8ef8a4e39456d85f6e52964a6a1
+
+===== apps/api/src/connect/connector-secret.ts | blob d827b17da7e4129e7e60b78c512d591321c3be5c =====
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+
+export type ConnectorScope = Readonly<{ organizationId: string; eventId: string; connector: string }>;
+
+function key(value: string | undefined): Buffer {
+  if (!value || !/^[A-Za-z0-9_-]{43}$/u.test(value)) throw new Error('Connector encryption key unavailable.');
+  const bytes = Buffer.from(value, 'base64url');
+  if (bytes.length !== 32 || bytes.toString('base64url') !== value) throw new Error('Connector encryption key invalid.');
+  return bytes;
+}
+function aad(scope: ConnectorScope): Buffer {
+  if (!scope || typeof scope !== 'object') throw new Error('Invalid connector scope.');
+  for (const value of [scope.organizationId, scope.eventId, scope.connector]) {
+    if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/u.test(value)) throw new Error('Invalid connector scope.');
+  }
+  return Buffer.from(JSON.stringify(['evolvia-connect', 1, scope.organizationId, scope.eventId, scope.connector]));
+}
+export function sealConnectorSecret(secret: string, scope: ConnectorScope, encodedKey = process.env.EVOLVIA_CONNECT_KEY): string {
+  if (typeof secret !== 'string' || !secret.length || Buffer.byteLength(secret) > 4096) throw new Error('Invalid connector secret.');
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key(encodedKey), iv);
+  cipher.setAAD(aad(scope));
+  const ciphertext = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
+  return ['v1', iv.toString('base64url'), cipher.getAuthTag().toString('base64url'), ciphertext.toString('base64url')].join('.');
+}
+export function openConnectorSecret(envelope: string, scope: ConnectorScope, encodedKey = process.env.EVOLVIA_CONNECT_KEY): string {
+  if (typeof envelope !== 'string' || envelope.length > 5600) throw new Error('Invalid connector envelope.');
+  const parts = envelope.split('.');
+  if (parts.length !== 4 || parts[0] !== 'v1' || parts.slice(1).some(part => !/^[A-Za-z0-9_-]+$/u.test(part))) throw new Error('Invalid connector envelope.');
+  const [iv, tag, ciphertext] = parts.slice(1).map(part => Buffer.from(part, 'base64url'));
+  if (iv.length !== 12 || tag.length !== 16 || !ciphertext.length || ciphertext.length > 4096) throw new Error('Invalid connector envelope.');
+  const decipher = createDecipheriv('aes-256-gcm', key(encodedKey), iv);
+  decipher.setAAD(aad(scope));
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+}
+
+
+===== apps/api/src/connect/slack-connector.ts | blob ee267684ca0e996e0108ec5ee7f666f1e651924c =====
+import { postWebhook } from '../webhook-transport';
+import type { ConfirmedRegistrationNotice } from '../integration-foundation.policy';
+
+export function validateSlackWebhook(value: unknown): string {
+  // Only the canonical Slack commercial incoming-webhook endpoint. Never echo the URL.
+  if (typeof value !== 'string' || value.length > 300 || !/^https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9_-]{1,80}\/[A-Za-z0-9_-]{1,80}\/[A-Za-z0-9_-]{1,120}$/u.test(value)) {
+    throw new Error('Invalid Slack incoming webhook.');
+  }
+  return value;
+}
+export function slackRegistrationMessage(notice: Pick<ConfirmedRegistrationNotice, 'slug' | 'protocol'>) {
+  if (!notice || typeof notice.slug !== 'string' || typeof notice.protocol !== 'string' || !/^[A-Za-z0-9_-]{1,150}$/u.test(notice.slug) || !/^EVO-[A-F0-9]{16}$/u.test(notice.protocol)) {
+    throw new Error('Invalid registration notice.');
+  }
+  // No name, email, document, payment data, or registration answers.
+  return { text: 'Evolvia: inscrição confirmada em ' + notice.slug + '. Protocolo: ' + notice.protocol, mrkdwn: false, unfurl_links: false, unfurl_media: false };
+}
+export type SlackDeliveryOutcome = 'DELIVERED' | 'REJECTED' | 'RATE_LIMITED' | 'UNKNOWN';
+export async function sendSlackRegistration(
+  secret: string,
+  notice: Pick<ConfirmedRegistrationNotice, 'slug' | 'protocol'>,
+  post: typeof postWebhook = postWebhook,
+): Promise<SlackDeliveryOutcome> {
+  const url = validateSlackWebhook(secret);
+  const body = JSON.stringify(slackRegistrationMessage(notice));
+  try {
+    const status = await post(url, body, { 'content-type': 'application/json', 'user-agent': 'Evolvia-Connect/1' });
+    if (status === 200) return 'DELIVERED';
+    if (status === 429) return 'RATE_LIMITED';
+    if (status >= 400 && status < 500 && status !== 408) return 'REJECTED';
+    return 'UNKNOWN';
+  } catch {
+    // Never surface provider errors containing the secret URL. A timeout is not proof of non-delivery.
+    return 'UNKNOWN';
+  }
+}
+
+
+===== apps/api/tests/connect-slack-foundation.test.mjs | blob 83774a495d792a93a95044a4d40d12fd6a5173f6 =====
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { sealConnectorSecret, openConnectorSecret } from '../dist/connect/connector-secret.js';
+import { validateSlackWebhook, slackRegistrationMessage, sendSlackRegistration } from '../dist/connect/slack-connector.js';
+
+const url = 'https://hooks.slack.com/services/T_TEST/B_TEST/fictional_token';
+const scope = { organizationId: 'org_a', eventId: 'evt_a', connector: 'slack' };
+const notice = { slug: 'evento-teste', protocol: 'EVO-0123456789ABCDEF' };
+test('encrypted connector secrets are randomized and bound to tenant, event and connector', () => {
+  const key = randomBytes(32).toString('base64url');
+  const a = sealConnectorSecret(url, scope, key);
+  const b = sealConnectorSecret(url, scope, key);
+  assert.notEqual(a, b);
+  assert.ok(!a.includes(url));
+  assert.equal(openConnectorSecret(a, scope, key), url);
+  for (const changed of [{organizationId:'org_b'}, {eventId:'evt_b'}, {connector:'other'}]) {
+    assert.throws(() => openConnectorSecret(a, {...scope, ...changed}, key));
+  }
+  assert.throws(() => openConnectorSecret(a, scope, randomBytes(32).toString('base64url')));
+  const parts = a.split('.');
+  parts[2] = (parts[2][0] === 'A' ? 'B' : 'A') + parts[2].slice(1);
+  assert.throws(() => openConnectorSecret(parts.join('.'), scope, key));
+  assert.throws(() => sealConnectorSecret(url, scope, ''));
+});
+test('Slack only accepts canonical HTTPS provider URLs', () => {
+  assert.equal(validateSlackWebhook(url), url);
+  for (const invalid of ['http://hooks.slack.com/services/T/B/C', 'https://hooks.slack.com.evil.test/services/T/B/C', 'https://hooks.slack.com@evil.test/services/T/B/C', 'https://hooks.slack.com/services/T/B/C?secret=x', 'https://hooks.slack.com:443/services/T/B/C', 'https://hooks.slack.com/services/T/B/../C', 'https://127.0.0.1/services/T/B/C']) {
+    assert.throws(() => validateSlackWebhook(invalid), {message:'Invalid Slack incoming webhook.'});
+  }
+});
+test('Slack payload is minimal and does not copy participant data or enable formatting', () => {
+  const payload = slackRegistrationMessage({...notice, email:'private@example.test', name:'Private Name'});
+  assert.ok(payload.text.includes(notice.protocol));
+  assert.ok(!JSON.stringify(payload).includes('private@example.test'));
+  assert.equal(payload.mrkdwn, false);
+  assert.throws(() => slackRegistrationMessage({...notice, slug:'<!channel>'}));
+});
+test('Slack adapter distinguishes accepted, rejected, throttled and ambiguous responses', async () => {
+  for (const [status, expected] of [[200,'DELIVERED'],[400,'REJECTED'],[429,'RATE_LIMITED'],[408,'UNKNOWN'],[302,'UNKNOWN'],[500,'UNKNOWN']]) {
+    assert.equal(await sendSlackRegistration(url, notice, async (target, body, headers) => {
+      assert.equal(target,url);
+      assert.equal(JSON.parse(body).text, slackRegistrationMessage(notice).text);
+      assert.equal(headers['content-type'],'application/json');
+      return status;
+    }), expected);
+  }
+  assert.equal(await sendSlackRegistration(url, notice, async () => { throw new Error(url); }), 'UNKNOWN');
+  await assert.rejects(() => sendSlackRegistration('https://evil.test', notice, async () => { assert.fail('must not send'); }));
+});
+
+test('connector scope rejects missing and coerced runtime values', () => {
+  const key = randomBytes(32).toString('base64url');
+  for (const field of ['organizationId','eventId','connector']) {
+    for (const invalid of [undefined,null,123,true,{},['org_a']]) {
+      assert.throws(() => sealConnectorSecret(url,{...scope,[field]:invalid},key), /Invalid connector scope/);
+      const sealed = sealConnectorSecret(url,scope,key);
+      assert.throws(() => openConnectorSecret(sealed,{...scope,[field]:invalid},key), /Invalid connector scope/);
+    }
+  }
+  assert.throws(() => sealConnectorSecret(url,null,key), /Invalid connector scope/);
+});
+test('Slack rejects malformed runtime notices before transport', async () => {
+  for (const invalid of [null,undefined,{}, {...notice,slug:null},{...notice,slug:undefined},{...notice,slug:123},{...notice,slug:['evento-teste']},{...notice,protocol:null},{...notice,protocol:[notice.protocol]}]) {
+    assert.throws(() => slackRegistrationMessage(invalid), /Invalid registration notice/);
+    await assert.rejects(() => sendSlackRegistration(url,invalid,async()=>assert.fail('must not send')), /Invalid registration notice/);
+  }
+});
