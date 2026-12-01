@@ -24,6 +24,7 @@ const labelModules = {
   './credential-barcode': data('export default "barcode";'),
   './credential-qr': data('export default "qr";'),
   './credential-label.module.css': cssProxy,
+  '../lib/code128': data(compile('../lib/code128.ts')),
   '../lib/credential-label-layout': (() => {
     const metrics = data(compile('../lib/label-text-metrics.ts'));
     const code128 = data(compile('../lib/code128.ts'));
