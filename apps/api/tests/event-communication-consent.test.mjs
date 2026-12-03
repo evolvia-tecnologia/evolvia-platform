@@ -246,3 +246,146 @@ test('REVALIDAÇÃO não reaproveita consentimento de outro escopo', () => {
   assert.deepEqual(r.manter, []);
   assert.equal(r.descartar[0].motivo, 'sem_registro');
 });
+
+// ---------------------------------------------------------------------------
+// Achados da revisão da #764. Cada caso abaixo FALHAVA na primeira versão.
+// ---------------------------------------------------------------------------
+
+test('ACHADO 1: revogação ANTERIOR à seleção bloqueia o endereço compartilhado', () => {
+  // O defeito: o titular revogado era descartado com `continue` e não entrava
+  // na composição do destinatário. O destinatário nascia só com quem
+  // consentia, e a revalidação depois o aprovava — então a mensagem chegava ao
+  // endereço de quem havia revogado.
+  const autorias = [
+    autoria({ personId: 'p-1', email: 'lab@exemplo.test', nome: 'Consentiu' }),
+    autoria({ personId: 'p-2', email: 'lab@exemplo.test', nome: 'Revogou' }),
+  ];
+  const consentimentos = [registro({ personId: 'p-1' }), registro({ personId: 'p-2', revokedAt: ANTES })];
+  const r = selectAuthorizedAuthorRecipients(autorias, consentimentos, ESCOPO, FIM, AGORA);
+  assert.deepEqual(r.recipients, [], 'o endereço compartilhado foi emitido apesar de uma revogação');
+  assert.equal(r.excludedByReason.revogado, 1);
+  // Quem consentiu também cai, e é contado pelo motivo certo: ele deu
+  // consentimento, o endereço é que está bloqueado.
+  assert.equal(r.excludedByReason.endereco_compartilhado_bloqueado, 1);
+});
+
+test('ACHADO 1: endereço compartilhado por quem NUNCA registrou também bloqueia', () => {
+  const r = selectAuthorizedAuthorRecipients(
+    [autoria({ personId: 'p-1', email: 'lab@exemplo.test' }), autoria({ personId: 'p-2', email: 'lab@exemplo.test' })],
+    [registro({ personId: 'p-1' })], ESCOPO, FIM, AGORA,
+  );
+  assert.deepEqual(r.recipients, []);
+  assert.equal(r.excludedByReason.sem_registro, 1);
+  assert.equal(r.excludedByReason.endereco_compartilhado_bloqueado, 1);
+});
+
+test('ACHADO 1: endereço compartilhado por DOIS que consentem continua saindo, uma vez', () => {
+  // O conservadorismo não pode virar bloqueio geral: dois consentimentos no
+  // mesmo endereço são um destinatário legítimo.
+  const r = selectAuthorizedAuthorRecipients(
+    [autoria({ personId: 'p-1', email: 'lab@exemplo.test', nome: 'Primeira' }),
+      autoria({ personId: 'p-2', email: 'LAB@exemplo.test', nome: 'Segunda' })],
+    [registro({ personId: 'p-1' }), registro({ personId: 'p-2' })], ESCOPO, FIM, AGORA,
+  );
+  assert.equal(r.recipients.length, 1);
+  assert.deepEqual([...r.recipients[0].personIds], ['p-1', 'p-2'], 'personIds tem de levar OS DOIS titulares');
+  assert.equal(r.excludedByReason.endereco_compartilhado_bloqueado, 0);
+});
+
+test('ACHADO 1: a ordem das autorias não muda o bloqueio', () => {
+  const consentimentos = [registro({ personId: 'p-1' }), registro({ personId: 'p-2', revokedAt: ANTES })];
+  const consentePrimeiro = [
+    autoria({ personId: 'p-1', email: 'lab@exemplo.test' }),
+    autoria({ personId: 'p-2', email: 'lab@exemplo.test' }),
+  ];
+  const revogadoPrimeiro = [consentePrimeiro[1], consentePrimeiro[0]];
+  for (const autorias of [consentePrimeiro, revogadoPrimeiro]) {
+    assert.deepEqual(selectAuthorizedAuthorRecipients(autorias, consentimentos, ESCOPO, FIM, AGORA).recipients, []);
+  }
+});
+
+test('ACHADO 1: seleção e despacho ENCADEADOS — revogação depois da seleção também cai', () => {
+  const autorias = [
+    autoria({ personId: 'p-1', email: 'lab@exemplo.test' }),
+    autoria({ personId: 'p-2', email: 'lab@exemplo.test' }),
+  ];
+  const naSelecao = [registro({ personId: 'p-1' }), registro({ personId: 'p-2' })];
+  const selecao = selectAuthorizedAuthorRecipients(autorias, naSelecao, ESCOPO, FIM, AGORA);
+  assert.equal(selecao.recipients.length, 1, 'na seleção os dois consentiam');
+
+  // p-2 revoga entre a seleção e o despacho.
+  const noDespacho = [registro({ personId: 'p-1' }), registro({ personId: 'p-2', revokedAt: AGORA })];
+  const revalidacao = revalidateBeforeDispatch(selecao.recipients, noDespacho, ESCOPO, FIM, AGORA);
+  assert.deepEqual(revalidacao.manter, [], 'a revogação posterior não teve efeito');
+  assert.equal(revalidacao.descartar[0].motivo, 'revogado');
+
+  // E a prévia reconstruída já não oferece o endereço.
+  const reconstruida = selectAuthorizedAuthorRecipients(autorias, noDespacho, ESCOPO, FIM, AGORA);
+  assert.deepEqual(reconstruida.recipients, [], 'a prévia reconstruída ainda oferece o endereço revogado');
+});
+
+test('ACHADO 2: a autorização NÃO depende da ordem dos registros', () => {
+  // O defeito: índice só por titular, com `set` sobrescrevendo. Um registro de
+  // outra finalidade depois do aplicável apagava o aplicável.
+  const aplicavel = registro({ personId: 'p-1' });
+  const deOutraFinalidade = registro({ personId: 'p-1', purpose: 'OUTRA_COISA' });
+  for (const consentimentos of [[aplicavel, deOutraFinalidade], [deOutraFinalidade, aplicavel]]) {
+    const r = selectAuthorizedAuthorRecipients([autoria({ personId: 'p-1' })], consentimentos, ESCOPO, FIM, AGORA);
+    assert.equal(r.recipients.length, 1, 'a ordem dos registros mudou a autorização');
+  }
+});
+
+test('ACHADO 2: registro revogado NÃO pode ser encoberto por outro de outra finalidade', () => {
+  // A direção perigosa: com índice por titular, a ordem podia esconder a
+  // revogação da finalidade que importa.
+  const revogadoDoFim = registro({ personId: 'p-1', revokedAt: ANTES });
+  const outraValida = registro({ personId: 'p-1', purpose: 'OUTRA_COISA' });
+  for (const consentimentos of [[revogadoDoFim, outraValida], [outraValida, revogadoDoFim]]) {
+    const r = selectAuthorizedAuthorRecipients([autoria({ personId: 'p-1' })], consentimentos, ESCOPO, FIM, AGORA);
+    assert.deepEqual(r.recipients, [], 'a revogação foi encoberta por registro de outra finalidade');
+    assert.equal(r.excludedByReason.revogado, 1);
+  }
+});
+
+test('ACHADO 2: registros DUPLICADOS para a mesma finalidade negam, em vez de escolher um', () => {
+  // Dois registros para o mesmo titular e a mesma finalidade violam a
+  // unicidade que o banco deve garantir. Escolher um deles faria a
+  // autorização depender de qual linha o SELECT trouxe primeiro.
+  const r = selectAuthorizedAuthorRecipients(
+    [autoria({ personId: 'p-1' })],
+    [registro({ personId: 'p-1' }), registro({ personId: 'p-1', grantedAt: AGORA })],
+    ESCOPO, FIM, AGORA,
+  );
+  assert.deepEqual(r.recipients, []);
+  assert.equal(r.excludedByReason.registros_conflitantes, 1);
+});
+
+test('ACHADO 2: titular com registro de OUTRA finalidade recusa por outra_finalidade, e sem nenhum por sem_registro', () => {
+  // A recusa é a mesma; o motivo não, e é o motivo que o operador consegue
+  // corrigir.
+  const comOutra = selectAuthorizedAuthorRecipients(
+    [autoria({ personId: 'p-1' })], [registro({ personId: 'p-1', purpose: 'OUTRA_COISA' })], ESCOPO, FIM, AGORA,
+  );
+  assert.equal(comOutra.excludedByReason.outra_finalidade, 1);
+  assert.equal(comOutra.excludedByReason.sem_registro, 0);
+
+  const semNada = selectAuthorizedAuthorRecipients([autoria({ personId: 'p-1' })], [], ESCOPO, FIM, AGORA);
+  assert.equal(semNada.excludedByReason.sem_registro, 1);
+  assert.equal(semNada.excludedByReason.outra_finalidade, 0);
+});
+
+test('ACHADO 2: a revalidação usa a MESMA indexação, e também não depende da ordem', () => {
+  // As duas divergirem foi a causa do primeiro achado. Agora é uma função só.
+  const destinatario = [{ name: 'Um', email: 'um@exemplo.test', personIds: ['p-1'] }];
+  const revogado = registro({ personId: 'p-1', revokedAt: ANTES });
+  const outra = registro({ personId: 'p-1', purpose: 'OUTRA_COISA' });
+  for (const consentimentos of [[revogado, outra], [outra, revogado]]) {
+    const r = revalidateBeforeDispatch(destinatario, consentimentos, ESCOPO, FIM, AGORA);
+    assert.deepEqual(r.manter, []);
+    assert.equal(r.descartar[0].motivo, 'revogado');
+  }
+  const duplicados = revalidateBeforeDispatch(
+    destinatario, [registro({ personId: 'p-1' }), registro({ personId: 'p-1' })], ESCOPO, FIM, AGORA,
+  );
+  assert.equal(duplicados.descartar[0].motivo, 'registros_conflitantes');
+});
