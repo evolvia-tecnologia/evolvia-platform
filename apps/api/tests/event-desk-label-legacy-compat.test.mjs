@@ -4,11 +4,14 @@ import { EventDeskService } from '../dist/event-desk.service.js';
 import { CheckInService } from '../dist/check-in.service.js';
 import { readLabelConfig, normalizeLabelConfig, mergeLabelConfig, DeskPolicyError } from '../dist/event-desk-policy.js';
 
+import { updateCategoryLabelTemplate } from '../dist/credential-category-template.policy.js';
+
 const categoryId = 'cm12345678901234567890001';
 const reservationId = 'reservation12345';
 const secret = 'legacy-label-regression-secret-0123456789abcdef';
 
 function setup(config, data, reservationProtocol = 'EVO-TEST-001') {
+  let compactCredentialAlias = null;
   const prisma = {
     event: { findUnique: async ({ where }) => ({
       id: where.id, name: 'Congresso', slug: 'congresso', status: 'PUBLISHED',
@@ -20,8 +23,13 @@ function setup(config, data, reservationProtocol = 'EVO-TEST-001') {
       assert.equal(where.organizationId, 'tenant_1');
       return {
         id: reservationId, protocol: reservationProtocol, status: 'CONFIRMED',
-        registrationData: data, category: { id: categoryId, name: 'Palestrante' },
+        registrationData: data, compactCredentialAlias, category: { id: categoryId, name: 'Palestrante' },
       };
+    }, updateMany: async ({ where, data }) => {
+      assert.deepEqual(where, { id: reservationId, eventId: 'event_1', organizationId: 'tenant_1', status: 'CONFIRMED', compactCredentialAlias: null });
+      if (compactCredentialAlias !== null) return { count: 0 };
+      compactCredentialAlias = data.compactCredentialAlias;
+      return { count: 1 };
     } },
     eventCapability: { findFirst: async ({ where }) => {
       assert.equal(where.eventId, 'event_1');
@@ -69,7 +77,7 @@ test('G2 label: historical configuration prints unchanged until an explicit cate
     assert.equal(legacy.heightMm, 40);
     assert.equal(legacy.orderedContent, undefined, 'no implicit conversion to a category model');
     assert.equal(legacy.qr, null);
-    assert.match(legacy.barcode, /^EVB1\./u);
+    assert.match(legacy.barcode, /^92[0-9]{30}$/u);
     assert.doesNotMatch(JSON.stringify(legacy), /52998224725|privado@example\.test/u);
 
     const explicit = { ...config, categoryLabelTemplates: [{
@@ -138,7 +146,7 @@ test('historical printer configuration missing extraFields retains dimensions, f
     assert.equal(badge.widthMm, 60);
     assert.equal(badge.heightMm, 30);
     assert.equal(badge.qr, null);
-    assert.match(badge.barcode, /^EVB1\./u);
+    assert.match(badge.barcode, /^92[0-9]{30}$/u);
     assert.doesNotMatch(JSON.stringify(badge), /private@example\.test/u);
   } finally {
     if (originalSecret === undefined) delete process.env.JWT_SECRET;
@@ -158,7 +166,7 @@ test('B2 parity: posto e totem produzem a mesma etiqueta legada e por categoria 
   };
   function kiosk(config) {
     const reservation = {
-      id: reservationId, protocol, status: 'CONFIRMED', registrationData: data,
+      id: reservationId, protocol, status: 'CONFIRMED', registrationData: data, compactCredentialAlias: null,
       category: { id: categoryId, name: 'Palestrante' },
     };
     const prisma = {
@@ -173,8 +181,14 @@ test('B2 parity: posto e totem produzem a mesma etiqueta legada e por categoria 
         assert.equal(where.eventId, 'event_1');
         assert.equal(where.organizationId, 'tenant_1');
         assert.equal(where.status, 'CONFIRMED');
-        assert.equal(where.protocol, protocol);
-        return reservation;
+        if (where.id) assert.equal(where.id, reservationId);
+        else assert.equal(where.protocol, protocol);
+        return { ...reservation };
+      }, updateMany: async ({ where, data }) => {
+        assert.deepEqual(where, { id: reservationId, eventId: 'event_1', organizationId: 'tenant_1', status: 'CONFIRMED', compactCredentialAlias: null });
+        if (reservation.compactCredentialAlias !== null) return { count: 0 };
+        reservation.compactCredentialAlias = data.compactCredentialAlias;
+        return { count: 1 };
       } },
       $transaction: async (callback) => callback({
         eventRegistrationCheckIn: { findUnique: async () => ({
@@ -209,7 +223,7 @@ test('B2 parity: posto e totem produzem a mesma etiqueta legada e por categoria 
   }] };
   try {
     for (const [kind, config] of [
-      ['legado', legacy], ['categoria', category], ['categoria ambos', bothCodes], ['categoria barras', barcodeOnly],
+      ['novo', { selfService: legacy.selfService }], ['legado', legacy], ['categoria', category], ['categoria ambos', bothCodes], ['categoria barras', barcodeOnly],
     ]) {
       const posto = await setup(config, data, protocol).badge('user_1', 'event_1', { reservationId });
       const { checkedInAt, alreadyCheckedIn, ...totem } = await kiosk(config).selfServicePrint(
@@ -222,7 +236,14 @@ test('B2 parity: posto e totem produzem a mesma etiqueta legada e por categoria 
       const { emissao, ...postoImprimivel } = posto;
       assert.deepEqual(totem, postoImprimivel, 'B2: ' + kind + ' deve imprimir o mesmo payload no posto e no totem');
       assert.doesNotMatch(JSON.stringify(totem), /52998224725|pessoal@example\.test/u);
-      if (kind !== 'legado') {
+      if (kind === 'novo') {
+        assert.deepEqual([totem.widthMm, totem.heightMm], [80, 30]);
+        assert.equal(totem.name, data.preferred_name);
+        assert.match(totem.qr, /^EVQ1\./u);
+        assert.equal(totem.barcode, null);
+        const saved = updateCategoryLabelTemplate(config, categoryId, ['preferred_name', 'qr']);
+        assert.equal(readLabelConfig(saved).preset, '8x3');
+      } else if (kind !== 'legado') {
         const codes = kind === 'categoria ambos' ? ['institution', 'preferred_name', 'qr', 'barcode']
           : kind === 'categoria barras' ? ['institution', 'preferred_name', 'barcode']
             : ['institution', 'preferred_name', 'qr'];
@@ -231,10 +252,10 @@ test('B2 parity: posto e totem produzem a mesma etiqueta legada e por categoria 
         if (kind === 'categoria barras') assert.equal(totem.qr, null);
         else assert.match(totem.qr, /^EVQ1\./u);
         if (kind === 'categoria') assert.equal(totem.barcode, null);
-        else assert.match(totem.barcode, /^EVB1\./u);
+        else assert.match(totem.barcode, /^92[0-9]{30}$/u);
       } else {
         assert.equal(totem.orderedContent, undefined);
-        assert.match(totem.barcode, /^EVB1\./u);
+        assert.match(totem.barcode, /^92[0-9]{30}$/u);
       }
     }
   } finally {
