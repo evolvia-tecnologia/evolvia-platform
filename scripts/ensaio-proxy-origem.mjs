@@ -42,6 +42,15 @@
  * Separado de proposito: um erro meu na comparacao faria o ensaio aprovar
  * topologia errada, e isso viraria evidencia publicada.
  *
+ * CORRECOES APOS REVISAO DA #763
+ * ------------------------------
+ * Dois defeitos reais foram apontados e corrigidos, e os dois estao marcados
+ * no corpo com o numero do fio: `r4790820930` (provisionar() recusa um segundo
+ * proprietario, o que abortaria a segunda sondagem) e `r4790820880` (sondagem
+ * que falha antes do limitador deixaria a fase aprovar sem ter medido). Um
+ * terceiro achado, `r4790814037`, nao procede: espalhar undefined em objeto
+ * literal e legal em JavaScript e nao lanca.
+ *
  * LIMITES QUE EU DECLARO
  * ----------------------
  * 1. NAO EXECUTADO POR MIM. O ambiente em que escrevo tem cliente Docker mas
@@ -49,8 +58,8 @@
  *    puro. Cada saida e evidencia a conferir, nao resultado previsto.
  * 2. O prefixo da rota Master vem de `--base`, com default `platform/master`.
  *    Eu NAO li o decorador `@Controller` para confirmar. Se estiver errado,
- *    nenhuma origem e gravada e o nucleo REPROVA com "o ensaio nao mediu
- *    nada" — caminho errado nunca aprova em silencio. Confirme e ajuste.
+ *    nenhuma origem e gravada e a fase ABORTA com o HTTP observado — caminho
+ *    errado nunca aprova em silencio. Confirme e ajuste.
  * 3. E1b (identidade efetiva do peer) exige recriar a API entre duas rodadas,
  *    porque `configureTrustedProxy` roda em `bootstrap()`. Nao oriento docker
  *    daqui: use `--e1b=sem-confianca` e depois `--e1b=com-confianca`, e o
@@ -64,7 +73,6 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { montarSql as provisionar } from './provisionar-proprietario-master.policy.mjs';
 import {
   CABECALHOS_FORJADOS, CLIENTE_A, CLIENTE_B,
   avaliarEnsaio, avaliarIdentidadeDoPeer, relatar,
@@ -108,6 +116,17 @@ const zerar = () => sql(`DELETE FROM "${TABELA}";`);
 const origensDistintas = () => Number(sql(
   `SELECT count(DISTINCT "keyHash") FROM "${TABELA}" WHERE "dimension"='ORIGIN';`,
 ));
+/**
+ * Quantas vezes o limitador REALMENTE gravou origem.
+ *
+ * Existe por achado de revisao (r4790820880): se a segunda sondagem falhasse
+ * antes do limitador — 401, 502, rota errada —, a fase que espera UMA origem
+ * passaria sem ter medido duas requisicoes. Contar escritas e comparar com o
+ * numero de sondagens fecha essa passagem vazia.
+ */
+const escritasDeOrigem = () => Number(sql(
+  `SELECT coalesce(sum("requestCount"), 0) FROM "${TABELA}" WHERE "dimension"='ORIGIN';`,
+));
 // O valor sai do banco apenas para a comparacao do E1b, e nunca e impresso.
 const unicaOrigem = () => {
   const linhas = sql(`SELECT DISTINCT "keyHash" FROM "${TABELA}" WHERE "dimension"='ORIGIN';`)
@@ -144,6 +163,19 @@ async function postJson({ caminho, corpo, cabecalhos, viaSocket }) {
  * o mesmo titular, a quarta sondagem cairia pela dimensao IDENTITY e o ensaio
  * pareceria falhar sem ter falhado. Titular novo por sondagem tira a dimensao
  * IDENTITY do experimento: qualquer diferenca de contagem e so de ORIGIN.
+ *
+ * A identidade e inserida direto, como as fixtures de `tests-postgres` fazem,
+ * e com papel DELEGADO. Achado de revisao (r4790820930): `provisionar()` recusa
+ * um segundo proprietario — "Ja existe proprietario Master ativo. Nomear outro
+ * e prerrogativa do proprietario principal, pela area, nao por script" — entao
+ * a primeira versao deste script abortaria na segunda sondagem, e abortaria ja
+ * na primeira se `ci-master-enrollment.mjs` tivesse rodado antes no mesmo banco.
+ *
+ * DELEGADO em vez de OWNER NAO enfraquece guarda nenhuma: a guarda de
+ * `provisionar()` existe para decidir quem se torna PROPRIETARIO, e aqui nenhum
+ * proprietario e criado. O que a rota de inscricao exige e identidade Master
+ * ATIVA — `exigirIdentidade` seguido de `status !== 'ACTIVE'` —, sem papel
+ * especifico. A invariante de um unico OWNER ativo fica intacta.
  */
 async function titularProvisionado() {
   const identidade = randomUUID();
@@ -155,7 +187,10 @@ async function titularProvisionado() {
   const token = createHmac('sha256', process.env.JWT_SECRET).update(`email-verification:${conta.user.id}`).digest('hex');
   const confirmacao = await postJson({ caminho: '/auth/email-verification/confirm', corpo: { token }, viaSocket: false });
   assert.equal(confirmacao.status, 201, `confirmacao: ${confirmacao.corpo}`);
-  sql(provisionar({ email, identidadeId: identidade, nota: 'Sonda de origem do ensaio #757', correlacao: randomUUID() }));
+  const idDaIdentidade = `c${randomUUID().replaceAll('-', '').slice(0, 24)}`;
+  sql(`INSERT INTO "PlatformMasterIdentity" ("id", "userId", "role", "status", "provisionedByNote")
+       SELECT '${idDaIdentidade}', u."id", 'DELEGADO', 'ACTIVE', 'Sonda de origem do ensaio #757'
+         FROM "User" u WHERE u."email" = '${email}';`);
   return conta.token;
 }
 
@@ -185,10 +220,28 @@ async function sondar({ cliente, forjar = false, viaSocket }) {
   return resposta.status;
 }
 
-/** Zera a tabela, roda as sondagens da fase e devolve so a contagem. */
+/**
+ * Zera a tabela, roda as sondagens da fase e devolve so a contagem.
+ *
+ * Confere que CADA sondagem gravou origem antes de devolver: sondagem que
+ * falhou antes do limitador nao conta como medida, e fase com menos escritas
+ * que sondagens aborta em vez de produzir veredito.
+ */
 async function fase(sondagens) {
   zerar();
-  for (const s of sondagens) await sondar(s);
+  for (let i = 0; i < sondagens.length; i += 1) {
+    const antes = escritasDeOrigem();
+    const status = await sondar(sondagens[i]);
+    const depois = escritasDeOrigem();
+    assert.ok(
+      depois > antes,
+      `A sondagem ${i + 1} nao gravou origem (HTTP ${status}). Ela nao chegou ao limitador: `
+      + 'confira --base, a autenticacao e o gate de ambiente. Fase sem medicao nao vira veredito.',
+    );
+  }
+  const escritas = escritasDeOrigem();
+  assert.equal(escritas, sondagens.length,
+    `Escritas de origem (${escritas}) diferem das sondagens (${sondagens.length}).`);
   return { distintas: origensDistintas(), requisicoes: sondagens.length };
 }
 
