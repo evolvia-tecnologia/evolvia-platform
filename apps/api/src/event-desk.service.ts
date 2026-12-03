@@ -20,7 +20,8 @@ import {
 } from './check-in-record';
 import { eventCalendarDay, PresencePolicyError, presenceDay, presenceReversalReason } from './desk-presence.policy';
 import { printedCredential } from './credential-label';
-import { issueBarcodeValue, issueCheckInCode } from './check-in-policy';
+import { issueCheckInCode } from './check-in-policy';
+import { ensureCompactCredential } from './compact-credential-store';
 import {
   categoryLabelTemplates, normalizeCategoryLabelFields,
   updateCategoryLabelTemplate, categoryBadgeItems, normalizeLabelFieldStyles,
@@ -411,6 +412,9 @@ export class EventDeskService {
       select: { config: true },
     });
     const template = categoryLabelTemplates(config?.config).find((item) => item.categoryId === reservation.category.id);
+    const labelConfig = readLabelConfig(config?.config);
+    const wantsBarcode = template ? template.fields.includes('barcode') : labelConfig.codeMode !== 'QR';
+    const compact = wantsBarcode ? await ensureCompactCredential(this.prisma, { eventId: event.id, organizationId: event.organizationId! }, reservation.id, process.env.JWT_SECRET ?? '') : null;
     const credential = printedCredential(
       event.name,
       reservation.registrationData,
@@ -419,7 +423,8 @@ export class EventDeskService {
       event.id,
       reservation.id,
       process.env.JWT_SECRET ?? '',
-      readLabelConfig(config?.config),
+      labelConfig,
+      compact,
     );
     // Emitir o conteúdo da etiqueta é TENTATIVA, nunca conclusão: arquivo
     // gerado não é papel impresso. A razão canônica recebe ISSUED aqui, e
@@ -450,7 +455,7 @@ export class EventDeskService {
         ? issueCheckInCode(event.id, reservation.id, process.env.JWT_SECRET ?? '')
         : null,
       barcode: orderedFields.includes('barcode')
-        ? issueBarcodeValue(event.id, reservation.id, process.env.JWT_SECRET ?? '')
+        ? compact
         : null,
     };
   }

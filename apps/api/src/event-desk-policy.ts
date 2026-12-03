@@ -1,3 +1,4 @@
+import { isCompactCredentialAlias } from './compact-credential-policy';
 export type DeskSearchKind = 'NAME' | 'EMAIL' | 'DOCUMENT' | 'PROTOCOL';
 
 export type DeskSearchInput = { kind: DeskSearchKind; value: string };
@@ -166,7 +167,7 @@ export function normalizeSelfServiceRequest(input: unknown): { method: SelfServi
     return { method, value: protocol };
   }
   const code = raw.value.trim();
-  if (!/^EVQ1\.[a-z0-9]{10,40}\.[a-f0-9]{64}$/iu.test(code) && !/^EVB1\.[a-z0-9]{10,40}\.[a-f0-9]{16}$/iu.test(code)) {
+  if (!isCompactCredentialAlias(code) && !/^EVQ1\.[a-z0-9]{10,40}\.[a-f0-9]{64}$/iu.test(code) && !/^EVB1\.[a-z0-9]{10,40}\.[a-f0-9]{16}$/iu.test(code)) {
     throw new DeskPolicyError('QR Code inválido.');
   }
   return { method, value: code };
