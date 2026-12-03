@@ -55,6 +55,13 @@ export const CONSENT_DENIAL_REASONS = [
   'expirado',
   'email_ausente_ou_invalido',
   'autoria_fora_do_escopo',
+  // Dois registros para o MESMO titular e a MESMA finalidade violam a
+  // unicidade que o banco deve garantir. Nesse estado nao se envia: a
+  // autorizacao passaria a depender de qual linha o SELECT trouxe primeiro.
+  'registros_conflitantes',
+  // Titular que autorizou, mas cujo endereco e compartilhado com outro que
+  // NAO autorizou. O endereco inteiro cai.
+  'endereco_compartilhado_bloqueado',
 ] as const;
 export type ConsentDenialReason = typeof CONSENT_DENIAL_REASONS[number];
 
@@ -189,15 +196,87 @@ function nomeSeguro(nome: string): string {
   return limpo || 'Nome não informado';
 }
 
+interface ConsentIndex {
+  readonly porTitularEFinalidade: Map<string, CommunicationConsentRecord[]>;
+  readonly titularesComAlgumRegistro: Set<string>;
+}
+
+const chave = (personId: string, purpose: string) => `${personId}\u0000${purpose}`;
+
+/**
+ * Índice por titular E FINALIDADE, restrito ao escopo pedido.
+ *
+ * A chave inclui a finalidade por achado de revisão da #764: um índice só por
+ * titular deixava a autorização depender da ORDEM dos registros — um registro
+ * de outra finalidade podia sobrescrever o aplicável, e, pior, um registro
+ * revogado podia ser encoberto por outro mais antigo e válido. Autorização que
+ * depende da ordem do array não é autorização.
+ *
+ * Guarda LISTA e não último valor, de propósito: dois registros para a mesma
+ * chave são estado anômalo, e quem decide tem de poder recusar por isso em vez
+ * de escolher um deles.
+ *
+ * Função única usada pela seleção E pela revalidação. As duas divergirem foi
+ * exatamente a causa do outro achado da mesma revisão.
+ */
+function indexarConsentimentos(
+  consentimentos: readonly CommunicationConsentRecord[],
+  escopo: { readonly organizationId: string; readonly eventId: string },
+): ConsentIndex {
+  const porTitularEFinalidade = new Map<string, CommunicationConsentRecord[]>();
+  const titularesComAlgumRegistro = new Set<string>();
+  for (const registro of consentimentos) {
+    if (registro.organizationId !== escopo.organizationId) continue;
+    if (registro.eventId !== escopo.eventId) continue;
+    titularesComAlgumRegistro.add(registro.personId);
+    const k = chave(registro.personId, registro.purpose);
+    const lista = porTitularEFinalidade.get(k);
+    if (lista) lista.push(registro);
+    else porTitularEFinalidade.set(k, [registro]);
+  }
+  return { porTitularEFinalidade, titularesComAlgumRegistro };
+}
+
+/** Decisão de um titular contra o índice. Independe da ordem dos registros. */
+function decidirTitular(
+  indice: ConsentIndex,
+  escopo: { readonly organizationId: string; readonly eventId: string },
+  personId: string,
+  finalidade: string,
+  agora: Date,
+): ConsentDecision {
+  if (!isCommunicationConsentPurpose(finalidade)) return nega('outra_finalidade');
+  const registros = indice.porTitularEFinalidade.get(chave(personId, finalidade)) ?? [];
+  if (registros.length === 0) {
+    // Distinguir "nunca autorizou nada" de "autorizou OUTRA coisa" não muda a
+    // recusa, mas muda o que o operador lê e consegue corrigir.
+    return nega(indice.titularesComAlgumRegistro.has(personId) ? 'outra_finalidade' : 'sem_registro');
+  }
+  if (registros.length > 1) return nega('registros_conflitantes');
+  return decideCommunicationConsent(registros[0], { ...escopo, personId }, finalidade, agora);
+}
+
 /**
  * Seleciona os destinatários autorizados de uma lista de autorias.
  *
- * Deduplica pelo endereço canônico em minúsculas — a MESMA representação que o
- * outbox indexa —, porque a mesma pessoa aparece em várias autorias e enviar
- * duas vezes é falha visível para quem recebe.
+ * DUAS PASSAGENS, por achado de revisão da #764. Na primeira versão, titular
+ * que não autorizava era descartado com `continue` e por isso NÃO entrava na
+ * composição do destinatário — então, com dois titulares no mesmo endereço e um
+ * deles já revogado ANTES da seleção, o destinatário nascia com apenas o
+ * titular que consentia, e a revalidação posterior o aprovava. A revogação de
+ * quem compartilha o endereço ficava sem efeito, e a mensagem chegava a quem
+ * havia revogado.
  *
- * `personIds` acompanha cada destinatário para que o despacho saiba de quem é
- * o consentimento que autorizou aquele envio, e possa revalidá-lo.
+ * A regra conservadora que eu já aplicava na revalidação passa a valer também
+ * aqui, e pela mesma função: o endereço canônico só é emitido se TODAS as
+ * autorias daquele endereço, no escopo, autorizarem.
+ *
+ * A deduplicação é pelo endereço canônico em minúsculas — a MESMA
+ * representação que o outbox indexa —, porque a mesma pessoa aparece em várias
+ * autorias e enviar duas vezes é falha visível para quem recebe. E `personIds`
+ * leva todos os titulares do grupo emitido, para a revalidação reconferir
+ * exatamente os mesmos; como um grupo só é emitido quando ninguém nele recusou,
+ * todos eles consentiram por construção.
  */
 export function selectAuthorizedAuthorRecipients(
   autorias: readonly AuthorshipRow[],
@@ -207,46 +286,47 @@ export function selectAuthorizedAuthorRecipients(
   agora: Date,
 ): RecipientSelection {
   const excludedByReason = zeros();
-  // Índice por titular, já restrito ao escopo pedido: registro de fora não
-  // entra no índice e por isso não pode autorizar por engano.
-  const porTitular = new Map<string, CommunicationConsentRecord>();
-  for (const registro of consentimentos) {
-    if (registro.organizationId !== escopo.organizationId) continue;
-    if (registro.eventId !== escopo.eventId) continue;
-    porTitular.set(registro.personId, registro);
-  }
+  const indice = indexarConsentimentos(consentimentos, escopo);
 
-  const porEmail = new Map<string, { name: string; email: string; personIds: string[] }>();
-  let duplicates = 0;
+  // Primeira passagem: agrupa por endereço canônico, guardando a decisão de
+  // cada autoria. Nada é emitido aqui.
+  const grupos = new Map<string, { nome: string; personId: string; decisao: ConsentDecision }[]>();
   for (const autoria of autorias) {
     if (autoria.organizationId !== escopo.organizationId || autoria.eventId !== escopo.eventId) {
       excludedByReason.autoria_fora_do_escopo++;
       continue;
     }
-    const decisao = decideCommunicationConsent(
-      porTitular.get(autoria.personId),
-      { ...escopo, personId: autoria.personId },
-      finalidade,
-      agora,
-    );
-    if (!decisao.permitido) {
-      excludedByReason[decisao.motivo as ConsentDenialReason]++;
-      continue;
-    }
     const email = enderecoCanonico(autoria.email);
     if (email === null) {
+      // Sem endereço válido não há destinatário possível, e também não há
+      // endereço para bloquear.
       excludedByReason.email_ausente_ou_invalido++;
       continue;
     }
-    const existente = porEmail.get(email);
-    if (existente) {
-      duplicates++;
-      if (!existente.personIds.includes(autoria.personId)) existente.personIds.push(autoria.personId);
+    const decisao = decidirTitular(indice, escopo, autoria.personId, finalidade, agora);
+    const grupo = grupos.get(email);
+    if (grupo) grupo.push({ nome: autoria.nome, personId: autoria.personId, decisao });
+    else grupos.set(email, [{ nome: autoria.nome, personId: autoria.personId, decisao }]);
+  }
+
+  // Segunda passagem: um endereço só sai se NINGUÉM nele recusou.
+  const recipients: AuthorizedRecipient[] = [];
+  let duplicates = 0;
+  for (const [email, grupo] of grupos) {
+    const negadas = grupo.filter(item => !item.decisao.permitido);
+    if (negadas.length > 0) {
+      for (const negada of negadas) excludedByReason[negada.decisao.motivo as ConsentDenialReason]++;
+      // Quem autorizou mas divide o endereço com quem não autorizou também cai,
+      // e é contado por isso — não por falta de consentimento, que ele deu.
+      excludedByReason.endereco_compartilhado_bloqueado += grupo.length - negadas.length;
       continue;
     }
-    porEmail.set(email, { name: nomeSeguro(autoria.nome), email, personIds: [autoria.personId] });
+    const personIds: string[] = [];
+    for (const item of grupo) if (!personIds.includes(item.personId)) personIds.push(item.personId);
+    duplicates += grupo.length - 1;
+    recipients.push({ name: nomeSeguro(grupo[0].nome), email, personIds });
   }
-  return { recipients: [...porEmail.values()], excludedByReason, duplicates };
+  return { recipients, excludedByReason, duplicates };
 }
 
 export interface RevalidationOutcome {
@@ -272,12 +352,7 @@ export function revalidateBeforeDispatch(
   finalidade: string,
   agora: Date,
 ): RevalidationOutcome {
-  const porTitular = new Map<string, CommunicationConsentRecord>();
-  for (const registro of consentimentos) {
-    if (registro.organizationId !== escopo.organizationId) continue;
-    if (registro.eventId !== escopo.eventId) continue;
-    porTitular.set(registro.personId, registro);
-  }
+  const indice = indexarConsentimentos(consentimentos, escopo);
   const manter: AuthorizedRecipient[] = [];
   const descartar: { email: string; motivo: ConsentDenialReason }[] = [];
   for (const destinatario of destinatarios) {
@@ -289,9 +364,7 @@ export function revalidateBeforeDispatch(
     }
     let recusa: ConsentDenialReason | null = null;
     for (const personId of destinatario.personIds) {
-      const decisao = decideCommunicationConsent(
-        porTitular.get(personId), { ...escopo, personId }, finalidade, agora,
-      );
+      const decisao = decidirTitular(indice, escopo, personId, finalidade, agora);
       if (!decisao.permitido) { recusa = decisao.motivo as ConsentDenialReason; break; }
     }
     if (recusa === null) manter.push(destinatario);
