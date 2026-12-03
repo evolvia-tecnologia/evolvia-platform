@@ -1,13 +1,13 @@
 
 ## Homologação de 2 de dezembro e reconciliação de G6.8
 
-Implementação **98,1%**; conclusão comprovada **73,8%**; **90/93** unidades integradas; **0/11 Gates encerrados**.
+Implementação **96,9%**; conclusão comprovada **73,0%**; **89/93** unidades integradas; **0/11 Gates encerrados**.
 
-A #754 publicou a comunicação em lote. A jornada com destinatário autorizado aguarda aceite. O gateway publicou `469c0fecf4353a370fd73c58770e792eee2fc3fa` e confirmou HTTPS 200 e readiness da API e do PostgreSQL. [Publicação de G6.8](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/46268837171/job/141367575904) · [Publicação mais recente](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/46803100550/job/143197827613).
+A #754 publicou a comunicação em lote para inscrições confirmadas. G6.8 permanece parcial: o envio em lote a autores científicos é bloqueado até existir base legal e consentimento específicos; I/T/D/F integrais não são creditados. A jornada com destinatário autorizado aguarda aceite. O gateway publicou `469c0fecf4353a370fd73c58770e792eee2fc3fa` e confirmou HTTPS 200 e readiness da API e do PostgreSQL. [Publicação de G6.8](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/46268837171/job/141367575904) · [Publicação mais recente](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/46803100550/job/143197827613).
 
 | Gate | Nome | Implementação | Conclusão | Marcos |
 | --- | --- | --- | --- | --- |
-| 6 | Avaliação científica | 100,0% | 75,0% | 24/32 |
+| 6 | Avaliação científica | 87,5% | 65,6% | 21/32 |
 
 ## Homologação — verificação de 26/11/2026
 
@@ -496,7 +496,7 @@ Cada critério recebe I/T/D/F binários (25% cada). Percentual do Gate = marcos/
 | G6.5 — Área e identidade segura do avaliador | Integrado | ✓ | ✓ | ✓ | — | #411; scientific-reviewer.service.ts Próximo: Ensaiar token próprio, revogação, expiração e isolamento de atribuição |
 | G6.6 — Notas, conflito declarado, parecer e envio pelo avaliador | Integrado | ✓ | ✓ | ✓ | — | #411; scientific-reviewer.service.ts Próximo: Ensaiar notas, conflito, parecer e versão atribuída em homologação |
 | G6.7 — Retomar/reabrir parecer e rubrica versionada | Integrado, testado e publicado | ✓ | ✓ | ✓ | — | #517; CI 38114993838; publicação 38115506278/job 114401032327. Gate público Nginx/alias falhou posteriormente; aceite autenticado pendente. Próximo: ensaiar comissão e dois avaliadores de organizações/eventos distintos, acessibilidade e retomada de trabalho decidido. |
-| G6.8 — Avisos, distribuição assistida e operação em lote | Integrado, testado e publicado | ✓ | ✓ | ✓ | — | #754 integrada em 3218a395. CI e publicação 46268837171, job de homologação 141367575904. Executar jornada autenticada com consentimento em duas organizações e comprovar recebimento em caixa autorizada. |
+| G6.8 — Avisos, distribuição assistida e operação em lote | Entrega parcial publicada | — | — | — | — | #754 integrada em 3218a395, CI/publicação 46268837171/job 141367575904. Falta suporte seguro a públicos científicos de autores com base legal e consentimento específicos, testes e aceite. |
 
 ## Gate 7 — Decisão científica
 
