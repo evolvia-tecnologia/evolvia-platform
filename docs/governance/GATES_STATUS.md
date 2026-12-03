@@ -495,7 +495,7 @@ Cada critério recebe I/T/D/F binários (25% cada). Percentual do Gate = marcos/
 | G6.4 — Acompanhamento administrativo de atribuições | Integrado | ✓ | ✓ | ✓ | — | scientific-reviews GET management; scientific-reviews.tsx Próximo: Status sem agir em nome do avaliador |
 | G6.5 — Área e identidade segura do avaliador | Integrado | ✓ | ✓ | ✓ | — | #411; scientific-reviewer.service.ts Próximo: Ensaiar token próprio, revogação, expiração e isolamento de atribuição |
 | G6.6 — Notas, conflito declarado, parecer e envio pelo avaliador | Integrado | ✓ | ✓ | ✓ | — | #411; scientific-reviewer.service.ts Próximo: Ensaiar notas, conflito, parecer e versão atribuída em homologação |
-| G6.7 — Retomar/reabrir parecer e rubrica versionada | Pendente | — | — | — | — | operação fatia 11 Próximo: Não zerar banca e auditar revisões |
+| G6.7 — Retomar/reabrir parecer e rubrica versionada | Integrado, testado e publicado | ✓ | ✓ | ✓ | — | #517; CI 38114993838; publicação 38115506278/job 114401032327. Gate público Nginx/alias falhou posteriormente; aceite autenticado pendente. Próximo: ensaiar comissão e dois avaliadores de organizações/eventos distintos, acessibilidade e retomada de trabalho decidido. |
 | G6.8 — Avisos, distribuição assistida e operação em lote | Integrado, testado e publicado | ✓ | ✓ | ✓ | — | #754 integrada em 3218a395. CI e publicação 46268837171, job de homologação 141367575904. Executar jornada autenticada com consentimento em duas organizações e comprovar recebimento em caixa autorizada. |
 
 ## Gate 7 — Decisão científica
