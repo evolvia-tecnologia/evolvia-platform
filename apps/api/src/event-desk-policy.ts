@@ -1,4 +1,4 @@
-import { isCompactCredentialAlias } from './compact-credential-policy';
+import { isCompactCredentialAlias } from './compact-credential-policy.ts';
 export type DeskSearchKind = 'NAME' | 'EMAIL' | 'DOCUMENT' | 'PROTOCOL';
 
 export type DeskSearchInput = { kind: DeskSearchKind; value: string };
