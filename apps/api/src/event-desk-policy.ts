@@ -207,6 +207,15 @@ export function labelFieldAllowed(code: string): boolean {
   return LABEL_FIELD.test(code) && !BLOCKED_LABEL_FIELDS.has(code);
 }
 
+// Campos personalizados do organizador têm código livre. O tipo da ficha impede que
+// documento, e-mail, telefone, foto ou consentimento saiam impressos mesmo quando o
+// código não consta da lista fixa acima.
+const BLOCKED_LABEL_FIELD_TYPES = new Set(['DOCUMENT', 'EMAIL', 'PHONE', 'PHOTO', 'CONSENT']);
+
+export function labelFieldOffered(field: { code: string; type: string }): boolean {
+  return labelFieldAllowed(field.code) && !BLOCKED_LABEL_FIELD_TYPES.has(field.type);
+}
+
 export function defaultLabelConfig(): LabelConfig {
   // Ciclo 04 / P0 fundador: novas categorias e eventos nascem em 8×3 cm.
   // Modelos personalizados já persistidos continuam intactos via readLabelConfig.

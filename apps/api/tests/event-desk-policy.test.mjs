@@ -136,3 +136,14 @@ test('a credencial mostra o nome de tratamento e a inscriÃ§Ã£o paga nÃ£o confirm
   assert.equal(deskCanConfirmFreeRegistration(1500), false);
 });
 
+
+test('campos personalizados de documento, e-mail, telefone, foto e consentimento nunca são oferecidos para a etiqueta', async () => {
+  const { labelFieldOffered } = await import('../src/event-desk-policy.ts');
+  for (const type of ['DOCUMENT', 'EMAIL', 'PHONE', 'PHOTO', 'CONSENT']) {
+    assert.equal(labelFieldOffered({ code: 'campo_livre_' + type.toLowerCase(), type }), false, type);
+  }
+  assert.equal(labelFieldOffered({ code: 'identity_document', type: 'TEXT' }), false, 'código bloqueado vale mesmo com outro tipo');
+  for (const type of ['TEXT', 'SELECT', 'NUMBER']) {
+    assert.equal(labelFieldOffered({ code: 'job_title', type }), true, type);
+  }
+});

@@ -31,7 +31,7 @@ import {
   deskAllows,
   deskDisplayName,
   deskSearchAllowed,
-  labelFieldAllowed,
+  labelFieldOffered,
   mergeLabelConfig,
   mergeSelfServiceConfig,
   normalizeActivityId,
@@ -214,7 +214,7 @@ export class EventDeskService {
       label: readLabelConfig(credential?.config),
       categoryLabelTemplates: categoryLabelTemplates(credential?.config),
       labelFields: publicRegistrationFields(catalog?.registrationForm?.fields)
-        .filter((field) => labelFieldAllowed(field.code) && field.type !== 'PHOTO' && field.type !== 'CONSENT')
+        .filter((field) => labelFieldOffered(field))
         .map((field) => ({ code: field.code, label: field.label, appliesToCategoryIds: field.appliesToCategoryIds ?? [] })),
       activities: activities.map((activity) => ({
         id: activity.id,
@@ -474,7 +474,7 @@ export class EventDeskService {
       select: { fields: true },
     });
     const allowed = publicRegistrationFields(form?.fields)
-      .filter((field) => labelFieldAllowed(field.code) && field.type !== 'PHOTO' && field.type !== 'CONSENT')
+      .filter((field) => labelFieldOffered(field))
       .filter((field) => !field.appliesToCategoryIds?.length || field.appliesToCategoryIds.includes(categoryId))
       .map((field) => field.code);
     let fields: string[];
