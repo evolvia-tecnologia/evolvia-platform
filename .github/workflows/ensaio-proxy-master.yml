@@ -46,7 +46,7 @@ jobs:
         run: |
           ready() {
             sudo -u www-data curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 1 --max-time 5 --unix-socket "$EVOLVIA_MASTER_PROXY_SOCKET_DIR/api.sock" 'http://localhost/health/ready?probe=757' |
-              jq -e '.status == "ready" and .database == "ok"' >/dev/null
+              jq -e '.status == "ready" and .dependencies.database == "ok"' >/dev/null
           }
           ready
           docker compose up --detach --force-recreate --no-deps --wait api
@@ -60,4 +60,4 @@ jobs:
           docker compose stop master-proxy
           docker compose -f docker-compose.yml up --detach --no-deps --force-recreate --wait api
           docker compose -f docker-compose.yml exec -T api sh -ec 'test -z "$EVOLVIA_TRUSTED_PROXY_IPS"'
-          curl -fsS http://127.0.0.1:4000/health/ready | jq -e '.status == "ready" and .database == "ok"'
+          curl -fsS http://127.0.0.1:4000/health/ready | jq -e '.status == "ready" and .dependencies.database == "ok"'
