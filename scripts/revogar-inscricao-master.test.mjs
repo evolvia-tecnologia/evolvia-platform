@@ -214,6 +214,16 @@ test('montarSql nao confia no chamador: revalida identidade e correlacao', () =>
   assert.throws(() => montarSql({ ...base(), correlacao: 'com espaco' }), /correlacao/u);
 });
 
+test('montarSql revalida email e justificativa em chamadas diretas', () => {
+  for (const email of ['', 'invalido', `${'a'.repeat(250)}@x.org`, null]) {
+    assert.throws(() => sql({ email }), { message: MOTIVOS.email_invalido });
+  }
+  for (const nota of ['', '   ', 'x'.repeat(201), null]) {
+    assert.throws(() => sql({ nota }), { message: MOTIVOS.nota_invalida });
+  }
+  assert.doesNotThrow(() => sql({ nota: 'x'.repeat(200) }));
+});
+
 test('idEstiloCuid tem a forma que a coluna exige', () => {
   for (let i = 0; i < 50; i += 1) assert.match(idEstiloCuid(), /^c[a-z0-9]{24}$/u);
 });

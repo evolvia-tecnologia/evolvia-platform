@@ -1031,6 +1031,7 @@ model MockRefundReceipt {
 }
 
 model RegistrationRefundRequest {
+  sandboxOperation SandboxRefundOperation?
   mockReceipt             MockRefundReceipt?
   sandboxPaymentId        String? @db.VarChar(200)
   preparedAmountCents     Int?
@@ -1185,6 +1186,7 @@ model EventRegistrationCategoryProof {
 }
 
 model EventRegistrationPaymentReceipt {
+  fiscalDraft FiscalReceiptDraft?
   id             String                       @id @default(cuid())
   organizationId String
   eventId        String
@@ -2617,4 +2619,52 @@ model EventCommunicationRecipient {
   @@unique([batchId, emailFingerprint], map: "EventCommunicationRecipient_batch_email_key")
   @@index([organizationId, eventId, batchId, status], map: "EventCommunicationRecipient_scope_status_idx")
   @@index([organizationId, eventId, status, nextAttemptAt], map: "EventCommunicationRecipient_dispatch_idx")
+}
+
+model SandboxRefundOperation {
+  requestId      String                    @id
+  request        RegistrationRefundRequest @relation(fields: [requestId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  organizationId String
+  eventId        String
+  paymentId      String
+  amountCents    Int
+  attempts       Int                       @default(1)
+  status         String                    @default("PROCESSING")
+  createdAt      DateTime                  @default(now()) @db.Timestamptz(6)
+  reconciledAt   DateTime?                 @db.Timestamptz(6)
+  nextCheckAt    DateTime                  @default(now()) @db.Timestamptz(6)
+
+  @@index([organizationId, status, nextCheckAt, paymentId], map: "SandboxRefundOperation_recovery_idx")
+}
+
+model FiscalReceiptDraft {
+  emission FiscalInvoiceEmission?
+  sandboxProvider      String? @db.VarChar(20)
+  sandboxPreparedAt    DateTime?
+  receiptId            String @id
+  receipt              EventRegistrationPaymentReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+  idempotencyKey       String @db.Char(64)
+  municipalityIbgeCode String @db.VarChar(7)
+  serviceCode          String @db.VarChar(20)
+  issuerId             String @db.VarChar(128)
+  recipientId          String @db.VarChar(128)
+  createdAt            DateTime @default(now())
+}
+
+model FiscalInvoiceEmission {
+  receiptId         String @id
+  draft             FiscalReceiptDraft @relation(fields: [receiptId], references: [receiptId], onDelete: Restrict)
+  idempotencyKey    String @unique @db.Char(64)
+  environment       String @db.VarChar(20)
+  provider          String @db.VarChar(20)
+  state             String @db.VarChar(20)
+  attempts          Int @default(0)
+  version           Int @default(1)
+  authorizedByUserId String @db.VarChar(128)
+  authorizedAt      DateTime @db.Timestamptz(3)
+  lastTransitionAt  DateTime @db.Timestamptz(3)
+  claimUntil        DateTime? @db.Timestamptz(3)
+  providerReference String? @db.VarChar(128)
+  lastReason        String? @db.VarChar(64)
+  @@index([state, claimUntil])
 }

@@ -213,6 +213,13 @@ export function montarSql(pedido) {
     throw new Error(MOTIVOS.correlacao_invalida);
   }
 
+  if (typeof email !== 'string' || email.length > 254 || !EMAIL.test(email)) {
+    throw new Error(MOTIVOS.email_invalido);
+  }
+  if (typeof nota !== 'string' || nota.trim().length === 0 || nota.length > 200) {
+    throw new Error(MOTIVOS.nota_invalida);
+  }
+
   return `DO ${MARCA}
 DECLARE
   alvo_id    text;

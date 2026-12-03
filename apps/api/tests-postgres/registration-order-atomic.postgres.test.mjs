@@ -84,7 +84,11 @@ test('G2.10 PostgreSQL Serializable: two concurrent 2-entry orders never oversel
     const success = outcomes.filter((item) => item.status === 'fulfilled');
     assert.equal(success.length, 1, 'exactly one atomic order wins');
     const failed = outcomes.find((item) => item.status === 'rejected');
-    assert.equal(failed.reason.getStatus?.(), 409);
+    // A raw Prisma/transaction exception was previously reported only as
+    // "undefined !== 409"; identify the error class/code without PII.
+    const cause = failed.reason;
+    const diagnosis = [cause?.constructor?.name ?? 'unknown', typeof cause?.code === 'string' ? cause.code : 'no-code'].join('/');
+    assert.equal(cause?.getStatus?.(), 409, 'unexpected concurrent loser exception: ' + diagnosis);
     const rows = await prisma.eventRegistrationReservation.findMany({
       where: { eventId: ctx.event.id, organizationId: ctx.organization.id },
     });
@@ -288,4 +292,26 @@ test('G2.10/G2.11: failure after consent persistence rolls back order, entries, 
   assert.equal(await prisma.eventRegistrationReservation.count({ where }), 0);
   assert.equal(await prisma.registrationRefundAcceptance.count({ where }), 0);
   assert.equal(await prisma.auditLog.count({ where }), 0);
+});
+
+test('G2.10 reinicia a transação inteira após SQLSTATE 40001 de uma leitura com lock', async () => {
+  const ctx = await fixture('raw-conflict');
+  let attempts = 0;
+  const coordinated = {
+    $transaction: (callback, options) => prisma.$transaction(async tx => {
+      attempts++;
+      if (attempts === 1) {
+        await tx.eventRegistrationLot.findUniqueOrThrow({ where: { id: ctx.lot.id } });
+        // Another connection commits after this Serializable snapshot was established.
+        await prisma.eventRegistrationLot.update({ where: { id: ctx.lot.id }, data: { quantity: 3 } });
+        await tx.$queryRaw`SELECT id FROM "EventRegistrationLot" WHERE id = ${ctx.lot.id} FOR UPDATE`;
+      }
+      return callback(tx);
+    }, options),
+  };
+  const service = new RegistrationReservationsService(coordinated, {}, {}, refunds);
+  const result = await service.reserveOrder(ctx.event.slug, order(ctx, 'raw'), randomUUID());
+  assert.equal(attempts, 2);
+  assert.equal(result.entryCount, 2);
+  assert.equal(await prisma.eventRegistrationOrder.count({ where: { eventId: ctx.event.id } }), 1);
 });
