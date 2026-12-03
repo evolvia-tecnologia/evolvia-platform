@@ -39,8 +39,9 @@ export async function readPostEventReport(prisma: PrismaService, event: ReportEv
       if (read > MAX_REGISTRATIONS) throw new BadRequestException('Este evento ultrapassa o limite de 50 mil registros da consulta imediata. O relatório exige processamento em lote.');
       for (const row of rows) {
         const entry = row.orderEntry;
-        const checkout = entry?.order.checkout
-          ? { ...entry.order.checkout, amountCents: entry.finalPriceCents }
+        // A grouped entry must never inherit a stale individual checkout.
+        const checkout = entry
+          ? (entry.order.checkout ? { ...entry.order.checkout, amountCents: entry.finalPriceCents } : null)
           : row.checkout;
         accumulator.add({
           ...row, checkout,
