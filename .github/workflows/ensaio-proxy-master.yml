@@ -1,0 +1,62 @@
+name: Ensaio descartável do proxy Master
+on:
+  push:
+    branches: [work/ensaio-proxy-757]
+permissions:
+  contents: read
+jobs:
+  topologia:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      COMPOSE_PROJECT_NAME: proxy757ci
+      POSTGRES_DB: teste
+      POSTGRES_USER: teste
+      POSTGRES_PASSWORD: fixture-local
+      JWT_SECRET: chave-exclusiva-da-fixture-local-do-runner
+      EVOLVIA_CI_MODE: '1'
+      EVOLVIA_MASTER_PROXY_SOCKET_DIR: /tmp/evolvia-757-ci
+      EVOLVIA_MASTER_PROXY_IP: 10.217.57.2
+      EVOLVIA_MASTER_PROXY_SUBNET: 10.217.57.0/28
+      COMPOSE_FILE: docker-compose.yml:infra/compose/master-proxy-isolation.candidate.yml
+    steps:
+      - uses: actions/checkout@v6
+      - name: Preparar socket privado e fixar digest da imagem no runner
+        run: |
+          sudo install -d -o 33 -g 33 -m 0700 "$EVOLVIA_MASTER_PROXY_SOCKET_DIR"
+          docker pull nginx:stable-alpine
+          digest=$(docker image inspect nginx:stable-alpine --format '{{index .RepoDigests 0}}')
+          [[ "$digest" =~ ^nginx@sha256:[0-9a-f]{64}$ ]]
+          echo "EVOLVIA_MASTER_PROXY_IMAGE=$digest" >> "$GITHUB_ENV"
+      - name: Iniciar API, migrations e sidecar reais
+        run: |
+          docker compose config --quiet
+          docker compose up --build --detach --wait master-proxy
+          docker compose exec -T master-proxy nginx -t -c /etc/nginx/master-proxy.conf
+          api=$(docker compose ps -q api)
+          proxy=$(docker compose ps -q master-proxy)
+          test "$(docker inspect "$api" --format '{{len .NetworkSettings.Networks}}')" = 2
+          test "$(docker inspect "$proxy" --format '{{len .NetworkSettings.Networks}}')" = 1
+          test "$(docker inspect "$proxy" --format '{{len .HostConfig.PortBindings}}')" = 0
+          test "$(docker network inspect proxy757ci_master-proxy --format '{{.Internal}} {{len .Containers}}')" = 'true 2'
+          test "$(docker inspect "$proxy" --format '{{(index .NetworkSettings.Networks "proxy757ci_master-proxy").IPAddress}}')" = "$EVOLVIA_MASTER_PROXY_IP"
+          docker compose exec -T master-proxy sh -ec 'test "$(id -u)" = 33 && ! grep -q " 0A " /proc/net/tcp /proc/net/tcp6'
+      - name: Conferir readiness pelo socket e recuperação com recriação
+        run: |
+          ready() {
+            sudo -u www-data curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 1 --max-time 5 --unix-socket "$EVOLVIA_MASTER_PROXY_SOCKET_DIR/api.sock" 'http://localhost/health/ready?probe=757' |
+              jq -e '.status == "ready" and .database == "ok"' >/dev/null
+          }
+          ready
+          docker compose up --detach --force-recreate --no-deps --wait api
+          ready
+          docker compose stop master-proxy
+          if sudo -u www-data curl --silent --fail --max-time 3 --unix-socket "$EVOLVIA_MASTER_PROXY_SOCKET_DIR/api.sock" http://localhost/health/ready; then exit 1; fi
+          docker compose up --detach --force-recreate --no-deps --wait master-proxy
+          ready
+      - name: Retirar confiança e validar retorno ao Compose base
+        run: |
+          docker compose stop master-proxy
+          docker compose -f docker-compose.yml up --detach --no-deps --force-recreate --wait api
+          docker compose -f docker-compose.yml exec -T api sh -ec 'test -z "$EVOLVIA_TRUSTED_PROXY_IPS"'
+          curl -fsS http://127.0.0.1:4000/health/ready | jq -e '.status == "ready" and .database == "ok"'
