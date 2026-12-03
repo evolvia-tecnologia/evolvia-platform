@@ -95,13 +95,25 @@ test('o totem começa sem buscas e só aceita as que o organizador ligou', () =>
 
 test('a etiqueta térmica já vem com nome, empresa e QR Code', () => {
   const label = defaultLabelConfig();
-  assert.equal(label.preset, '9x4');
-  assert.deepEqual([label.widthMm, label.heightMm], [90, 40]);
+  assert.equal(label.preset, '8x3');
+  assert.deepEqual([label.widthMm, label.heightMm], [80, 30]);
   assert.equal(label.nameField, 'preferred_name');
   assert.equal(label.companyField, 'institution');
   assert.equal(label.codeMode, 'QR');
   assert.equal(label.showCategory, true);
   assert.deepEqual(readLabelConfig(undefined), label);
+  assert.deepEqual(readLabelConfig({ categoryLabelTemplates: [] }), label);
+  assert.deepEqual(labelText({}, 'Geral', label).lines, []);
+  assert.deepEqual(label.extraFields, ['city_state']);
+  const aliases = labelText({ institution: '', company_name: ' Empresa ', city_state: '', city: 'Campinas', state: 'SP' }, 'Geral', label);
+  assert.equal(aliases.company, 'Empresa');
+  assert.deepEqual(aliases.lines, ['Campinas / SP']);
+  const existing = { categoryLabelTemplates: [{ categoryId: 'existing-category', fields: ['qr'] }] };
+  assert.equal(readLabelConfig(existing).preset, '9x4');
+  assert.deepEqual(readLabelConfig({ label: { codeMode: 'BARCODE' } }).extraFields, []);
+  const reads = Array.from({ length: 10 }, () => readLabelConfig({}));
+  reads[0].extraFields.pop();
+  assert.deepEqual(reads[1], label);
   const custom = normalizeLabelConfig({
     ...label,
     preset: '4x2',
@@ -124,3 +136,14 @@ test('a credencial mostra o nome de tratamento e a inscrição paga não confirm
   assert.equal(deskCanConfirmFreeRegistration(1500), false);
 });
 
+
+test('campos personalizados de documento, e-mail, telefone, foto e consentimento nunca s�o oferecidos para a etiqueta', async () => {
+  const { labelFieldOffered } = await import('../src/event-desk-policy.ts');
+  for (const type of ['DOCUMENT', 'EMAIL', 'PHONE', 'PHOTO', 'CONSENT']) {
+    assert.equal(labelFieldOffered({ code: 'campo_livre_' + type.toLowerCase(), type }), false, type);
+  }
+  assert.equal(labelFieldOffered({ code: 'identity_document', type: 'TEXT' }), false, 'c�digo bloqueado vale mesmo com outro tipo');
+  for (const type of ['TEXT', 'SELECT', 'NUMBER']) {
+    assert.equal(labelFieldOffered({ code: 'job_title', type }), true, type);
+  }
+});

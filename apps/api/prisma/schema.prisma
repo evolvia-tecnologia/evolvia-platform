@@ -819,6 +819,7 @@ model EventRegistrationReservation {
   termsDocumentId      String?
   termsDocumentVersion Int?
   termsDocument        EventRegistrationTermsDocument? @relation(fields: [termsDocumentId, eventId, organizationId], references: [id, eventId, organizationId], onDelete: Restrict)
+  compactCredentialAlias String?                    @db.VarChar(32)
   protocol           String                        @unique @db.VarChar(32)
   idempotencyKeyHash String                        @db.Char(64)
   payloadHash        String                        @db.Char(64)
@@ -856,6 +857,7 @@ model EventRegistrationReservation {
   createdAt          DateTime                      @default(now())
   updatedAt          DateTime                      @updatedAt
 
+  @@unique([organizationId, eventId, compactCredentialAlias], map: "registration_compact_credential_scope_key")
   @@unique([eventId, idempotencyKeyHash])
   @@unique([eventId, identityHash])
   @@unique([id, eventId, organizationId])
