@@ -2,11 +2,13 @@ import { Body, Controller, Delete, Get, Param, Post, Req, UseGuards } from '@nes
 import { AuthGuard } from './auth.guard.ts';
 import { AcaoMaster, PlatformMasterGuard, PlatformSessionGuard } from './platform-master.guard.ts';
 import { PlatformMasterService } from './platform-master.service.ts';
-import { CatalogoDto, ConcederDto, ConcluirCerimoniaDto, RelatorioDeAuditoriaDto, RevisarConcessaoDto, RevogarDto, VisaoGeralDto } from './platform-master.dto.ts';
+import { AbrirInscricaoMasterDto, ConsumirInscricaoMasterDto, CatalogoDto, ConcederDto, ConcluirCerimoniaDto, RelatorioDeAuditoriaDto, RevisarConcessaoDto, RevogarDto, VisaoGeralDto } from './platform-master.dto.ts';
 import type { AuthenticatedRequest } from './auth.guard.ts';
+import type { IncomingMessage } from 'node:http';
+import { masterRateLimitOrigin } from './trusted-proxy-policy';
 import type { RequisicaoMaster } from './platform-master.guard.ts';
 
-type Requisicao = AuthenticatedRequest & RequisicaoMaster;
+type Requisicao = AuthenticatedRequest & RequisicaoMaster & Partial<Pick<IncomingMessage, 'socket'>> & { ip?: string };
 
 /**
  * Rotas da Área Master (#665).
@@ -52,6 +54,18 @@ export class PlatformMasterController {
   }
 
   // --------------------------------------------------------------- registro
+
+  @Post('enrollment/challenge')
+  @UseGuards(AuthGuard)
+  abrirInscricao(@Req() req: Requisicao, @Body() corpo: AbrirInscricaoMasterDto) {
+    return this.servico.abrirInscricao(req.user!.id, req.user!.email, corpo, masterRateLimitOrigin(req.ip, req.socket?.remoteAddress));
+  }
+
+  @Post('enrollment/credential')
+  @UseGuards(AuthGuard)
+  consumirInscricao(@Req() req: Requisicao, @Body() corpo: ConsumirInscricaoMasterDto) {
+    return this.servico.consumirInscricao(req.user!.id, corpo, masterRateLimitOrigin(req.ip, req.socket?.remoteAddress));
+  }
 
   @Post('credentials/challenge')
   @UseGuards(AuthGuard, PlatformSessionGuard)
