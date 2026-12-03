@@ -28,7 +28,7 @@ jobs:
                   assert url.scheme == "https" and url.hostname == host and res.status == 200
                   if path.endswith("/ready"):
                       data = json.load(res)
-                      assert data.get("service") == "evolvia-api" and data.get("status") == "ready" and data.get("database") == "ok"
+                      assert data.get("service") == "evolvia-api" and data.get("status") == "ready" and data.get("dependencies", {}).get("database") == "ok"
                   else:
                       assert res.headers.get_content_type() == "text/html"
                       page = Page()
