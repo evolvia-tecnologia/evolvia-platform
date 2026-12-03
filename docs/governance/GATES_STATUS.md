@@ -1,3 +1,16 @@
+
+## Homologação de 2 de dezembro e reconciliação de G6.8
+
+Escopo: reconciliação pontual de G6.7/G6.8 e publicação de 02/12, não auditoria integral do SHA publicado. Demais critérios herdados do snapshot histórico 99a041a1; indicadores recalculados sobre 93 critérios e 11 Gates. Entregas posteriores exigem reconciliação própria.
+
+Implementação **96,9%**; conclusão comprovada **73,0%**; **89/93** unidades integradas; **0/11 Gates encerrados**.
+
+A #754 publicou a comunicação em lote para inscrições confirmadas. G6.8 permanece parcial: o envio em lote a autores científicos é bloqueado até existir base legal e consentimento específicos; I/T/D/F integrais não são creditados. A jornada com destinatário autorizado aguarda aceite. O gateway publicou `469c0fecf4353a370fd73c58770e792eee2fc3fa` e confirmou HTTPS 200 e readiness da API e do PostgreSQL. [Publicação de G6.8](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/46268837171/job/141367575904) · [Publicação mais recente](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/46803100550/job/143197827613).
+
+| Gate | Nome | Implementação | Conclusão | Marcos |
+| --- | --- | --- | --- | --- |
+| 6 | Avaliação científica | 87,5% | 65,6% | 21/32 |
+
 ## Homologação — verificação de 26/11/2026
 
 O último deploy bem-sucedido da `develop` publicou `ab02d8d859f29061ff45ec0ebfc27f17aa0ffe3a` em 24/11 às 02h54 UTC. O job confirmou HTTPS 200, disponibilidade da API e do PostgreSQL e ocultação da versão do Nginx. [Log de publicação](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/45313903366/job/138180865264).
@@ -484,8 +497,8 @@ Cada critério recebe I/T/D/F binários (25% cada). Percentual do Gate = marcos/
 | G6.4 — Acompanhamento administrativo de atribuições | Integrado | ✓ | ✓ | ✓ | — | scientific-reviews GET management; scientific-reviews.tsx Próximo: Status sem agir em nome do avaliador |
 | G6.5 — Área e identidade segura do avaliador | Integrado | ✓ | ✓ | ✓ | — | #411; scientific-reviewer.service.ts Próximo: Ensaiar token próprio, revogação, expiração e isolamento de atribuição |
 | G6.6 — Notas, conflito declarado, parecer e envio pelo avaliador | Integrado | ✓ | ✓ | ✓ | — | #411; scientific-reviewer.service.ts Próximo: Ensaiar notas, conflito, parecer e versão atribuída em homologação |
-| G6.7 — Retomar/reabrir parecer e rubrica versionada | Pendente | — | — | — | — | operação fatia 11 Próximo: Não zerar banca e auditar revisões |
-| G6.8 — Avisos, distribuição assistida e operação em lote | Entrega parcial publicada | — | — | — | — | operação fatia 11/benchmark; #551/8bea955c integrado/publicado: distribuição assistida com cargas persistidas e locks, CI40466676636/89PG. Refinamento parcial não conclui o critério. Próximo: Gemini deve provar comunicação em lote com filtro, destinatário autorizado e prevenção de duplicatas. A distribuição assistida da #551 já está contabilizada como entrega parcial. |
+| G6.7 — Retomar/reabrir parecer e rubrica versionada | Integrado, testado e publicado | ✓ | ✓ | ✓ | — | #517; CI 38114993838; publicação 38115506278/job 114401032327. Gate público Nginx/alias falhou posteriormente; aceite autenticado pendente. Próximo: ensaiar comissão e dois avaliadores de organizações/eventos distintos, acessibilidade e retomada de trabalho decidido. |
+| G6.8 — Avisos, distribuição assistida e operação em lote | Entrega parcial publicada | — | — | — | — | #551: distribuição assistida integrada em 8bea955c, publicação 40473034582/job 122089115530; #754 integrada em 3218a395, CI/publicação 46268837171/job 141367575904. Falta suporte seguro a públicos científicos de autores com base legal e consentimento específicos, testes e aceite. |
 
 ## Gate 7 — Decisão científica
 

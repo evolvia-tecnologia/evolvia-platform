@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "baseline": "Gates v1 — 93 unidades e pesos preservados; reconciliação do Git em 08/10/2026",
-  "sourceSha": "99a041a128ac6d8d3cd35c908d5e6e5bf01b1204",
-  "ciRun": 45259500761,
-  "deployJob": 138127736334,
+  "sourceSha": "469c0fecf4353a370fd73c58770e792eee2fc3fa",
+  "ciRun": 46803100550,
+  "deployJob": 143197827613,
   "gateStatus": "0/11 encerrados; sem Go de produção",
   "publicAcceptance": {
     "passed": 1,
@@ -760,10 +760,9 @@
           "ci": false,
           "deployed": false,
           "accepted": false,
-          "evidence": "operação fatia 11/benchmark; #551/8bea955c integrado/publicado: distribuição assistida com cargas persistidas e locks, CI40466676636/89PG. Refinamento parcial não conclui o critério.",
-          "next": "Gemini deve provar comunicação em lote com filtro, destinatário autorizado e prevenção de duplicatas. A distribuição assistida da #551 já está contabilizada como entrega parcial.",
-          "implementationState": "Entrega parcial publicada",
-          "ciSourceSha": null
+          "evidence": "#551: distribuição assistida e operação de avaliação integradas em 8bea955c7a4645370e2fcf90a74171cd67b7fbb2; publicação run 40473034582/job 122089115530, conforme registro histórico da matriz. #754 integrada em 3218a395. CI e publicação 46268837171, job de homologação 141367575904. Escopo parcial: prévia de autores disponível, mas snapshot consentOnly rejeita públicos científicos (event-communication-audience.service.ts); não há crédito integral I/T/D.",
+          "next": "Concluir base legal e consentimento específico para autores, isolamento e testes de lote; comprovar publicação e recebimento autorizado.",
+          "implementationState": "Entrega parcial publicada"
         }
       ],
       "points": 21,
@@ -1331,20 +1330,20 @@
   ],
   "globalPercent": 72.97077922077922,
   "globalImplementationPercent": 96.9155844155844,
-  "ciSourceSha": "99a041a128ac6d8d3cd35c908d5e6e5bf01b1204",
-  "sourceTreeSha": "8d2aae821012c2eb1c9985a5730049b26a840dfe",
-  "auditedAtUtc": "2026-11-24T00:43:17Z",
+  "ciSourceSha": "469c0fecf4353a370fd73c58770e792eee2fc3fa",
+  "sourceTreeSha": "029dbb69a28a53f4ac9497b1460afb58b462cf5f",
+  "auditedAtUtc": "2026-12-03T10:00:19.523Z",
   "deploymentOfCurrentSourceConfirmed": true,
-  "deployRun": 45259500761,
+  "deployRun": 46803100550,
   "previousSnapshot": {
-    "sourceSha": "393ab9930d205dcb592cbf283b55c3fd1d2d86e3",
-    "ciRun": 45105953160,
-    "deployJob": null,
-    "globalPercent": 72.30790043290044
+    "sourceSha": "99a041a128ac6d8d3cd35c908d5e6e5bf01b1204",
+    "ciRun": 45259500761,
+    "globalPercent": 72.97077922077922,
+    "path": "docs/governance/history/GATES_STATUS_pre_G68_2026-12-03.json"
   },
   "integratedCriteria": 89,
   "criteriaCount": 93,
-  "methodNote": "Reconciliação de 19/11 validada novamente após a integração #680 em 20/11. G2.10 (#471) e G10.10 (#642) sustentam I/T/D. #680 melhora UX e declara que não conclui G2.11; #694 somente simulação (moneyReturned:false). Não dar novo crédito a G2.11/G2.13/G2.14/G5.8/G6.8 nem a refinamentos de critérios existentes; para G7.4 vale a reconciliação pontual comprovada após #518. Revisão do HEAD develop e evidências não equivale a homologação/Go de produção.\nReconciliação pontual após merge #518: G7.4 recebeu SOMENTE I e T por código integrado + CI PostgreSQL/ARM64. D=0/F=0 porque gate público #108 falhou após publicação e não há jornada autenticada/aceite do autor. Evidências PR #518 e workflows 44958147485 / 45086466534. 0/11 Gates encerrados; sem Go.\nReconciliação de 23/11 após merge da #708: a restrição histórica de NÃO creditar G5.8 foi superada exclusivamente para I/T. O serviço de avisos científicos e claim durável PostgreSQL de #610/#708 passaram no CI 45105953160; D/F continuam sem evidência de entrega real ou aceite. Permanecem sem crédito adicional G2.11, G2.13, G2.14, G6.8. Histórico acima mantido.\nReconciliação de 27/11: publicação histórica de G5.8 e G7.4 confirmada na tentativa 2 de 45259500761. Os dois critérios receberam D e seguem com aceite funcional pendente. O registro lastConfirmedDeployment preserva a publicação posterior de ab02d8d8.",
+  "methodNote": "Reconciliação de 19/11 validada novamente após a integração #680 em 20/11. G2.10 (#471) e G10.10 (#642) sustentam I/T/D. #680 melhora UX e declara que não conclui G2.11; #694 somente simulação (moneyReturned:false). Não dar novo crédito a G2.11/G2.13/G2.14/G5.8/G6.8 nem a refinamentos de critérios existentes; para G7.4 vale a reconciliação pontual comprovada após #518. Revisão do HEAD develop e evidências não equivale a homologação/Go de produção.\nReconciliação pontual após merge #518: G7.4 recebeu SOMENTE I e T por código integrado + CI PostgreSQL/ARM64. D=0/F=0 porque gate público #108 falhou após publicação e não há jornada autenticada/aceite do autor. Evidências PR #518 e workflows 44958147485 / 45086466534. 0/11 Gates encerrados; sem Go.\nReconciliação de 23/11 após merge da #708: a restrição histórica de NÃO creditar G5.8 foi superada exclusivamente para I/T. O serviço de avisos científicos e claim durável PostgreSQL de #610/#708 passaram no CI 45105953160; D/F continuam sem evidência de entrega real ou aceite. Permanecem sem crédito adicional G2.11, G2.13, G2.14, G6.8. Histórico acima mantido.\nReconciliação de 27/11: publicação histórica de G5.8 e G7.4 confirmada na tentativa 2 de 45259500761. Os dois critérios receberam D e seguem com aceite funcional pendente. O registro lastConfirmedDeployment preserva a publicação posterior de ab02d8d8.\nReconciliação G6.8 baseada na publicação da #754. Aceite humano pendente.\nCorreção da reconciliação G6.8: a #754 é entrega parcial publicada; I/T/D/F integrais permanecem falsos enquanto públicos científicos de autores não puderem ser enviados sob base legal e consentimento específicos. G6.7 mantém I/T/D e aceite pendente.\nEscopo da auditoria de 03/12: reconciliação pontual de G6.7/G6.8 e registro da publicação de 02/12, não auditoria integral do sourceSha 469c0fec. Os demais critérios e seus marcos são herdados do snapshot histórico previousSnapshot (sourceSha 99a041a128ac6d8d3cd35c908d5e6e5bf01b1204), com as evidências individuais preservadas. Os percentuais foram recalculados sobre esse conjunto de 93 critérios e 11 Gates, sem crédito integral adicional. Entregas posteriores ainda exigem reconciliação própria; a publicação permanece separada em lastConfirmedDeployment.",
   "lastCrossCheck": {
     "localDate": "2026-11-23",
     "developSha": "99a041a128ac6d8d3cd35c908d5e6e5bf01b1204",
@@ -2029,13 +2028,13 @@
     }
   ],
   "lastConfirmedDeployment": {
-    "sourceSha": "ab02d8d859f29061ff45ec0ebfc27f17aa0ffe3a",
-    "run": 45313903366,
-    "job": 138180865264,
-    "commitAtUtc": "2026-11-24T02:54:13Z",
-    "readinessAtUtc": "2026-11-24T02:54:14Z",
+    "sourceSha": "469c0fecf4353a370fd73c58770e792eee2fc3fa",
+    "run": 46803100550,
+    "job": 143197827613,
+    "commitAtUtc": "2026-12-02T03:42:02Z",
+    "readinessAtUtc": "2026-12-02T03:42:03Z",
     "httpsStatus": 200,
     "publicGatePassed": true,
-    "note": "O job registrou o commit publicado, HTTPS 200, API/PostgreSQL prontos e ocultação da versão do Nginx. Em 26/11 a rota pública de readiness respondeu com banco ok e versão 0.2.0-alpha.3. A resposta pública não identifica o commit em execução. Aceite autenticado por perfil pendente."
+    "note": "O gateway registrou o SHA, HTTPS 200 e readiness da API e do PostgreSQL. Identificação independente das imagens ativas e jornadas autenticadas pendentes."
   }
 }
