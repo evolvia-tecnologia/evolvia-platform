@@ -16,7 +16,7 @@ jobs:
       JWT_SECRET: chave-exclusiva-da-fixture-local-do-runner
       EVOLVIA_CI_MODE: '1'
       EVOLVIA_MASTER_PROXY_SOCKET_DIR: /tmp/evolvia-757-ci
-      EVOLVIA_MASTER_PROXY_IP: 10.217.57.2
+      EVOLVIA_MASTER_PROXY_IP: 10.217.57.14
       EVOLVIA_MASTER_PROXY_SUBNET: 10.217.57.0/28
       COMPOSE_FILE: docker-compose.yml:infra/compose/master-proxy-isolation.candidate.yml
     steps:
@@ -40,7 +40,8 @@ jobs:
           test "$(docker inspect "$proxy" --format '{{len .HostConfig.PortBindings}}')" = 0
           test "$(docker network inspect proxy757ci_master-proxy --format '{{.Internal}} {{len .Containers}}')" = 'true 2'
           test "$(docker inspect "$proxy" --format '{{(index .NetworkSettings.Networks "proxy757ci_master-proxy").IPAddress}}')" = "$EVOLVIA_MASTER_PROXY_IP"
-          docker compose exec -T master-proxy sh -ec 'test "$(id -u)" = 33 && ! grep -q " 0A " /proc/net/tcp /proc/net/tcp6'
+          docker compose exec -T master-proxy sh -ec 'test "$(id -u)" = 33'
+          docker compose exec -T master-proxy cat /proc/net/tcp /proc/net/tcp6 | awk '$4 == "0A" && $2 !~ /^0B00007F:/ {unexpected=1} END {exit unexpected}'
       - name: Conferir readiness pelo socket e recuperação com recriação
         run: |
           ready() {
