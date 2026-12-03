@@ -1,0 +1,37 @@
+name: Verificar jornadas públicas na homologação
+on:
+  push:
+    branches: [work/smoke-homolog-publico-20261203]
+permissions: {}
+jobs:
+  publico:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Verificar HTML público, pontos de entrada e readiness
+        shell: python
+        run: |
+          from urllib.request import urlopen
+          from urllib.parse import urlsplit
+          from html.parser import HTMLParser
+          import json
+          class Page(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.tags = set()
+              def handle_starttag(self, tag, attrs):
+                  self.tags.add(tag)
+          host = "homologacao.evolviatecnologia.com"
+          for path in ["/", "/eventos", "/login", "/participante", "/api/health/ready"]:
+              with urlopen("https://" + host + path, timeout=12) as res:
+                  url = urlsplit(res.url)
+                  assert url.scheme == "https" and url.hostname == host and res.status == 200
+                  if path.endswith("/ready"):
+                      data = json.load(res)
+                      assert data.get("service") == "evolvia-api" and data.get("status") == "ready" and data.get("database") == "ok"
+                  else:
+                      assert res.headers.get_content_type() == "text/html"
+                      page = Page()
+                      page.feed(res.read().decode("utf-8"))
+                      assert {"html", "body"}.issubset(page.tags)
+                  print(path, res.status, url.path)
