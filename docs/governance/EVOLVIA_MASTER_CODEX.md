@@ -1,3 +1,10 @@
+
+## Homologação de 2 de dezembro e reconciliação de G6.8
+
+Implementação **98,1%**; conclusão comprovada **73,8%**; **90/93** unidades integradas; **0/11 Gates encerrados**.
+
+A #754 publicou a comunicação em lote. A jornada com destinatário autorizado aguarda aceite. O gateway publicou `469c0fecf4353a370fd73c58770e792eee2fc3fa` e confirmou HTTPS 200 e readiness da API e do PostgreSQL. [Publicação de G6.8](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/46268837171/job/141367575904) · [Publicação mais recente](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/46803100550/job/143197827613).
+
 ## Revisão técnica e acessos — 27/11/2026
 
 O fundador autorizou o Copilot Business como revisor técnico automatizado, com teto adicional de US$ 10. Antes de solicitar uma rodada, conferir revisão existente, autor, SHA e escopo. Uma revisão válida no mesmo SHA pode ser reutilizada. Após mudança, concentrar a revisão no diff e nas dependências atingidas; validar os checks exigidos no HEAD candidato. Evitar nova solicitação paga até confirmar saldo e necessidade. O proprietário controla o faturamento e o limite no GitHub. Gemini e Claude cobrem áreas independentes de sua autoria. O Work registra as evidências e integra conforme a política vigente. Aprovação do bot, independência humana e aceite funcional são registrados separadamente. [Decisão #717](https://github.com/evolvia-tecnologia/evolvia-platform/issues/717#issuecomment-7204277421).
