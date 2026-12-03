@@ -135,3 +135,23 @@ test('símbolo curto não cresce indefinidamente na prévia de etiqueta baixa e 
   assert.ok(layout.barcodeModuleWidthMm >= 0.25);
   assert.ok(layout.barcodeQuietZoneMm >= 2.5);
 });
+
+test('alias numérico real do backend cabe no padrão 80x30 com QR e zonas silenciosas', async () => {
+  const { compactCredentialAlias } = await import(moduleUrl(compile('../../api/src/compact-credential-policy.ts')));
+  const secret = 'test-secret-with-at-least-32-characters';
+  const reservation = 'clx2z4q6m8n0p1r3t5v7x9bc';
+  const barcode = compactCredentialAlias('event-label-741', 'org-label-741', reservation, secret);
+  const qr = issueCheckInCode('event-label-741', reservation, secret);
+  const layout = credentialLabelLayout({
+    eventName: 'EXPO', name: 'ANA SILVA', company: 'ACME', category: null, lines: [],
+    protocol: 'TEST', qr, barcode, codeMode: 'BOTH', widthMm: 80, heightMm: 30,
+  });
+  assert.equal(barcode.length, 32);
+  assert.equal(layout.barcodeSymbolModules, 231);
+  assert.equal(layout.bothCodes, true);
+  assert.equal(layout.barcodeFitsOptically, true);
+  assert.ok(layout.barcodeModuleWidthMm >= 0.25);
+  assert.ok(layout.barcodeQuietZoneMm >= 2.5);
+  assert.ok(layout.qrSize >= 12);
+  assert.equal(layout.fitWarning, false);
+});
