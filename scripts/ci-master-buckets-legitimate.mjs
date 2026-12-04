@@ -75,5 +75,5 @@ const actual = JSON.parse(sql(`
     'windows', count(DISTINCT "windowStartedAt")
   ) FROM "PasswordRecoveryRateLimitBucket";
 `));
-assert.deepEqual(actual, { origins: 2, originHits: [1, 1], identities: 1, identityHits: [2], windows: 1 });
-console.log('MASTER_BUCKETS origins=2 hits=1,1 identities=1 hits=2 windows=1');
+assert.deepEqual(actual, { origins: 1, originHits: [2], identities: 1, identityHits: [2], windows: 1 });
+console.log('MASTER_BUCKETS_NO_TRUST origins=1 hits=2 identities=1 hits=2 windows=1');

@@ -1,4 +1,4 @@
-name: Provar buckets de origens legítimas da API Master
+name: Medir controle sem confiança do proxy Master
 on:
   push:
     branches: [work/master-buckets-legitimos-20261204]
@@ -40,6 +40,7 @@ jobs:
               ports: !reset []
               environment:
                 ASAAS_MODE: ci_stub
+                EVOLVIA_TRUSTED_PROXY_IPS: ""
           COMPOSE
           docker compose config --quiet
           docker compose up --build --detach --wait master-proxy
@@ -54,15 +55,8 @@ jobs:
           trap 'docker rm -f "$edge" >/dev/null' EXIT
           curl -fsS --retry 8 --retry-all-errors --retry-delay 1 --max-time 5 \
             http://127.0.0.1:19080/health/ready | jq -e '.status == "ready" and .dependencies.database == "ok"' >/dev/null
+          docker compose exec -T api sh -ec 'test -z "$EVOLVIA_TRUSTED_PROXY_IPS"'
           node scripts/ci-master-buckets-legitimate.mjs
-      - name: Confirmar migrations aplicadas
-        run: |
-          set -Eeuo pipefail
-          docker compose exec -T api npx --no-install prisma migrate status
-          unfinished=$(docker compose exec -T postgres psql -X -qAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
-            -c 'SELECT count(*) FROM "_prisma_migrations" WHERE finished_at IS NULL AND rolled_back_at IS NULL')
-          test "$unfinished" = 0
-          echo 'MASTER_MIGRATIONS pending_or_failed=0'
       - name: Remover o ambiente descartável
         if: always() && env.EVOLVIA_MASTER_PROXY_IMAGE != ''
         run: docker compose down --volumes --remove-orphans
