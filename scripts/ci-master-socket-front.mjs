@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs';
 
 const [socketPath, pidfile] = process.argv.slice(2);
 const tracked = new Set([
+  '/platform/master/enrollment/challenge',
   '/platform/master/enrollment/credential',
   '/platform/master/sessions',
   '/platform/master/overview',

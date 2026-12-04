@@ -17,7 +17,7 @@ jobs:
       EVOLVIA_CI_MODE: '1'
       EVOLVIA_AMBIENTE: ci
       ASAAS_MODE: ci_stub
-      EVOLVIA_PUBLIC_BASE_URL: http://localhost:3000
+      EVOLVIA_PUBLIC_BASE_URL: http://127.0.0.1:3000
       PLATFORM_MASTER_ORIGIN: http://localhost:3000
       PLATFORM_MASTER_RP_ID: localhost
       WEB_HOST_PORT: '3001'
@@ -70,7 +70,8 @@ jobs:
           install -m 0644 scripts/ci-master-socket-front.mjs "$script"
           log=$(mktemp)
           pidfile=$(mktemp)
-          sudo chown www-data "$pidfile"
+          sudo chgrp www-data "$pidfile"
+          chmod 660 "$pidfile"
           cleanup() {
             if [[ -s "$pidfile" ]]; then sudo kill "$(cat "$pidfile")" 2>/dev/null || true; fi
             rm -f "$script" "$log" "$pidfile" scripts/.ci-master-e7.mjs
@@ -85,7 +86,17 @@ jobs:
           assert source.count(original) == 1
           Path('scripts/.ci-master-e7.mjs').write_text(source.replace(original, "'http://127.0.0.1:3000/api' + path"))
           PY
-          node scripts/.ci-master-e7.mjs
+          if ! node scripts/.ci-master-e7.mjs; then
+            grep -E '^POST /platform/master/[a-z/]+ [0-9]{3}
+          grep -Fx 'POST /platform/master/enrollment/credential 201' "$log"
+          grep -Fx 'POST /platform/master/sessions 201' "$log"
+          grep -Ex '^POST /platform/master/overview (200|201)$' "$log"
+      - name: Remover ambiente descartável
+        if: always()
+        run: docker compose --env-file .env.ci down --volumes --remove-orphans
+ "$log" || true
+            exit 1
+          fi
           grep -Fx 'POST /platform/master/enrollment/credential 201' "$log"
           grep -Fx 'POST /platform/master/sessions 201' "$log"
           grep -Ex '^POST /platform/master/overview (200|201)$' "$log"
