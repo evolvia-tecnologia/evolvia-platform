@@ -72,6 +72,8 @@ function fixture(denied = false, capabilities = [], profile = 'SCIENTIFIC_EVENT'
     eventRegistrationReservation: { findMany: scoped('reservations', [record({ id: 'r-a' })]) },
     scientificSubmission: { groupBy: scoped('scientific', [{ status: 'ACCEPTED', _count: { _all: 1 } }]) },
     scientificProgramActivity: { count: scoped('activities', 1) },
+    $queryRaw: async () => [{ issued: 0, confirmed: 0 }],
+    sandboxRefundOperation: { aggregate: async () => ({ _sum: { amountCents: null } }) },
     eventPublicPageView: { findMany: scoped('views', [{ day: '2026-10-10', count: 3 }]) },
   };
   const event = { id: 'event-a', organizationId: 'org-a', name: 'Congresso A', profileCode: profile, status: 'FINISHED', startDate: new Date('2026-10-10T12:00:00Z'), endDate: null, timeZone: 'America/Sao_Paulo', registrationMode: 'FREE' };
