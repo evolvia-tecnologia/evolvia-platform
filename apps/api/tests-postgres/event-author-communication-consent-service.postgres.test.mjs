@@ -343,9 +343,11 @@ test('MANAGER também registra: o papel exigido é o mesmo dos vizinhos de comun
   const saida = await f.service.grant(f.owner.id, f.event.id, { personId: f.autoraUm.id, purpose: FIM, manifestedAt: ontem() });
   assert.equal(saida.jaAplicado, false);
   const fraco = await montar(t, { role: 'VIEWER' });
+  // Resposta UNIFICADA: papel insuficiente responde igual a evento
+  // inexistente, para o erro não virar oráculo de existência.
   await assert.rejects(
     () => fraco.service.grant(fraco.owner.id, fraco.event.id, { personId: fraco.autoraUm.id, purpose: FIM, manifestedAt: ontem() }),
-    /Organização não encontrada|Evento não encontrado/,
+    /Evento não encontrado/,
   );
   assert.equal(await razao.count({ where: { organizationId: fraco.org.id } }), 0);
 });

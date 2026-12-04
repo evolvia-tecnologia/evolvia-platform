@@ -91,7 +91,25 @@ export class EventAuthorCommunicationConsentService {
   private async scope(userId: string, eventId: string) {
     const event = await this.prisma.event.findUnique({ where: { id: eventId }, select: { id: true, organizationId: true } });
     if (!event?.organizationId) throw new NotFoundException('Evento não encontrado.');
-    await this.authorization.requireRole(userId, event.organizationId, EVENT_EDITOR_ROLES);
+    try {
+      await this.authorization.requireRole(userId, event.organizationId, EVENT_EDITOR_ROLES);
+    } catch (erro) {
+      // EVENTO INEXISTENTE E FALTA DE PAPEL RESPONDEM IGUAL, de propósito.
+      //
+      // `requireRole` recusa com "Organização não encontrada.", e eu afirmava
+      // no cabeçalho que as duas respostas eram indistinguíveis — não eram.
+      // Dois textos diferentes transformam o erro em oráculo: quem recebe
+      // "Organização não encontrada." aprende que o evento EXISTE e que o
+      // problema é permissão, o que é exatamente o que um identificador
+      // sondado não deve revelar. Encontrado ao escrever a prova de escopo em
+      // PostgreSQL, que esperava a resposta unificada que o comentário
+      // prometia.
+      //
+      // Só a recusa de autorização é reescrita: erro de banco continua subindo
+      // como erro de banco, para não virar 404 silencioso.
+      if (erro instanceof NotFoundException) throw new NotFoundException('Evento não encontrado.');
+      throw erro;
+    }
     return { eventId: event.id, organizationId: event.organizationId };
   }
 
@@ -275,10 +293,35 @@ export class EventAuthorCommunicationConsentService {
     if (linhas.length > LIMITE_LISTAGEM) {
       throw new ConflictException('Esta listagem suporta até ' + LIMITE_LISTAGEM + ' consentimentos. Nenhuma lista parcial foi gerada.');
     }
+    // NOME, e nunca e-mail. O operador precisa identificar o titular para
+    // decidir; a lista de contatos é outra coisa, e a prévia de público já
+    // existe com proteção própria. Expor endereço aqui seria ampliar
+    // exposição sem necessidade.
+    const nomes = new Map<string, string>();
+    if (linhas.length > 0) {
+      const pessoas = await this.prisma.scientificPerson.findMany({
+        where: { ...escopo, id: { in: linhas.map(linha => linha.personId) } },
+        select: { id: true, name: true },
+      });
+      for (const pessoa of pessoas) nomes.set(pessoa.id, pessoa.name);
+    }
+    // Candidatos: quem TEM autoria neste evento. É de onde a seleção de
+    // destinatários parte, então é a mesma população que a tela precisa
+    // mostrar — inclusive para expor quem NÃO autorizou, que é a informação
+    // que uma lista só de autorizados esconde.
+    const autores = await this.prisma.scientificPerson.findMany({
+      where: { ...escopo, submissionAuthors: { some: {} } },
+      select: { id: true, name: true },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      take: LIMITE_LISTAGEM + 1,
+    });
+    if (autores.length > LIMITE_LISTAGEM) {
+      throw new ConflictException('Este evento tem mais de ' + LIMITE_LISTAGEM + ' autores. Nenhuma lista parcial foi gerada.');
+    }
     const consentimentos = linhas.map(linha => {
       const decisao = decideCommunicationConsent(linha, { ...escopo, personId: linha.personId }, purpose, agora);
       return {
-        personId: linha.personId, source: linha.source,
+        personId: linha.personId, name: nomes.get(linha.personId) ?? null, source: linha.source,
         grantedAt: linha.grantedAt, revokedAt: linha.revokedAt, expiresAt: linha.expiresAt,
         grantedByUserId: linha.grantedByUserId, revokedByUserId: linha.revokedByUserId,
         atualizadoEm: linha.updatedAt,
@@ -290,6 +333,7 @@ export class EventAuthorCommunicationConsentService {
       total: consentimentos.length,
       autorizados: consentimentos.filter(c => c.permitido).length,
       consentimentos,
+      autores: autores.map(autor => ({ personId: autor.id, name: autor.name })),
     };
   }
 
