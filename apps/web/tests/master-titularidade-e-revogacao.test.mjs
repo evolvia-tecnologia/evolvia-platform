@@ -7,7 +7,18 @@
  * `montarSql`, mas prova duas delas pela PRESENCA DA FRASE, nao pela logica.
  * Medido por mutacao comportamental em 03/12 sobre o HEAD 8417498d da #740,
  * com md5 conferido antes de cada mutante e restauracao conferida depois.
- * Dois mutantes ficaram VERDES nos 119 testes puros:
+ * Dois mutantes ficaram VERDES nos 92 testes das tres suites puras de
+ * politica Master — provisionar, recuperar e revogar — que e exatamente o
+ * conjunto que o arnes de mutacao executou.
+ *
+ * CORRECAO: a primeira versao deste cabecalho, e os commits 9aa1019d e
+ * bf082f97, dizem "119 testes puros". O numero estava errado. 119 era a
+ * contagem de uma invocacao MAIOR, que incluia proxy-de-borda.test.mjs e o
+ * arquivo que depende de @nestjs e falha sem node_modules. Os mutantes
+ * rodaram contra 92. Recontado com `node --test` nos tres arquivos, nao
+ * estimado. A conclusao nao muda — M3 e M7 sobreviveram as suites que
+ * cobrem esses modulos — mas numero publicado errado se corrige, nao se
+ * explica.
  *
  *   M3  `IF ident_id <> ${texto(identidade)}` -> `IF ident_id = ...`
  *       A guarda que o proprio comentario do codigo chama de "e esta guarda
@@ -24,11 +35,14 @@
  *       porque a tabela nao tem revokedAt; a trilha abaixo guarda quantos
  *       eram." Com o mutante, a destruicao acontece e a trilha registra zero.
  *
- * Nenhuma suite de `tests-postgres` cobre os dois casos: `sqlDeAbertura` sempre
- * passa `titular.identityId` (a identidade CERTA) e sempre `finalidade:
- * 'BOOTSTRAP'`, entao o ramo RECOVERY nunca e executado contra o PostgreSQL e
- * a identidade divergente nunca e apresentada. Conferido por leitura dos cinco
- * arquivos de `apps/api/tests-postgres/`, nao por busca vazia.
+ * Nenhuma suite de `tests-postgres` cobre os dois casos, e a razao e
+ * estrutural, nao so empirica: `scripts/recuperar-acesso-master.policy.mjs`
+ * NAO existe na develop (conferido no listado de `scripts/` em c57aa1e0),
+ * entao nenhuma suite ja integrada pode importa-lo. Das cinco suites que a
+ * #740 acrescenta, so `platform-master-enrollment-abertura.postgres.test.mjs`
+ * o importa — e ela passa sempre `titular.identityId`, a identidade CERTA, e
+ * sempre `finalidade: 'BOOTSTRAP'`. Logo o ramo RECOVERY nunca e executado
+ * contra o PostgreSQL e a identidade divergente nunca e apresentada.
  *
  * O QUE ESTE ARQUIVO NAO E
  * ------------------------
