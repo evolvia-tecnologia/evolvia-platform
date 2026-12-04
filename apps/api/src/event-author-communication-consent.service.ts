@@ -53,6 +53,7 @@
  * regra de negar por omissão, quem não consentiu já não recebe nada.
  */
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { AuthorizationService } from './authorization.service';
 import { EVENT_EDITOR_ROLES } from './membership-policy';
 import { PrismaService } from './prisma.service';
@@ -68,6 +69,20 @@ import {
 
 const LIMITE_LISTAGEM = 5000;
 const LIMITE_HISTORICO = 1000;
+
+/**
+ * Procedencia DESTE fluxo, fixada no servidor.
+ *
+ * Achado `r4795332944`: aceitar `source` no corpo deixava a rota de operador
+ * gravar `AUTHOR_PORTAL`, isto e, registrar uma acao como se tivesse partido do
+ * proprio titular. A procedencia e o que torna o consentimento auditavel, e
+ * procedencia que o cliente escolhe nao audita nada.
+ *
+ * `AUTHOR_PORTAL` fica reservada a jornada autenticada do titular e `IMPORT` a
+ * um fluxo de importacao; nenhuma das duas existe ainda, entao hoje a unica
+ * procedencia alcancavel pela API e esta.
+ */
+const PROCEDENCIA_DO_OPERADOR = 'OPERATOR';
 
 @Injectable()
 export class EventAuthorCommunicationConsentService {
@@ -94,56 +109,130 @@ export class EventAuthorCommunicationConsentService {
     return pessoa.id;
   }
 
-  /** Concede ou RECONCEDE. Reconcessão é uma entrada nova na razão, não um apagamento. */
+  /**
+   * Trava serializadora por titular e finalidade.
+   *
+   * Achado `r4795333034`: `grant` e `revoke` concorrentes podiam intercalar, e
+   * uma concessao confirmada DEPOIS de uma revogacao de instante posterior
+   * deixava a projecao autorizando o que a razao nega. Sem a trava, conferir o
+   * instante mais recente nao resolve: em READ COMMITTED os dois leriam o
+   * mesmo maximo e os dois passariam, e a ordem passaria a ser decidida pela
+   * ordem de commit, nao pelo instante.
+   *
+   * `pg_advisory_xact_lock` e liberada no fim da transacao, sempre, inclusive
+   * em rollback. Colisao de `hashtext` apenas faz duas chaves diferentes
+   * compartilharem a trava: custa contencao, nunca correcao.
+   */
+  private async travar(tx: Prisma.TransactionClient, chave: { organizationId: string; eventId: string; personId: string; purpose: string }) {
+    const texto = [chave.organizationId, chave.eventId, chave.personId, chave.purpose].join('\u0000');
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${texto}))`;
+  }
+
+  private async ultimaAcao(tx: Prisma.TransactionClient, chave: { organizationId: string; eventId: string; personId: string; purpose: string }) {
+    return tx.eventAuthorCommunicationConsentEvent.findFirst({
+      where: chave, orderBy: [{ occurredAt: 'desc' }], select: { occurredAt: true, kind: true },
+    });
+  }
+
+  /**
+   * Concede ou RECONCEDE. Reconcessão é uma entrada nova na razão, não um
+   * apagamento.
+   *
+   * A regra que sustenta tudo: **uma concessão só pode ser o ato
+   * cronologicamente mais recente**. Se a razão já tem ação igual ou posterior
+   * ao instante da manifestação, o pedido é recusado (409) em vez de
+   * sobrescrever. É isso que impede, de uma vez:
+   *
+   * - **repetição de pedido** (`r4795332996`) — o POST repetido carrega o
+   *   instante ORIGINAL da manifestação, anterior à revogação que houve no
+   *   meio, e portanto não ressuscita consentimento nenhum;
+   * - **corrida com revogação** (`r4795333034`) — sob a trava, a revogação já
+   *   gravada é vista, e a concessão atrasada não confirma.
+   *
+   * Repetição EXATA e sem nada depois é idempotente de verdade: devolve o
+   * estado atual com `jaAplicado`, sem escrever. A chave natural é a própria
+   * razão — titular, finalidade, tipo, instante, procedência e validade —, e
+   * por isso não precisa de chave de idempotência guardada à parte.
+   */
   async grant(userId: string, eventId: string, raw: unknown) {
     const escopo = await this.scope(userId, eventId);
     const agora = new Date();
     let pedido;
-    try { pedido = consentGrantRequest(raw, agora); } catch (error) { throw new BadRequestException((error as Error).message); }
+    try { pedido = consentGrantRequest(raw, agora, PROCEDENCIA_DO_OPERADOR); } catch (error) { throw new BadRequestException((error as Error).message); }
     await this.titular(escopo, pedido.personId);
     const chave = { ...escopo, personId: pedido.personId, purpose: pedido.purpose };
-    const gravado = await this.prisma.$transaction(async (tx) => {
+    const manifestado = pedido.manifestedAt;
+    const saida = await this.prisma.$transaction(async (tx) => {
+      await this.travar(tx, chave);
+      const equivalente = await tx.eventAuthorCommunicationConsentEvent.findFirst({
+        where: { ...chave, kind: 'GRANTED', occurredAt: manifestado, source: pedido.source, expiresAt: pedido.expiresAt },
+        select: { id: true },
+      });
+      const ultima = await this.ultimaAcao(tx, chave);
+      if (ultima !== null && ultima.occurredAt.getTime() > manifestado.getTime()) {
+        throw new ConflictException('Há ação mais recente registrada para este titular. Nada foi alterado.');
+      }
+      if (ultima !== null && ultima.occurredAt.getTime() === manifestado.getTime()) {
+        const atual = await tx.eventAuthorCommunicationConsent.findUnique({
+          where: { organizationId_eventId_personId_purpose: chave },
+          select: { grantedAt: true, revokedAt: true, expiresAt: true, source: true },
+        });
+        // Repetição exata do mesmo comando: devolve o que já vale, sem escrever.
+        if (equivalente !== null && atual !== null) return { projecao: atual, jaAplicado: true };
+        throw new ConflictException('Há ação registrada neste mesmo instante para este titular. Nada foi alterado.');
+      }
       const projecao = await tx.eventAuthorCommunicationConsent.upsert({
         where: { organizationId_eventId_personId_purpose: chave },
         create: {
-          ...chave, grantedAt: agora, revokedAt: null, expiresAt: pedido.expiresAt,
+          ...chave, grantedAt: manifestado, revokedAt: null, expiresAt: pedido.expiresAt,
           source: pedido.source, grantedByUserId: userId,
         },
         // `revokedByUserId: null` junto de `revokedAt: null`: deixar o revogador
         // anterior numa linha que voltou a valer seria registro mentiroso.
         update: {
-          grantedAt: agora, revokedAt: null, revokedByUserId: null, expiresAt: pedido.expiresAt,
+          grantedAt: manifestado, revokedAt: null, revokedByUserId: null, expiresAt: pedido.expiresAt,
           source: pedido.source, grantedByUserId: userId,
         },
         select: { grantedAt: true, revokedAt: true, expiresAt: true, source: true },
       });
       await tx.eventAuthorCommunicationConsentEvent.create({
         data: {
-          ...chave, kind: 'GRANTED', source: pedido.source, occurredAt: agora,
+          ...chave, kind: 'GRANTED', source: pedido.source, occurredAt: manifestado,
           expiresAt: pedido.expiresAt, actorUserId: userId, reason: pedido.reason,
         },
       });
-      return projecao;
+      return { projecao, jaAplicado: false };
     });
     return {
       eventId: escopo.eventId, personId: pedido.personId, purpose: pedido.purpose,
-      grantedAt: gravado.grantedAt, revokedAt: gravado.revokedAt,
-      expiresAt: gravado.expiresAt, source: gravado.source,
+      grantedAt: saida.projecao.grantedAt, revokedAt: saida.projecao.revokedAt,
+      expiresAt: saida.projecao.expiresAt, source: saida.projecao.source,
+      jaAplicado: saida.jaAplicado,
     };
   }
 
   async revoke(userId: string, eventId: string, raw: unknown) {
     const escopo = await this.scope(userId, eventId);
     let pedido;
-    try { pedido = consentRevokeRequest(raw); } catch (error) { throw new BadRequestException((error as Error).message); }
+    try { pedido = consentRevokeRequest(raw, PROCEDENCIA_DO_OPERADOR); } catch (error) { throw new BadRequestException((error as Error).message); }
     const chave = { ...escopo, personId: pedido.personId, purpose: pedido.purpose };
-    const agora = new Date();
     return this.prisma.$transaction(async (tx) => {
+      await this.travar(tx, chave);
       const atual = await tx.eventAuthorCommunicationConsent.findUnique({
         where: { organizationId_eventId_personId_purpose: chave },
         select: { revokedAt: true },
       });
       if (!atual) throw new NotFoundException('Não há consentimento registrado para revogar.');
+      // REVOGAÇÃO NUNCA É RECUSADA POR ATRASO, e por isso ela não usa a regra
+      // de "só o ato mais recente" que vale para a concessão: bloquear uma
+      // revogação seria o erro grave nesta direção. Em troca, o instante é
+      // forçado a ser monotônico sob a trava, um milissegundo à frente da
+      // última ação se o relógio vier atrasado. Assim a razão sempre termina na
+      // revogação e a projeção nunca discorda dela.
+      const ultima = await this.ultimaAcao(tx, chave);
+      const relogio = Date.now();
+      const minimo = ultima === null ? relogio : Math.max(relogio, ultima.occurredAt.getTime() + 1);
+      const agora = new Date(minimo);
       const efetivadas = await tx.eventAuthorCommunicationConsent.updateMany({
         where: { ...chave, revokedAt: null },
         data: { revokedAt: agora, revokedByUserId: userId },
@@ -208,26 +297,37 @@ export class EventAuthorCommunicationConsentService {
     const escopo = await this.scope(userId, eventId);
     const purpose = this.finalidade(purposeBruta);
     const alvo = { ...escopo, personId };
-    const entradas = await this.prisma.eventAuthorCommunicationConsentEvent.findMany({
-      where: { ...alvo, purpose },
-      select: {
-        organizationId: true, eventId: true, personId: true, purpose: true,
-        kind: true, source: true, occurredAt: true, expiresAt: true,
-        actorUserId: true, reason: true, recordedAt: true,
-      },
-      orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }],
-      take: LIMITE_HISTORICO + 1,
-    });
-    if (entradas.length > LIMITE_HISTORICO) {
-      throw new ConflictException('Esta trilha suporta até ' + LIMITE_HISTORICO + ' entradas. Nenhuma lista parcial foi gerada.');
-    }
-    const gravado = await this.prisma.eventAuthorCommunicationConsent.findUnique({
-      where: { organizationId_eventId_personId_purpose: { ...alvo, purpose } },
-      select: {
-        organizationId: true, eventId: true, personId: true, purpose: true,
-        grantedAt: true, revokedAt: true, expiresAt: true, source: true,
-      },
-    });
+    // AS DUAS LEITURAS NO MESMO SNAPSHOT, por achado `r4795333079`: em
+    // consultas independentes, uma concessao ou revogacao que confirmasse entre
+    // elas faria `history()` comparar o historico de antes com o estado de
+    // depois e acusar `divergente` com a escrita perfeitamente atomica. Alarme
+    // falso de auditoria gasta a confianca que a auditoria existe para dar.
+    // `RepeatableRead` e explicito: o isolamento padrao do PostgreSQL e
+    // READ COMMITTED, em que cada comando ve um snapshot novo — envolver as
+    // duas consultas numa transacao, so, nao resolveria nada.
+    const { entradas, gravado } = await this.prisma.$transaction(async (tx) => {
+      const lidas = await tx.eventAuthorCommunicationConsentEvent.findMany({
+        where: { ...alvo, purpose },
+        select: {
+          organizationId: true, eventId: true, personId: true, purpose: true,
+          kind: true, source: true, occurredAt: true, expiresAt: true,
+          actorUserId: true, reason: true, recordedAt: true,
+        },
+        orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }],
+        take: LIMITE_HISTORICO + 1,
+      });
+      if (lidas.length > LIMITE_HISTORICO) {
+        throw new ConflictException('Esta trilha suporta até ' + LIMITE_HISTORICO + ' entradas. Nenhuma lista parcial foi gerada.');
+      }
+      const projecao = await tx.eventAuthorCommunicationConsent.findUnique({
+        where: { organizationId_eventId_personId_purpose: { ...alvo, purpose } },
+        select: {
+          organizationId: true, eventId: true, personId: true, purpose: true,
+          grantedAt: true, revokedAt: true, expiresAt: true, source: true,
+        },
+      });
+      return { entradas: lidas, gravado: projecao };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     const agora = new Date();
     const projecao = projectConsentFromLedger(entradas, alvo, purpose);
     const pelaRazao = decideConsentFromLedger(entradas, alvo, purpose, agora);
