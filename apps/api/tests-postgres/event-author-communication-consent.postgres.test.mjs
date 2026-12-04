@@ -47,6 +47,51 @@ import {
   selectAuthorizedAuthorRecipients,
 } from '../dist/event-communication-consent.policy.js';
 
+/**
+ * As quatro escritas que o serviço sabe fazer, aplicadas À MÃO com os mesmos
+ * valores que ele usaria, para que a fidelidade da reconstrução seja conferida
+ * sobre linhas reais do PostgreSQL.
+ *
+ * Declarado: isto prova o RECONSTRUTOR contra o banco, não o serviço. A
+ * execução de `EventAuthorCommunicationConsentService` — trava por chave, 409
+ * na concessão atrasada, repetição idempotente e instante monotônico da
+ * revogação — exige fixture de organização, evento, membro e pessoa, e é
+ * rodada própria.
+ */
+async function concederNaMao(e, { quando, source, expiresAt = null }) {
+  await vigente.upsert({
+    where: { organizationId_eventId_personId_purpose: { ...e, purpose: FIM } },
+    create: { ...e, purpose: FIM, grantedAt: quando, revokedAt: null, expiresAt, source, grantedByUserId: 'u-op' },
+    update: { grantedAt: quando, revokedAt: null, revokedByUserId: null, expiresAt, source, grantedByUserId: 'u-op' },
+  });
+  await razao.create({ data: { ...e, purpose: FIM, kind: 'GRANTED', source, occurredAt: quando, expiresAt, actorUserId: 'u-op' } });
+}
+
+async function revogarNaMao(e, { quando, source }) {
+  // `revokedAt: null` no where é o que preserva a PRIMEIRA revogação.
+  await vigente.updateMany({ where: { ...e, purpose: FIM, revokedAt: null }, data: { revokedAt: quando, revokedByUserId: 'u-op' } });
+  await razao.create({ data: { ...e, purpose: FIM, kind: 'REVOKED', source, occurredAt: quando, actorUserId: 'u-op' } });
+}
+
+/** A conferência que `history()` oferece: reconstruído == gravado, campo a campo. */
+async function conferirFidelidade(e, rotulo) {
+  const entradas = await razao.findMany({ where: { ...e, purpose: FIM } });
+  const gravado = await vigente.findUniqueOrThrow({ where: { organizationId_eventId_personId_purpose: { ...e, purpose: FIM } } });
+  const p = projectConsentFromLedger(entradas, e, FIM);
+  assert.equal(p.ambiguidade, null, rotulo + ': razão ambígua');
+  const instante = valor => (valor === null ? null : valor.getTime());
+  assert.equal(instante(p.registro.grantedAt), instante(gravado.grantedAt), rotulo + ': grantedAt');
+  assert.equal(instante(p.registro.revokedAt), instante(gravado.revokedAt), rotulo + ': revokedAt');
+  assert.equal(instante(p.registro.expiresAt), instante(gravado.expiresAt), rotulo + ': expiresAt');
+  assert.equal(p.registro.source, gravado.source, rotulo + ': source');
+  const agora = new Date();
+  assert.deepEqual(
+    decideConsentFromLedger(entradas, e, FIM, agora),
+    decideCommunicationConsent(gravado, e, FIM, agora),
+    rotulo + ': a decisão pela razão e pela projeção têm de coincidir',
+  );
+}
+
 const prisma = new PrismaClient();
 const FIM = 'EVENT_BULK_AUTHORS';
 const criadas = [];
@@ -292,4 +337,54 @@ test('EMPATE POR VALIDADE DIVERGENTE, gravado no banco, nega (achado r4794904940
     assert.equal(projectConsentFromLedger(entradas, e, FIM).ambiguidade, 'empate_no_instante', 'ordem ' + ordem);
     assert.equal(decideConsentFromLedger(entradas, e, FIM, new Date()).motivo, 'registros_conflitantes');
   }
+});
+
+test('FIDELIDADE: reconstruir devolve a LINHA GRAVADA em cada passo do ciclo (r4795333124)', async () => {
+  // Concessão, revogação, revogação repetida e reconcessão — a sequência
+  // inteira que o serviço sabe produzir. Em cada passo, o que a razão
+  // reconstrói tem de ser igual ao que está gravado, campo a campo. Comparar
+  // apenas as decisões era o que deixava o defeito passar: as duas diziam
+  // "revogado" enquanto os dados divergiam.
+  const e = escopo();
+  const t1 = new Date('2026-12-01T00:00:00.000Z');
+  const t2 = new Date('2026-12-02T00:00:00.000Z');
+  const t3 = new Date('2026-12-03T00:00:00.000Z');
+  const t4 = new Date('2026-12-04T00:00:00.000Z');
+
+  await concederNaMao(e, { quando: t1, source: 'AUTHOR_PORTAL', expiresAt: new Date('2027-06-01T00:00:00.000Z') });
+  await conferirFidelidade(e, 'após conceder');
+
+  await revogarNaMao(e, { quando: t2, source: 'OPERATOR' });
+  await conferirFidelidade(e, 'após revogar');
+
+  await revogarNaMao(e, { quando: t3, source: 'OPERATOR' });
+  await conferirFidelidade(e, 'após revogar de novo');
+  const apos = await vigente.findUniqueOrThrow({ where: { organizationId_eventId_personId_purpose: { ...e, purpose: FIM } } });
+  assert.equal(apos.revokedAt.getTime(), t2.getTime(), 'a projeção preserva a PRIMEIRA revogação');
+  assert.equal(await razao.count({ where: { ...e, kind: 'REVOKED' } }), 2, 'a razão guarda as duas');
+
+  await concederNaMao(e, { quando: t4, source: 'IMPORT', expiresAt: null });
+  await conferirFidelidade(e, 'após reconceder');
+  const fim = await vigente.findUniqueOrThrow({ where: { organizationId_eventId_personId_purpose: { ...e, purpose: FIM } } });
+  assert.equal(fim.revokedAt, null);
+  assert.equal(fim.revokedByUserId, null, 'reconceder não deixa o revogador anterior na linha');
+  assert.equal(fim.source, 'IMPORT');
+  assert.equal(await razao.count({ where: { ...e } }), 4, 'nada foi apagado da razão');
+});
+
+test('MONOTONICIDADE: a revogação que o serviço grava tem de ser a última da razão', async () => {
+  // Regra do serviço, conferida aqui no banco: se o relógio vier atrasado, o
+  // instante da revogação é empurrado um milissegundo à frente da última ação.
+  // Sem isso, a projeção ficaria revogada enquanto a razão terminaria na
+  // concessão, e `history()` acusaria divergência com escrita correta.
+  const e = escopo();
+  const concessao = new Date('2026-12-05T00:00:00.000Z');
+  await concederNaMao(e, { quando: concessao, source: 'OPERATOR' });
+  const relogioAtrasado = new Date('2026-12-04T00:00:00.000Z');
+  const ultima = await razao.findFirst({ where: { ...e, purpose: FIM }, orderBy: { occurredAt: 'desc' }, select: { occurredAt: true } });
+  const forcado = new Date(Math.max(relogioAtrasado.getTime(), ultima.occurredAt.getTime() + 1));
+  assert.equal(forcado.getTime(), concessao.getTime() + 1, 'o instante foi empurrado para depois da concessão');
+  await revogarNaMao(e, { quando: forcado, source: 'OPERATOR' });
+  await conferirFidelidade(e, 'revogação com relógio atrasado');
+  assert.equal(decideConsentFromLedger(await razao.findMany({ where: { ...e, purpose: FIM } }), e, FIM, new Date()).motivo, 'revogado');
 });

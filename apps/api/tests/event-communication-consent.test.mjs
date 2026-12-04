@@ -660,60 +660,181 @@ test('empate no instante MAIS ANTIGO não atrapalha, porque só o último decide
 });
 
 // ------------------------------------- pedidos que entram pela borda (P0.2)
+//
+// A procedência NÃO vem do corpo, e esta é a correção do achado `r4795332944`:
+// aceitá-la no corpo deixava a rota de operador gravar `AUTHOR_PORTAL`, isto é,
+// registrar uma ação como se tivesse partido do titular. Ela passa a ser o
+// terceiro argumento, decidido pelo fluxo autenticado.
 
-test('PEDIDO: finalidade e procedência fora da lista são recusadas na borda', () => {
-  const bom = { personId: 'p-1', purpose: FIM, source: 'OPERATOR' };
-  assert.throws(() => consentGrantRequest({ ...bom, purpose: 'QUALQUER' }, AGORA), /Finalidade/);
-  assert.throws(() => consentGrantRequest({ ...bom, purpose: undefined }, AGORA), /Finalidade/);
-  assert.throws(() => consentGrantRequest({ ...bom, source: 'WHATSAPP' }, AGORA), /Procedência/);
-  assert.throws(() => consentGrantRequest({ ...bom, source: undefined }, AGORA), /Procedência/);
-  // Revogação exige procedência pelo mesmo motivo: revogação tem origem.
-  assert.throws(() => consentRevokeRequest({ ...bom, source: undefined }), /Procedência/);
-  assert.throws(() => consentRevokeRequest({ ...bom, purpose: 'OUTRA' }), /Finalidade/);
+const PROC = 'OPERATOR';
+const pedidoBase = { personId: 'p-1', purpose: FIM };
+// Concessão exige o instante da MANIFESTAÇÃO do titular (r4795332996 e
+// r4795333034): sem ele, repetir o POST viraria reconcessão silenciosa.
+const pedidoConcessao = { ...pedidoBase, manifestedAt: ANTES };
+
+test('PEDIDO: procedência no CORPO é recusada, e não ignorada em silêncio', () => {
+  // Cliente que manda `source` acredita que ele vale. Descobrir que não vale
+  // por erro é melhor que descobrir por auditoria.
+  for (const tentada of ['AUTHOR_PORTAL', 'OPERATOR', 'IMPORT', 'WHATSAPP', null]) {
+    assert.throws(() => consentGrantRequest({ ...pedidoConcessao, source: tentada }, AGORA, PROC),
+      /Procedência não é informada pelo cliente/, 'source=' + String(tentada));
+    assert.throws(() => consentRevokeRequest({ ...pedidoBase, source: tentada }, PROC),
+      /Procedência não é informada pelo cliente/);
+  }
+});
+
+test('PEDIDO: procedência do fluxo fora da lista é recusada', () => {
+  for (const ruim of ['PORTAL', '', null, undefined, 42]) {
+    assert.throws(() => consentGrantRequest(pedidoConcessao, AGORA, ruim), /Procedência do consentimento não admitida/, String(ruim));
+    assert.throws(() => consentRevokeRequest(pedidoBase, ruim), /Procedência do consentimento não admitida/);
+  }
+  for (const boa of COMMUNICATION_CONSENT_SOURCES) {
+    assert.equal(consentGrantRequest(pedidoConcessao, AGORA, boa).source, boa);
+    assert.equal(consentRevokeRequest(pedidoBase, boa).source, boa);
+  }
+});
+
+test('PEDIDO: finalidade fora da lista é recusada na borda', () => {
+  assert.throws(() => consentGrantRequest({ ...pedidoConcessao, purpose: 'QUALQUER' }, AGORA, PROC), /Finalidade/);
+  assert.throws(() => consentGrantRequest({ personId: 'p-1', manifestedAt: ANTES }, AGORA, PROC), /Finalidade/);
+  assert.throws(() => consentRevokeRequest({ ...pedidoBase, purpose: 'OUTRA' }, PROC), /Finalidade/);
 });
 
 test('PEDIDO: corpo que não é objeto e titular ausente são recusados', () => {
   for (const ruim of [null, undefined, 'texto', 42, [], [{ personId: 'p-1' }]]) {
-    assert.throws(() => consentGrantRequest(ruim, AGORA), /Corpo da requisição inválido/, JSON.stringify(ruim) ?? 'undefined');
-    assert.throws(() => consentRevokeRequest(ruim), /Corpo da requisição inválido/);
+    assert.throws(() => consentGrantRequest(ruim, AGORA, PROC), /Corpo da requisição inválido/, JSON.stringify(ruim) ?? 'undefined');
+    assert.throws(() => consentRevokeRequest(ruim, PROC), /Corpo da requisição inválido/);
   }
   for (const vazio of [undefined, null, '', '   ', 42, {}, '\u0000\u0001']) {
-    assert.throws(() => consentGrantRequest({ personId: vazio, purpose: FIM, source: 'OPERATOR' }, AGORA), /Titular é obrigatório/);
+    assert.throws(() => consentGrantRequest({ personId: vazio, purpose: FIM, manifestedAt: ANTES }, AGORA, PROC), /Titular é obrigatório/);
   }
-  assert.throws(() => consentGrantRequest({ personId: 'p'.repeat(201), purpose: FIM, source: 'OPERATOR' }, AGORA), /Titular é obrigatório/);
+  assert.throws(() => consentGrantRequest({ personId: 'p'.repeat(201), purpose: FIM, manifestedAt: ANTES }, AGORA, PROC), /Titular é obrigatório/);
 });
 
 test('PEDIDO: validade no passado ou ilegível é recusada; futura é aceita', () => {
-  const bom = { personId: 'p-1', purpose: FIM, source: 'AUTHOR_PORTAL' };
-  assert.throws(() => consentGrantRequest({ ...bom, expiresAt: ANTES }, AGORA), /deve ser futura/);
-  assert.throws(() => consentGrantRequest({ ...bom, expiresAt: AGORA }, AGORA), /deve ser futura/,
+  assert.throws(() => consentGrantRequest({ ...pedidoConcessao, expiresAt: ANTES }, AGORA, PROC), /posterior à manifestação/,
+    'validade igual à manifestação é recusada pelo CHECK do banco antes de ser recusada por estar no passado');
+  assert.throws(() => consentGrantRequest({ ...pedidoConcessao, expiresAt: AGORA }, AGORA, PROC), /deve ser futura/,
     'a borda pertence ao lado que recusa, como na decisão');
-  assert.throws(() => consentGrantRequest({ ...bom, expiresAt: 'semana que vem' }, AGORA), /inválida/);
-  assert.throws(() => consentGrantRequest({ ...bom, expiresAt: {} }, AGORA), /inválida/);
-  assert.equal(consentGrantRequest({ ...bom, expiresAt: DEPOIS }, AGORA).expiresAt.getTime(), DEPOIS.getTime());
-  assert.equal(consentGrantRequest({ ...bom, expiresAt: DEPOIS.toISOString() }, AGORA).expiresAt.getTime(), DEPOIS.getTime());
-  // Ausente, nulo e vazio são o mesmo: sem validade.
+  assert.throws(() => consentGrantRequest({ ...pedidoConcessao, expiresAt: 'semana que vem' }, AGORA, PROC), /inválida/);
+  assert.throws(() => consentGrantRequest({ ...pedidoConcessao, expiresAt: {} }, AGORA, PROC), /inválida/);
+  assert.equal(consentGrantRequest({ ...pedidoConcessao, expiresAt: DEPOIS }, AGORA, PROC).expiresAt.getTime(), DEPOIS.getTime());
+  assert.equal(consentGrantRequest({ ...pedidoConcessao, expiresAt: DEPOIS.toISOString() }, AGORA, PROC).expiresAt.getTime(), DEPOIS.getTime());
   for (const sem of [undefined, null, '']) {
-    assert.equal(consentGrantRequest({ ...bom, expiresAt: sem }, AGORA).expiresAt, null);
+    assert.equal(consentGrantRequest({ ...pedidoConcessao, expiresAt: sem }, AGORA, PROC).expiresAt, null);
   }
 });
 
 test('PEDIDO: motivo é limpo, limitado a 200 e opcional', () => {
-  const bom = { personId: 'p-1', purpose: FIM, source: 'IMPORT' };
-  assert.equal(consentGrantRequest({ ...bom, reason: '  planilha de 2026\u0000  ' }, AGORA).reason, 'planilha de 2026');
-  assert.equal(consentGrantRequest({ ...bom, reason: '   ' }, AGORA).reason, null);
-  assert.equal(consentGrantRequest(bom, AGORA).reason, null);
-  assert.equal(consentGrantRequest({ ...bom, reason: 'x'.repeat(200) }, AGORA).reason.length, 200);
-  assert.throws(() => consentGrantRequest({ ...bom, reason: 'x'.repeat(201) }, AGORA), /excede 200/);
-  assert.equal(consentRevokeRequest({ ...bom, reason: 'pedido do titular' }).reason, 'pedido do titular');
+  assert.equal(consentGrantRequest({ ...pedidoConcessao, reason: '  planilha de 2026\u0000  ' }, AGORA, PROC).reason, 'planilha de 2026');
+  assert.equal(consentGrantRequest({ ...pedidoConcessao, reason: '   ' }, AGORA, PROC).reason, null);
+  assert.equal(consentGrantRequest(pedidoConcessao, AGORA, PROC).reason, null);
+  assert.equal(consentGrantRequest({ ...pedidoConcessao, reason: 'x'.repeat(200) }, AGORA, PROC).reason.length, 200);
+  assert.throws(() => consentGrantRequest({ ...pedidoConcessao, reason: 'x'.repeat(201) }, AGORA, PROC), /excede 200/);
+  assert.equal(consentRevokeRequest({ ...pedidoBase, reason: 'pedido do titular' }, PROC).reason, 'pedido do titular');
 });
 
 test('PEDIDO: o pedido válido não carrega campo que a borda não deva decidir', () => {
   // Quem concede não escolhe `grantedAt`, nem `revokedAt`, nem organização,
-  // nem evento: isso vem do escopo autenticado e do relógio do servidor.
+  // nem evento, nem procedência: isso vem do escopo autenticado e do relógio
+  // do servidor.
   const pedido = consentGrantRequest({
-    personId: 'p-1', purpose: FIM, source: 'OPERATOR',
-    grantedAt: ANTES, revokedAt: null, organizationId: 'org-9', eventId: 'ev-9', id: 'forjado',
-  }, AGORA);
-  assert.deepEqual(Object.keys(pedido).sort(), ['expiresAt', 'personId', 'purpose', 'reason', 'source']);
+    ...pedidoConcessao, grantedAt: ANTES, revokedAt: null,
+    organizationId: 'org-9', eventId: 'ev-9', id: 'forjado',
+  }, AGORA, PROC);
+  assert.deepEqual(Object.keys(pedido).sort(), ['expiresAt', 'manifestedAt', 'personId', 'purpose', 'reason', 'source']);
+  assert.equal(pedido.source, PROC);
+});
+
+// ------------- reconstruir tem de devolver a LINHA, não só a decisão (r4795333124)
+
+test('RAZÃO: depois da revogação, a procedência e a validade reconstruídas são as DA CONCESSÃO', () => {
+  // Antes, o reconstrutor devolvia a procedência da revogação e `expiresAt`
+  // nulo. A decisão batia — `revogado` nos dois casos — e era justamente por
+  // isso que o defeito passava: `divergente` comparava decisões, não dados.
+  const t0 = new Date('2026-12-01T00:00:00.000Z');
+  const t1 = new Date('2026-12-02T00:00:00.000Z');
+  const entradas = [
+    entrada({ occurredAt: t0, source: 'AUTHOR_PORTAL', expiresAt: DEPOIS }),
+    entrada({ kind: 'REVOKED', occurredAt: t1, source: 'OPERATOR' }),
+  ];
+  const p = projectConsentFromLedger(entradas, alvo(), FIM);
+  assert.equal(p.registro.source, 'AUTHOR_PORTAL', 'procedência é atributo do consentimento, não do ato de revogar');
+  assert.equal(p.registro.expiresAt.getTime(), DEPOIS.getTime(), 'a validade concedida não desaparece na revogação');
+  assert.equal(p.registro.grantedAt.getTime(), t0.getTime());
+  assert.equal(p.registro.revokedAt.getTime(), t1.getTime());
+  assert.equal(decideConsentFromLedger(entradas, alvo(), FIM, AGORA).motivo, 'revogado');
+});
+
+test('RAZÃO: revogações repetidas reconstroem a PRIMEIRA, como o serviço preserva', () => {
+  const t0 = new Date('2026-12-01T00:00:00.000Z');
+  const t1 = new Date('2026-12-02T00:00:00.000Z');
+  const t2 = new Date('2026-12-03T00:00:00.000Z');
+  const entradas = [
+    entrada({ occurredAt: t0 }),
+    entrada({ kind: 'REVOKED', occurredAt: t1 }),
+    entrada({ kind: 'REVOKED', occurredAt: t2 }),
+  ];
+  const p = projectConsentFromLedger(entradas, alvo(), FIM);
+  assert.equal(p.registro.revokedAt.getTime(), t1.getTime(), 'a primeira revogação é a que vale juridicamente');
+  assert.equal(p.registro.grantedAt.getTime(), t0.getTime());
+});
+
+test('RAZÃO: a revogação que conta é a posterior à concessão vigente', () => {
+  // Revogação ANTIGA, de antes da reconcessão, não pode ser escolhida como
+  // `revokedAt` da revogação atual.
+  const entradas = [
+    entrada({ occurredAt: new Date('2026-12-01T00:00:00.000Z') }),
+    entrada({ kind: 'REVOKED', occurredAt: new Date('2026-12-02T00:00:00.000Z') }),
+    entrada({ occurredAt: new Date('2026-12-03T00:00:00.000Z'), source: 'IMPORT', expiresAt: DEPOIS }),
+    entrada({ kind: 'REVOKED', occurredAt: new Date('2026-12-04T00:00:00.000Z') }),
+  ];
+  const p = projectConsentFromLedger(entradas, alvo(), FIM);
+  assert.equal(p.registro.grantedAt.getTime(), new Date('2026-12-03T00:00:00.000Z').getTime());
+  assert.equal(p.registro.revokedAt.getTime(), new Date('2026-12-04T00:00:00.000Z').getTime(),
+    'a revogação de 02 é anterior à concessão vigente e não conta');
+  assert.equal(p.registro.source, 'IMPORT');
+  assert.equal(p.registro.expiresAt.getTime(), DEPOIS.getTime());
+});
+
+test('RAZÃO: validade podre na concessão sobrevive à revogação como podre, e nega', () => {
+  const entradas = [
+    entrada({ occurredAt: new Date('2026-12-01T00:00:00.000Z'), expiresAt: 'mês que vem' }),
+    entrada({ kind: 'REVOKED', occurredAt: new Date('2026-12-02T00:00:00.000Z') }),
+  ];
+  const p = projectConsentFromLedger(entradas, alvo(), FIM);
+  assert.equal(p.registro.expiresAt, 'mês que vem', 'validade podre não vira nula ao reconstruir');
+  // Revogação decide antes de expiração na ordem da política.
+  assert.equal(decideConsentFromLedger(entradas, alvo(), FIM, AGORA).motivo, 'revogado');
+});
+
+test('RAZÃO: revogação sem concessão anterior usa a procedência da revogação, por não haver outra', () => {
+  const entradas = [entrada({ kind: 'REVOKED', occurredAt: ANTES, source: 'OPERATOR' })];
+  const p = projectConsentFromLedger(entradas, alvo(), FIM);
+  assert.equal(p.registro.source, 'OPERATOR');
+  assert.equal(p.registro.expiresAt, null);
+  assert.equal(decideConsentFromLedger(entradas, alvo(), FIM, AGORA).motivo, 'revogado');
+});
+
+test('PEDIDO: instante da manifestação é obrigatório e não pode ser futuro', () => {
+  for (const sem of [undefined, null, '', 'ontem', {}, 0]) {
+    assert.throws(() => consentGrantRequest({ ...pedidoBase, manifestedAt: sem }, AGORA, PROC),
+      /manifestação do titular é obrigatório/, 'manifestedAt=' + JSON.stringify(sem));
+  }
+  assert.throws(() => consentGrantRequest({ ...pedidoBase, manifestedAt: DEPOIS }, AGORA, PROC), /não pode estar no futuro/);
+  // O próprio instante atual vale: manifestar e registrar no mesmo momento é o
+  // caso comum do portal.
+  assert.equal(consentGrantRequest({ ...pedidoBase, manifestedAt: AGORA }, AGORA, PROC).manifestedAt.getTime(), AGORA.getTime());
+  assert.equal(consentGrantRequest({ ...pedidoBase, manifestedAt: ANTES.toISOString() }, AGORA, PROC).manifestedAt.getTime(), ANTES.getTime());
+  // Revogação NÃO exige manifestedAt: seu instante é forçado pelo servidor, e
+  // revogação nunca deve ser recusada por detalhe de borda.
+  assert.equal(consentRevokeRequest(pedidoBase, PROC).personId, 'p-1');
+});
+
+test('PEDIDO: validade tem de ser posterior à manifestação E futura', () => {
+  const entre = new Date('2026-12-02T00:00:00.000Z'); // depois de ANTES, antes de AGORA
+  assert.throws(() => consentGrantRequest({ ...pedidoConcessao, expiresAt: entre }, AGORA, PROC), /deve ser futura/,
+    'posterior à manifestação mas já vencida não é consentimento curto: é registro sem efeito');
+  assert.throws(() => consentGrantRequest({ ...pedidoConcessao, expiresAt: ANTES }, AGORA, PROC), /posterior à manifestação/);
+  assert.equal(consentGrantRequest({ ...pedidoConcessao, expiresAt: DEPOIS }, AGORA, PROC).expiresAt.getTime(), DEPOIS.getTime());
 });

@@ -563,22 +563,46 @@ export function projectConsentFromLedger(
 
   const vigente = noUltimoInstante[0].entrada;
   if (vigente.kind === 'REVOKED') {
-    // `grantedAt` recebe a concessao mais recente ANTERIOR a revogacao, para
-    // que a recusa saia como `revogado` — o motivo verdadeiro — e nao como
-    // `sem_instante_de_concessao`, que mandaria o operador procurar o problema
-    // no lugar errado. Sem concessao anterior, o proprio instante da revogacao
-    // serve: a decisao nega de todo modo.
-    let concessao: Date | null = null;
+    // RECONSTRUIR TEM DE DEVOLVER A LINHA GRAVADA, e nao apenas a mesma
+    // decisao. Achado `r4795333124` desta PR. A versao anterior trocava
+    // `source` e `expiresAt` da CONCESSAO pela
+    // procedencia da revogacao e por `null`, e devolvia o instante da ULTIMA
+    // revogacao enquanto o servico preserva o da PRIMEIRA. A decisao batia nos
+    // dois casos — `revogado` — e exatamente por isso o defeito passava: o
+    // `divergente` de `history()` comparava decisoes, nao dados. Reconstrutor
+    // que muda os dados ao reconstruir nao serve para conferir projecao.
+    //
+    // Agora: a procedencia e a validade sao as da concessao vigente, porque
+    // sao atributos do CONSENTIMENTO e nao do ato de revogar; e `revokedAt` e
+    // a PRIMEIRA revogacao posterior a essa concessao, igual ao que o
+    // `updateMany ... revokedAt: null` do servico preserva.
+    let concessao: { instante: Date; entrada: CommunicationConsentLedgerEntry } | null = null;
     for (const item of consideradas) {
       if (item.entrada.kind !== 'GRANTED') continue;
       if (item.instante.getTime() > ultimo) continue;
-      if (concessao === null || item.instante.getTime() > concessao.getTime()) concessao = item.instante;
+      if (concessao === null || item.instante.getTime() > concessao.instante.getTime()) {
+        concessao = { instante: item.instante, entrada: item.entrada };
+      }
     }
+    // Ha pelo menos uma revogacao em `ultimo`, que e o instante mais recente;
+    // entao este laco sempre encontra alguma.
+    let primeira = ultimo;
+    for (const item of consideradas) {
+      if (item.entrada.kind !== 'REVOKED') continue;
+      if (concessao !== null && item.instante.getTime() < concessao.instante.getTime()) continue;
+      if (item.instante.getTime() < primeira) primeira = item.instante.getTime();
+    }
+    const validade = concessao === null ? null : instanteOuCorrompido(concessao.entrada.expiresAt);
     return {
       registro: {
         organizationId: escopo.organizationId, eventId: escopo.eventId, personId: escopo.personId,
-        purpose: vigente.purpose, source: vigente.source,
-        grantedAt: concessao ?? new Date(ultimo), revokedAt: new Date(ultimo), expiresAt: null,
+        purpose: vigente.purpose,
+        // Sem concessao anterior na razao, a procedencia da revogacao e o
+        // unico dado existente — e a decisao nega de todo modo.
+        source: concessao === null ? vigente.source : concessao.entrada.source,
+        grantedAt: concessao === null ? new Date(ultimo) : concessao.instante,
+        revokedAt: new Date(primeira),
+        expiresAt: validade === 'corrompido' ? (concessao?.entrada.expiresAt ?? null) : validade,
       },
       consideradas: consideradas.length, ignoradas, ambiguidade: null,
     };
@@ -663,6 +687,23 @@ function procedenciaPedida(valor: unknown): CommunicationConsentSource {
   return valor;
 }
 
+/**
+ * Procedencia: decidida pelo FLUXO AUTENTICADO, nunca pelo corpo.
+ *
+ * Achado `r4795332944` desta PR, e procede: aceitando `source` no corpo, a rota
+ * de operador podia registrar `AUTHOR_PORTAL` — isto e, gravar uma acao como se
+ * tivesse partido do proprio titular. Procedencia falsificavel nao e
+ * procedencia; e justamente o contrario do que ela existe para dar.
+ *
+ * Recusar o campo em vez de ignorar em silencio e deliberado: cliente que
+ * manda `source` acredita que ele vale, e descobrir isso por erro e melhor que
+ * descobrir por auditoria.
+ */
+function procedenciaDoFluxo(dados: Record<string, unknown>, procedencia: unknown): CommunicationConsentSource {
+  if ('source' in dados) throw new Error('Procedência não é informada pelo cliente.');
+  return procedenciaPedida(procedencia);
+}
+
 function motivoPedido(valor: unknown): string | null {
   const limpo = texto(valor);
   if (!limpo) return null;
@@ -674,6 +715,24 @@ export interface ConsentGrantRequest {
   readonly personId: string;
   readonly purpose: CommunicationConsentPurpose;
   readonly source: CommunicationConsentSource;
+  /**
+   * Quando o TITULAR manifestou o consentimento — nao quando o operador
+   * digitou. Obrigatorio, e e o que vira `grantedAt` e `occurredAt`.
+   *
+   * Achados `r4795332996` e `r4795333034`: com o instante vindo do relogio do
+   * servidor, (a) repetir o mesmo POST depois de uma revogacao virava
+   * RECONCESSAO silenciosa, sem nova manifestacao do titular, e (b) uma
+   * concessao que capturasse o instante antes de uma revogacao podia confirmar
+   * depois dela, deixando a projecao autorizando o que a razao nega.
+   *
+   * Exigir o instante da manifestacao resolve os dois: o pedido repetido
+   * carrega o instante ORIGINAL, que e anterior a revogacao, e o servico recusa
+   * porque uma concessao so pode ser o ato cronologicamente mais recente. E
+   * `recordedAt` da razao continua guardando quando a linha foi gravada, de
+   * modo que consentimento retroativo aparece na auditoria como `occurredAt`
+   * muito anterior a `recordedAt`, em vez de passar por despercebido.
+   */
+  readonly manifestedAt: Date;
   readonly expiresAt: Date | null;
   readonly reason: string | null;
 }
@@ -689,23 +748,38 @@ export interface ConsentRevokeRequest {
  * Pedido de concessao. Recusa o que o banco tambem recusaria, e antes dele,
  * para que a mensagem chegue ao operador em vez de um erro de constraint.
  */
-export function consentGrantRequest(raw: unknown, agora: Date): ConsentGrantRequest {
+export function consentGrantRequest(raw: unknown, agora: Date, procedencia: unknown): ConsentGrantRequest {
   const dados = corpo(raw);
+  const source = procedenciaDoFluxo(dados, procedencia);
+  // Só texto ou `Date`. Número viraria milissegundos desde 1970 em silêncio, e
+  // `0` entraria como manifestação em 1970 — reinterpretação muda, e não
+  // recusa, o que o cliente disse.
+  const manifestadoBruto = dados.manifestedAt;
+  const manifestado = typeof manifestadoBruto === 'string' || manifestadoBruto instanceof Date
+    ? instante(manifestadoBruto) : null;
+  if (manifestado === null) throw new Error('Instante da manifestação do titular é obrigatório.');
+  // Consentimento datado no futuro e agenda, nao consentimento — a decisao ja
+  // nega por `concessao_no_futuro`, e a borda diz isso em portugues antes.
+  if (manifestado.getTime() > agora.getTime()) throw new Error('Instante da manifestação não pode estar no futuro.');
   const expiraBruto = dados.expiresAt;
   let expiresAt: Date | null = null;
   if (expiraBruto !== null && expiraBruto !== undefined && expiraBruto !== '') {
     const data = instante(expiraBruto as Date | string);
     if (data === null) throw new Error('Validade do consentimento inválida.');
-    // O CHECK do banco exige `expiresAt > grantedAt`, e `grantedAt` sera
-    // `agora`. Validade no passado nao e consentimento curto: e pedido
-    // impossivel, e recusar aqui diz isso em portugues.
+    // O CHECK do banco exige `expiresAt > grantedAt`, e `grantedAt` sera o
+    // instante da MANIFESTACAO. Conferir contra ele, e nao contra `agora`, e o
+    // que mantem a borda e o banco dizendo a mesma coisa. Alem disso a validade
+    // tem de ser futura tambem em relacao a `agora`: validade ja vencida nao e
+    // consentimento curto, e sim registro sem efeito.
+    if (data.getTime() <= manifestado.getTime()) throw new Error('Validade do consentimento deve ser posterior à manifestação.');
     if (data.getTime() <= agora.getTime()) throw new Error('Validade do consentimento deve ser futura.');
     expiresAt = data;
   }
   return {
     personId: identificador(dados.personId, 'Titular'),
     purpose: finalidadePedida(dados.purpose),
-    source: procedenciaPedida(dados.source),
+    source,
+    manifestedAt: manifestado,
     expiresAt,
     reason: motivoPedido(dados.reason),
   };
@@ -715,12 +789,12 @@ export function consentGrantRequest(raw: unknown, agora: Date): ConsentGrantRequ
  * Pedido de revogacao. Exige procedencia tambem aqui: revogacao tem origem, e
  * "alguem pediu de algum jeito" nao e registro auditavel.
  */
-export function consentRevokeRequest(raw: unknown): ConsentRevokeRequest {
+export function consentRevokeRequest(raw: unknown, procedencia: unknown): ConsentRevokeRequest {
   const dados = corpo(raw);
   return {
     personId: identificador(dados.personId, 'Titular'),
     purpose: finalidadePedida(dados.purpose),
-    source: procedenciaPedida(dados.source),
+    source: procedenciaDoFluxo(dados, procedencia),
     reason: motivoPedido(dados.reason),
   };
 }
