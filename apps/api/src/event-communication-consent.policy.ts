@@ -620,3 +620,107 @@ export function decideConsentFromLedger(
   if (projecao.ambiguidade !== null) return nega('registros_conflitantes');
   return decideCommunicationConsent(projecao.registro, escopo, finalidade, agora);
 }
+
+// ===========================================================================
+// PEDIDOS: o que entra pela borda antes de virar linha no banco
+// ===========================================================================
+//
+// Puro de proposito, como o resto deste arquivo. O servico so traduz o erro
+// para `BadRequestException`, exatamente como `snapshot()` faz com
+// `communicationAudienceInput`. Assim a validacao da borda e testavel sem
+// Nest e sem banco, e o teste pode muta-la para provar que ela de fato recusa.
+//
+// `agora` e parametro, nao `new Date()` interno, pelo mesmo motivo das
+// decisoes: o servico precisa usar O MESMO instante na validacao, no
+// `grantedAt` da projecao e no `occurredAt` da razao. Se divergirem, a razao
+// reconstroi um registro diferente do gravado — e e justamente essa
+// divergencia que a auditoria procura.
+
+const LIMITE_MOTIVO = 200; // igual ao VARCHAR(200) das duas tabelas
+
+function texto(valor: unknown): string {
+  return typeof valor === 'string' ? valor.replace(/[\u0000-\u001f\u007f]/gu, '').trim() : '';
+}
+
+function identificador(valor: unknown, campo: string): string {
+  const limpo = texto(valor);
+  if (!limpo || limpo.length > 200) throw new Error(campo + ' é obrigatório.');
+  return limpo;
+}
+
+function corpo(raw: unknown): Record<string, unknown> {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Corpo da requisição inválido.');
+  return raw as Record<string, unknown>;
+}
+
+function finalidadePedida(valor: unknown): CommunicationConsentPurpose {
+  if (!isCommunicationConsentPurpose(valor)) throw new Error('Finalidade de consentimento não admitida.');
+  return valor;
+}
+
+function procedenciaPedida(valor: unknown): CommunicationConsentSource {
+  if (!isCommunicationConsentSource(valor)) throw new Error('Procedência do consentimento não admitida.');
+  return valor;
+}
+
+function motivoPedido(valor: unknown): string | null {
+  const limpo = texto(valor);
+  if (!limpo) return null;
+  if (limpo.length > LIMITE_MOTIVO) throw new Error('Motivo excede ' + LIMITE_MOTIVO + ' caracteres.');
+  return limpo;
+}
+
+export interface ConsentGrantRequest {
+  readonly personId: string;
+  readonly purpose: CommunicationConsentPurpose;
+  readonly source: CommunicationConsentSource;
+  readonly expiresAt: Date | null;
+  readonly reason: string | null;
+}
+
+export interface ConsentRevokeRequest {
+  readonly personId: string;
+  readonly purpose: CommunicationConsentPurpose;
+  readonly source: CommunicationConsentSource;
+  readonly reason: string | null;
+}
+
+/**
+ * Pedido de concessao. Recusa o que o banco tambem recusaria, e antes dele,
+ * para que a mensagem chegue ao operador em vez de um erro de constraint.
+ */
+export function consentGrantRequest(raw: unknown, agora: Date): ConsentGrantRequest {
+  const dados = corpo(raw);
+  const expiraBruto = dados.expiresAt;
+  let expiresAt: Date | null = null;
+  if (expiraBruto !== null && expiraBruto !== undefined && expiraBruto !== '') {
+    const data = instante(expiraBruto as Date | string);
+    if (data === null) throw new Error('Validade do consentimento inválida.');
+    // O CHECK do banco exige `expiresAt > grantedAt`, e `grantedAt` sera
+    // `agora`. Validade no passado nao e consentimento curto: e pedido
+    // impossivel, e recusar aqui diz isso em portugues.
+    if (data.getTime() <= agora.getTime()) throw new Error('Validade do consentimento deve ser futura.');
+    expiresAt = data;
+  }
+  return {
+    personId: identificador(dados.personId, 'Titular'),
+    purpose: finalidadePedida(dados.purpose),
+    source: procedenciaPedida(dados.source),
+    expiresAt,
+    reason: motivoPedido(dados.reason),
+  };
+}
+
+/**
+ * Pedido de revogacao. Exige procedencia tambem aqui: revogacao tem origem, e
+ * "alguem pediu de algum jeito" nao e registro auditavel.
+ */
+export function consentRevokeRequest(raw: unknown): ConsentRevokeRequest {
+  const dados = corpo(raw);
+  return {
+    personId: identificador(dados.personId, 'Titular'),
+    purpose: finalidadePedida(dados.purpose),
+    source: procedenciaPedida(dados.source),
+    reason: motivoPedido(dados.reason),
+  };
+}
