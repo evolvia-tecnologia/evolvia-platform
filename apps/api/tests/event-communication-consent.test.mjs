@@ -11,14 +11,27 @@
  * em lote" e NÃO despacha. Trocar essa recusa por um controle só é ganho se o
  * controle negar nos mesmos casos — e mais alguns. Por isso a maior parte dos
  * casos abaixo é negativa.
+ *
+ * PROCEDÊNCIA PASSOU A SER OBRIGATÓRIA, e por isso a fábrica `registro()`
+ * abaixo ganhou `source`. Não é teste adaptado para esconder regressão: é campo
+ * NOVO que o módulo passou a exigir, na mesma rodada, porque consentimento que
+ * ninguém consegue demonstrar como foi colhido não autoriza envio. A prova de
+ * que a exigência é real está nos casos de `procedencia_desconhecida` e no
+ * mutante M11; sem eles, acrescentar o campo à fábrica seria exatamente a
+ * manobra que esta nota nega.
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   COMMUNICATION_CONSENT_PURPOSES,
+  COMMUNICATION_CONSENT_SOURCES,
   CONSENT_DENIAL_REASONS,
+  CONSENT_LEDGER_KINDS,
   decideCommunicationConsent,
+  decideConsentFromLedger,
   isCommunicationConsentPurpose,
+  isCommunicationConsentSource,
+  projectConsentFromLedger,
   revalidateBeforeDispatch,
   selectAuthorizedAuthorRecipients,
 } from '../dist/event-communication-consent.policy.js';
@@ -32,7 +45,12 @@ const ESCOPO = { organizationId: 'org-1', eventId: 'ev-1' };
 const alvo = (personId = 'p-1') => ({ ...ESCOPO, personId });
 const registro = (extra = {}) => ({
   organizationId: 'org-1', eventId: 'ev-1', personId: 'p-1',
-  purpose: FIM, grantedAt: ANTES, revokedAt: null, expiresAt: null, ...extra,
+  purpose: FIM, grantedAt: ANTES, revokedAt: null, expiresAt: null,
+  source: 'AUTHOR_PORTAL', ...extra,
+});
+const entrada = (extra = {}) => ({
+  organizationId: 'org-1', eventId: 'ev-1', personId: 'p-1',
+  purpose: FIM, kind: 'GRANTED', source: 'AUTHOR_PORTAL', occurredAt: ANTES, ...extra,
 });
 const autoria = (extra = {}) => ({
   organizationId: 'org-1', eventId: 'ev-1', personId: 'p-1',
@@ -388,4 +406,176 @@ test('ACHADO 2: a revalidação usa a MESMA indexação, e também não depende 
     destinatario, [registro({ personId: 'p-1' }), registro({ personId: 'p-1' })], ESCOPO, FIM, AGORA,
   );
   assert.equal(duplicados.descartar[0].motivo, 'registros_conflitantes');
+});
+
+// --------------------------------------------------- procedência (G6.8/P0.2)
+
+test('CONTRATO: a lista de procedências é a mesma do CHECK da migration', () => {
+  // Se esta igualdade cair, banco e política passam a discordar sobre o que é
+  // procedência válida — e aí uma linha gravada pelo banco pode ser recusada
+  // pela política, ou pior, o contrário.
+  assert.deepEqual([...COMMUNICATION_CONSENT_SOURCES], ['AUTHOR_PORTAL', 'OPERATOR', 'IMPORT']);
+  assert.ok(CONSENT_DENIAL_REASONS.includes('procedencia_desconhecida'));
+  assert.equal(new Set(CONSENT_DENIAL_REASONS).size, CONSENT_DENIAL_REASONS.length);
+});
+
+test('PROCEDÊNCIA AUSENTE NEGA: consentimento que ninguém sabe como foi colhido não autoriza', () => {
+  for (const ruim of [null, undefined, '', '   ', 'WHATSAPP', 'author_portal', 'OPERATOR ', 0, {}]) {
+    const d = decideCommunicationConsent(registro({ source: ruim }), alvo(), FIM, AGORA);
+    assert.equal(d.permitido, false, 'procedência ' + JSON.stringify(ruim));
+    assert.equal(d.motivo, 'procedencia_desconhecida');
+  }
+});
+
+test('as três procedências da lista autorizam, e só elas', () => {
+  for (const boa of COMMUNICATION_CONSENT_SOURCES) {
+    assert.deepEqual(decideCommunicationConsent(registro({ source: boa }), alvo(), FIM, AGORA), { permitido: true, motivo: null });
+    assert.equal(isCommunicationConsentSource(boa), true);
+  }
+  assert.equal(isCommunicationConsentSource('IMPORTAÇÃO'), false);
+  assert.equal(isCommunicationConsentSource(null), false);
+});
+
+test('SELEÇÃO: autoria cujo registro não tem procedência não gera destinatário', () => {
+  const r = selectAuthorizedAuthorRecipients([autoria()], [registro({ source: null })], ESCOPO, FIM, AGORA);
+  assert.deepEqual(r.recipients, []);
+  assert.equal(r.excludedByReason.procedencia_desconhecida, 1);
+});
+
+test('REVALIDAÇÃO: procedência que desaparece entre a prévia e o despacho derruba o destinatário', () => {
+  const prévia = selectAuthorizedAuthorRecipients([autoria()], [registro()], ESCOPO, FIM, AGORA);
+  assert.equal(prévia.recipients.length, 1);
+  const saída = revalidateBeforeDispatch(prévia.recipients, [registro({ source: 'TELEFONE' })], ESCOPO, FIM, AGORA);
+  assert.deepEqual(saída.manter, []);
+  assert.deepEqual(saída.descartar, [{ email: 'autora.um@exemplo.test', motivo: 'procedencia_desconhecida' }]);
+});
+
+// ------------------------------------------- razão append-only (G6.8/P0.2)
+
+test('RAZÃO: concessão isolada autoriza, e a projeção usa o instante da entrada', () => {
+  const p = projectConsentFromLedger([entrada()], alvo(), FIM);
+  assert.equal(p.ambiguidade, null);
+  assert.equal(p.consideradas, 1);
+  assert.equal(p.registro.grantedAt.getTime(), ANTES.getTime());
+  assert.equal(p.registro.revokedAt, null);
+  assert.equal(p.registro.source, 'AUTHOR_PORTAL');
+  assert.deepEqual(decideConsentFromLedger([entrada()], alvo(), FIM, AGORA), { permitido: true, motivo: null });
+});
+
+test('RAZÃO: revogação posterior nega, e o histórico PRESERVA a concessão anterior', () => {
+  // É exatamente o que a tabela de estado vigente perde ao sobrescrever.
+  const entradas = [
+    entrada({ occurredAt: ANTES }),
+    entrada({ kind: 'REVOKED', occurredAt: new Date('2026-12-02T00:00:00.000Z'), source: 'OPERATOR' }),
+  ];
+  const p = projectConsentFromLedger(entradas, alvo(), FIM);
+  assert.equal(p.registro.grantedAt.getTime(), ANTES.getTime(), 'concessão anterior preservada');
+  assert.equal(p.registro.revokedAt.getTime(), new Date('2026-12-02T00:00:00.000Z').getTime());
+  const d = decideConsentFromLedger(entradas, alvo(), FIM, AGORA);
+  assert.equal(d.permitido, false);
+  assert.equal(d.motivo, 'revogado', 'o motivo tem de ser revogado, não falta de concessão');
+});
+
+test('RAZÃO: reconcessão depois da revogação volta a autorizar, sem apagar nada', () => {
+  const entradas = [
+    entrada({ occurredAt: ANTES }),
+    entrada({ kind: 'REVOKED', occurredAt: new Date('2026-12-02T00:00:00.000Z') }),
+    entrada({ occurredAt: new Date('2026-12-03T00:00:00.000Z'), source: 'OPERATOR' }),
+  ];
+  const p = projectConsentFromLedger(entradas, alvo(), FIM);
+  assert.equal(p.registro.revokedAt, null);
+  assert.equal(p.registro.grantedAt.getTime(), new Date('2026-12-03T00:00:00.000Z').getTime());
+  assert.equal(p.registro.source, 'OPERATOR', 'a procedência vigente é a da última ação');
+  assert.deepEqual(decideConsentFromLedger(entradas, alvo(), FIM, AGORA), { permitido: true, motivo: null });
+});
+
+test('RAZÃO: a ordem do array não decide — entradas embaralhadas dão a mesma resposta', () => {
+  const a = entrada({ occurredAt: ANTES });
+  const b = entrada({ kind: 'REVOKED', occurredAt: new Date('2026-12-02T00:00:00.000Z') });
+  const c = entrada({ occurredAt: new Date('2026-12-03T00:00:00.000Z') });
+  const esperado = decideConsentFromLedger([a, b, c], alvo(), FIM, AGORA);
+  for (const ordem of [[c, b, a], [b, c, a], [c, a, b], [a, c, b]]) {
+    assert.deepEqual(decideConsentFromLedger(ordem, alvo(), FIM, AGORA), esperado);
+  }
+  assert.deepEqual(esperado, { permitido: true, motivo: null });
+});
+
+test('EMPATE NO INSTANTE NEGA: concessão e revogação no mesmo instante não decidem', () => {
+  const mesmo = new Date('2026-12-02T00:00:00.000Z');
+  const entradas = [entrada({ occurredAt: mesmo }), entrada({ kind: 'REVOKED', occurredAt: mesmo })];
+  assert.equal(projectConsentFromLedger(entradas, alvo(), FIM).ambiguidade, 'empate_no_instante');
+  const d = decideConsentFromLedger(entradas, alvo(), FIM, AGORA);
+  assert.equal(d.permitido, false);
+  assert.equal(d.motivo, 'registros_conflitantes');
+});
+
+test('duas entradas IGUAIS no mesmo instante não são empate', () => {
+  const mesmo = new Date('2026-12-02T00:00:00.000Z');
+  const entradas = [entrada({ occurredAt: mesmo }), entrada({ occurredAt: mesmo })];
+  assert.equal(projectConsentFromLedger(entradas, alvo(), FIM).ambiguidade, null);
+  assert.deepEqual(decideConsentFromLedger(entradas, alvo(), FIM, AGORA), { permitido: true, motivo: null });
+});
+
+test('RAZÃO: instante ilegível nega, mesmo havendo concessão válida depois', () => {
+  // A entrada podre pode ser justamente a revogação. Descartá-la como ruído
+  // seria descartar revogação.
+  for (const podre of ['ontem', '', null, undefined]) {
+    const entradas = [entrada({ occurredAt: podre }), entrada({ occurredAt: ANTES })];
+    const p = projectConsentFromLedger(entradas, alvo(), FIM);
+    assert.equal(p.registro, null, 'instante ' + JSON.stringify(podre));
+    assert.equal(p.ambiguidade, 'instante_invalido');
+    assert.equal(decideConsentFromLedger(entradas, alvo(), FIM, AGORA).motivo, 'sem_instante_de_concessao');
+  }
+});
+
+test('RAZÃO: tipo de entrada desconhecido nega em vez de ser ignorado', () => {
+  for (const tipo of ['SUSPENDED', 'granted', '', null]) {
+    const entradas = [entrada({ occurredAt: ANTES }), entrada({ kind: tipo, occurredAt: new Date('2026-12-02T00:00:00.000Z') })];
+    assert.equal(projectConsentFromLedger(entradas, alvo(), FIM).ambiguidade, 'tipo_desconhecido', 'tipo ' + JSON.stringify(tipo));
+    assert.equal(decideConsentFromLedger(entradas, alvo(), FIM, AGORA).motivo, 'registros_conflitantes');
+  }
+  assert.deepEqual([...CONSENT_LEDGER_KINDS], ['GRANTED', 'REVOKED']);
+});
+
+test('ISOLAMENTO NA RAZÃO: entrada de outra organização, evento, titular ou finalidade é ignorada', () => {
+  const foras = [
+    entrada({ organizationId: 'org-2' }), entrada({ eventId: 'ev-2' }),
+    entrada({ personId: 'p-9' }), entrada({ purpose: 'OUTRA_COISA' }),
+  ];
+  const p = projectConsentFromLedger(foras, alvo(), FIM);
+  assert.equal(p.consideradas, 0);
+  assert.equal(p.ignoradas, 4);
+  assert.equal(p.registro, null);
+  assert.equal(decideConsentFromLedger(foras, alvo(), FIM, AGORA).motivo, 'sem_registro');
+  assert.equal(decideConsentFromLedger([], alvo(), FIM, AGORA).motivo, 'sem_registro');
+});
+
+test('RAZÃO: validade vinda da concessão é respeitada, e validade podre não vira validade eterna', () => {
+  const expirada = [entrada({ occurredAt: ANTES, expiresAt: new Date('2026-12-03T00:00:00.000Z') })];
+  assert.equal(decideConsentFromLedger(expirada, alvo(), FIM, AGORA).motivo, 'expirado');
+  const futura = [entrada({ occurredAt: ANTES, expiresAt: DEPOIS })];
+  assert.deepEqual(decideConsentFromLedger(futura, alvo(), FIM, AGORA), { permitido: true, motivo: null });
+  const podre = [entrada({ occurredAt: ANTES, expiresAt: 'semana que vem' })];
+  assert.equal(decideConsentFromLedger(podre, alvo(), FIM, AGORA).motivo, 'expirado');
+});
+
+test('RAZÃO: revogação sem concessão anterior nega por revogado, não por falta de concessão', () => {
+  const entradas = [entrada({ kind: 'REVOKED', occurredAt: ANTES })];
+  const p = projectConsentFromLedger(entradas, alvo(), FIM);
+  assert.equal(p.registro.grantedAt.getTime(), ANTES.getTime());
+  assert.equal(decideConsentFromLedger(entradas, alvo(), FIM, AGORA).motivo, 'revogado');
+});
+
+test('RAZÃO: procedência inválida na entrada vigente nega, como no registro gravado', () => {
+  const entradas = [entrada({ occurredAt: ANTES, source: 'LIGAÇÃO' })];
+  assert.equal(decideConsentFromLedger(entradas, alvo(), FIM, AGORA).motivo, 'procedencia_desconhecida');
+});
+
+test('RAZÃO: finalidade fora da lista nega antes de olhar a razão', () => {
+  assert.equal(decideConsentFromLedger([entrada({ purpose: 'QUALQUER' })], alvo(), 'QUALQUER', AGORA).motivo, 'outra_finalidade');
+});
+
+test('RAZÃO: concessão datada no futuro não autoriza, mesmo sendo a última entrada', () => {
+  const entradas = [entrada({ occurredAt: DEPOIS })];
+  assert.equal(decideConsentFromLedger(entradas, alvo(), FIM, AGORA).motivo, 'concessao_no_futuro');
 });

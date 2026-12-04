@@ -42,6 +42,18 @@
 export const COMMUNICATION_CONSENT_PURPOSES = ['EVENT_BULK_AUTHORS'] as const;
 export type CommunicationConsentPurpose = typeof COMMUNICATION_CONSENT_PURPOSES[number];
 
+/**
+ * Procedencias admitidas: COMO o consentimento foi colhido.
+ *
+ * Espelha, byte a byte, o CHECK `source IN ('AUTHOR_PORTAL', 'OPERATOR',
+ * 'IMPORT')` da migration `20261203220000_event_author_communication_consent`,
+ * onde a coluna e NOT NULL. Lista fechada nas duas pontas, pela mesma razao
+ * que a finalidade: "veio de algum lugar" nao e base legal, e procedencia
+ * desconhecida nao e auditavel.
+ */
+export const COMMUNICATION_CONSENT_SOURCES = ['AUTHOR_PORTAL', 'OPERATOR', 'IMPORT'] as const;
+export type CommunicationConsentSource = typeof COMMUNICATION_CONSENT_SOURCES[number];
+
 /** Motivos de recusa. São o que a auditoria e a tela mostram. */
 export const CONSENT_DENIAL_REASONS = [
   'sem_registro',
@@ -62,6 +74,11 @@ export const CONSENT_DENIAL_REASONS = [
   // Titular que autorizou, mas cujo endereco e compartilhado com outro que
   // NAO autorizou. O endereco inteiro cai.
   'endereco_compartilhado_bloqueado',
+  // Registro sem procedencia declarada, ou com procedencia fora da lista
+  // fechada. Consentimento que ninguem consegue demonstrar como foi colhido
+  // nao autoriza envio: a LGPD exige poder DEMONSTRAR o consentimento, e
+  // procedencia e parte dessa demonstracao.
+  'procedencia_desconhecida',
 ] as const;
 export type ConsentDenialReason = typeof CONSENT_DENIAL_REASONS[number];
 
@@ -79,6 +96,13 @@ export interface CommunicationConsentRecord {
   readonly grantedAt: Date | string | null;
   readonly revokedAt?: Date | string | null;
   readonly expiresAt?: Date | string | null;
+  /**
+   * Procedencia, OBRIGATORIA no tipo de proposito: quem construir um registro
+   * em TypeScript e obrigado pelo compilador a dizer de onde ele veio. Aceita
+   * `null` porque registro vindo de importacao antiga ou de cache pode nao ter
+   * a coluna, e nesse caso a decisao NEGA em vez de supor.
+   */
+  readonly source: string | null;
 }
 
 export interface ConsentDecision {
@@ -113,6 +137,10 @@ export function isCommunicationConsentPurpose(valor: unknown): valor is Communic
   return typeof valor === 'string' && COMMUNICATION_CONSENT_PURPOSES.some(p => p === valor);
 }
 
+export function isCommunicationConsentSource(valor: unknown): valor is CommunicationConsentSource {
+  return typeof valor === 'string' && COMMUNICATION_CONSENT_SOURCES.some(f => f === valor);
+}
+
 /**
  * Decide um consentimento contra um escopo e uma finalidade, num instante.
  *
@@ -137,6 +165,11 @@ export function decideCommunicationConsent(
   if (registro.organizationId !== escopo.organizationId) return nega('outra_organizacao');
   if (registro.eventId !== escopo.eventId) return nega('outro_evento');
   if (registro.personId !== escopo.personId) return nega('outro_titular');
+  // Procedencia antes dos instantes, de proposito: registro que ninguem sabe
+  // como foi colhido nao e consentimento demonstravel, e a data de concessao
+  // nao conserta isso. O banco tambem recusa, por CHECK e NOT NULL — duas
+  // camadas, e a de cima nao sai porque a de baixo existe.
+  if (!isCommunicationConsentSource(registro.source)) return nega('procedencia_desconhecida');
 
   const concedido = instanteOuCorrompido(registro.grantedAt);
   if (concedido === null || concedido === 'corrompido') return nega('sem_instante_de_concessao');
@@ -371,4 +404,194 @@ export function revalidateBeforeDispatch(
     else descartar.push({ email: destinatario.email, motivo: recusa });
   }
   return { manter, descartar };
+}
+
+// ===========================================================================
+// RAZAO APPEND-ONLY: historico, e nao estado atual
+// ===========================================================================
+//
+// POR QUE EXISTE, NAS PALAVRAS DO PROBLEMA
+// ----------------------------------------
+// `EventAuthorCommunicationConsent` guarda a decisao VIGENTE de cada titular
+// por finalidade — uma linha por (organizacao, evento, titular, finalidade).
+// Reconceder depois de revogar sobrescreve `grantedAt` e limpa `revokedAt`, e
+// o instante da revogacao anterior SE PERDE. Para consentimento isso nao e
+// detalhe: a prova de que alguem revogou em determinado dia e justamente o que
+// se precisa mostrar depois.
+//
+// Entao sao duas coisas distintas, e misturar as duas e o erro a evitar:
+//
+//   razao (append-only)  -> o que aconteceu, em ordem, com procedencia e autor
+//   projecao (vigente)   -> o que vale agora, para a consulta quente
+//
+// Mesma divisao de `EventOperatorGrantEvent` (razao) e `EventOperatorGrant`
+// (projecao) em `operator-capability.prisma`, e pela mesma razao declarada la:
+// a projecao existe para a consulta ser um indice, e PODE SER RECONSTRUIDA a
+// qualquer momento a partir da razao. `projectConsentFromLedger` abaixo e esse
+// reconstrutor, e e puro — da para conferir a projecao contra a razao sem
+// banco, e e isso que torna a trilha auditavel em vez de apenas armazenada.
+//
+// ESCOPO MINIMO, DE PROPOSITO
+// ---------------------------
+// A ordem pedia avaliar "a necessidade de uma trilha historica minima para
+// concessao, revogacao e reconcessao, sem ampliar desnecessariamente o
+// escopo". Sao exatamente dois tipos de entrada, GRANTED e REVOKED, porque
+// reconcessao e um GRANTED posterior a um REVOKED — nao precisa de tipo
+// proprio. Nada de diff de campos, nada de versionamento de texto.
+//
+// ORDEM AMBIGUA NAO DECIDE
+// ------------------------
+// A projecao recusa quando a razao nao determina um resultado: instante
+// corrompido ou ausente, tipo desconhecido, e — o caso que importa — GRANTED e
+// REVOKED no MESMO instante. Nesse empate, qual deles "venceu" dependeria da
+// ordem em que o SELECT devolveu as linhas, e autorizacao que depende da ordem
+// do array nao e autorizacao. Foi o achado `r4790941580` desta propria PR, e a
+// licao vale igual aqui.
+
+/** Tipos de entrada da razao. Reconcessao e um GRANTED posterior. */
+export const CONSENT_LEDGER_KINDS = ['GRANTED', 'REVOKED'] as const;
+export type ConsentLedgerKind = typeof CONSENT_LEDGER_KINDS[number];
+
+export function isConsentLedgerKind(valor: unknown): valor is ConsentLedgerKind {
+  return typeof valor === 'string' && CONSENT_LEDGER_KINDS.some(k => k === valor);
+}
+
+/**
+ * Uma entrada da razao. Nunca sofre UPDATE nem DELETE: revogar e inserir uma
+ * linha nova, e e por isso que o historico nao se perde.
+ */
+export interface CommunicationConsentLedgerEntry {
+  readonly organizationId: string;
+  readonly eventId: string;
+  readonly personId: string;
+  readonly purpose: string;
+  readonly kind: string;
+  /** Procedencia da ACAO, exigida tambem na revogacao. */
+  readonly source: string | null;
+  readonly occurredAt: Date | string | null;
+  /** So faz sentido em GRANTED; o banco recusa em REVOKED por CHECK. */
+  readonly expiresAt?: Date | string | null;
+  readonly actorUserId?: string | null;
+  readonly reason?: string | null;
+}
+
+/** Por que a razao nao determinou um resultado. `null` e razao legivel. */
+export type ConsentLedgerAmbiguity = 'instante_invalido' | 'tipo_desconhecido' | 'empate_no_instante';
+
+export interface ConsentLedgerProjection {
+  /**
+   * O registro vigente reconstruido, ou `null` quando a razao nao tem nenhuma
+   * entrada no escopo e finalidade pedidos, ou nao e legivel.
+   */
+  readonly registro: CommunicationConsentRecord | null;
+  /** Entradas que pertencem ao escopo e a finalidade pedidos. */
+  readonly consideradas: number;
+  /** Entradas de outro escopo, outro titular ou outra finalidade. */
+  readonly ignoradas: number;
+  readonly ambiguidade: ConsentLedgerAmbiguity | null;
+}
+
+/**
+ * Reconstroi o estado vigente de UM titular a partir da razao.
+ *
+ * Nao recebe `agora` e nao olha o relogio: expiracao, concessao no futuro e
+ * revogacao sao julgadas por `decideCommunicationConsent`, que ja faz isso e
+ * ja tem mutante provando cada borda. Aqui so se responde "qual e o registro
+ * vigente segundo o historico", e essa resposta nao depende do instante em que
+ * se pergunta.
+ */
+export function projectConsentFromLedger(
+  entradas: readonly CommunicationConsentLedgerEntry[],
+  escopo: CommunicationConsentScope,
+  finalidade: string,
+): ConsentLedgerProjection {
+  let ignoradas = 0;
+  const consideradas: { entrada: CommunicationConsentLedgerEntry; instante: Date }[] = [];
+  let instanteInvalido = false;
+  let tipoDesconhecido = false;
+
+  for (const entrada of entradas) {
+    if (entrada.organizationId !== escopo.organizationId
+      || entrada.eventId !== escopo.eventId
+      || entrada.personId !== escopo.personId
+      || entrada.purpose !== finalidade) { ignoradas++; continue; }
+    // Entrada no escopo com instante ilegivel NAO pode ser descartada como
+    // ruido: ela pode ser exatamente a revogacao, e descartar revogacao e o
+    // pior erro possivel aqui. Marca e nega.
+    const quando = instanteOuCorrompido(entrada.occurredAt);
+    if (quando === null || quando === 'corrompido') { instanteInvalido = true; consideradas.push({ entrada, instante: new Date(0) }); continue; }
+    if (!isConsentLedgerKind(entrada.kind)) { tipoDesconhecido = true; }
+    consideradas.push({ entrada, instante: quando });
+  }
+
+  if (consideradas.length === 0) return { registro: null, consideradas: 0, ignoradas, ambiguidade: null };
+  if (instanteInvalido) return { registro: null, consideradas: consideradas.length, ignoradas, ambiguidade: 'instante_invalido' };
+  if (tipoDesconhecido) return { registro: null, consideradas: consideradas.length, ignoradas, ambiguidade: 'tipo_desconhecido' };
+
+  let ultimo = consideradas[0].instante.getTime();
+  for (const item of consideradas) if (item.instante.getTime() > ultimo) ultimo = item.instante.getTime();
+  const noUltimoInstante = consideradas.filter(item => item.instante.getTime() === ultimo);
+  const tipos = new Set(noUltimoInstante.map(item => item.entrada.kind));
+  // Duas entradas iguais no mesmo instante sao inofensivas; GRANTED e REVOKED
+  // no mesmo instante nao, porque a ordem decidiria.
+  if (tipos.size > 1) return { registro: null, consideradas: consideradas.length, ignoradas, ambiguidade: 'empate_no_instante' };
+
+  const vigente = noUltimoInstante[0].entrada;
+  if (vigente.kind === 'REVOKED') {
+    // `grantedAt` recebe a concessao mais recente ANTERIOR a revogacao, para
+    // que a recusa saia como `revogado` — o motivo verdadeiro — e nao como
+    // `sem_instante_de_concessao`, que mandaria o operador procurar o problema
+    // no lugar errado. Sem concessao anterior, o proprio instante da revogacao
+    // serve: a decisao nega de todo modo.
+    let concessao: Date | null = null;
+    for (const item of consideradas) {
+      if (item.entrada.kind !== 'GRANTED') continue;
+      if (item.instante.getTime() > ultimo) continue;
+      if (concessao === null || item.instante.getTime() > concessao.getTime()) concessao = item.instante;
+    }
+    return {
+      registro: {
+        organizationId: escopo.organizationId, eventId: escopo.eventId, personId: escopo.personId,
+        purpose: vigente.purpose, source: vigente.source,
+        grantedAt: concessao ?? new Date(ultimo), revokedAt: new Date(ultimo), expiresAt: null,
+      },
+      consideradas: consideradas.length, ignoradas, ambiguidade: null,
+    };
+  }
+
+  const expira = instanteOuCorrompido(vigente.expiresAt);
+  return {
+    registro: {
+      organizationId: escopo.organizationId, eventId: escopo.eventId, personId: escopo.personId,
+      purpose: vigente.purpose, source: vigente.source,
+      grantedAt: new Date(ultimo), revokedAt: null,
+      // Validade corrompida NAO vira "sem validade", que autorizaria para
+      // sempre: vira a string original, e `decideCommunicationConsent` nega
+      // por `expirado`.
+      expiresAt: expira === 'corrompido' ? (vigente.expiresAt ?? null) : expira,
+    },
+    consideradas: consideradas.length, ignoradas, ambiguidade: null,
+  };
+}
+
+/**
+ * Decide direto da razao, sem passar pela projecao gravada.
+ *
+ * E o caminho da auditoria: comparar esta decisao com a que a projecao produz
+ * mostra divergencia entre historico e estado. Divergir e defeito de quem
+ * escreve a projecao, e esta funcao e como se descobre.
+ */
+export function decideConsentFromLedger(
+  entradas: readonly CommunicationConsentLedgerEntry[],
+  escopo: CommunicationConsentScope,
+  finalidade: string,
+  agora: Date,
+): ConsentDecision {
+  if (!isCommunicationConsentPurpose(finalidade)) return nega('outra_finalidade');
+  const projecao = projectConsentFromLedger(entradas, escopo, finalidade);
+  if (projecao.ambiguidade === 'instante_invalido') return nega('sem_instante_de_concessao');
+  // Tipo desconhecido e empate no mesmo instante sao o mesmo defeito do
+  // registros_conflitantes: estado em que a autorizacao dependeria da ordem.
+  if (projecao.ambiguidade !== null) return nega('registros_conflitantes');
+  return decideCommunicationConsent(projecao.registro, escopo, finalidade, agora);
 }
