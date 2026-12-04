@@ -273,3 +273,23 @@ test('ENDEREÇO COMPARTILHADO: revogação de um titular no banco derruba o ende
   assert.equal(depois.excludedByReason.revogado, 1);
   assert.equal(depois.excludedByReason.endereco_compartilhado_bloqueado, 1);
 });
+
+test('EMPATE POR VALIDADE DIVERGENTE, gravado no banco, nega (achado r4794904940)', async () => {
+  // A razão não tem unicidade, então o banco ACEITA duas concessões no mesmo
+  // instante com validades diferentes — uma vigente e outra já expirada. Se a
+  // reconstrução escolhesse a primeira do SELECT, a decisão dependeria da
+  // ordem das linhas. Tem de negar, e nas duas ordens de leitura.
+  const e = escopo();
+  const mesmo = new Date('2026-12-02T00:00:00.000Z');
+  await razao.createMany({ data: [
+    { ...e, purpose: FIM, kind: 'GRANTED', source: 'AUTHOR_PORTAL', occurredAt: mesmo, expiresAt: new Date('2027-06-01T00:00:00.000Z') },
+    { ...e, purpose: FIM, kind: 'GRANTED', source: 'AUTHOR_PORTAL', occurredAt: mesmo, expiresAt: new Date('2026-12-03T00:00:00.000Z') },
+  ] });
+  assert.equal(await razao.count({ where: { organizationId: e.organizationId } }), 2,
+    'a razão aceita as duas: é append-only e não tem unicidade');
+  for (const ordem of ['asc', 'desc']) {
+    const entradas = await razao.findMany({ where: { ...e, purpose: FIM }, orderBy: { expiresAt: ordem } });
+    assert.equal(projectConsentFromLedger(entradas, e, FIM).ambiguidade, 'empate_no_instante', 'ordem ' + ordem);
+    assert.equal(decideConsentFromLedger(entradas, e, FIM, new Date()).motivo, 'registros_conflitantes');
+  }
+});

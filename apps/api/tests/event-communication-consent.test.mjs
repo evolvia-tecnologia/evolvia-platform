@@ -579,3 +579,80 @@ test('RAZÃO: concessão datada no futuro não autoriza, mesmo sendo a última e
   const entradas = [entrada({ occurredAt: DEPOIS })];
   assert.equal(decideConsentFromLedger(entradas, alvo(), FIM, AGORA).motivo, 'concessao_no_futuro');
 });
+
+// ------------------- empate por campo decisório divergente (r4794904940)
+
+test('EMPATE: dois GRANTED no mesmo instante com validades diferentes negam, nas duas ordens', () => {
+  // Achado r4794904940. Comparar só o tipo deixava `noUltimoInstante[0]`
+  // escolher qual concessão valia — uma vigente, outra expirada — e a ordem do
+  // array decidia entre permitido e expirado.
+  const mesmo = new Date('2026-12-02T00:00:00.000Z');
+  const vigenteAinda = entrada({ occurredAt: mesmo, expiresAt: DEPOIS });
+  const jaExpirada = entrada({ occurredAt: mesmo, expiresAt: new Date('2026-12-03T00:00:00.000Z') });
+  for (const ordem of [[vigenteAinda, jaExpirada], [jaExpirada, vigenteAinda]]) {
+    const p = projectConsentFromLedger(ordem, alvo(), FIM);
+    assert.equal(p.registro, null);
+    assert.equal(p.ambiguidade, 'empate_no_instante');
+    const d = decideConsentFromLedger(ordem, alvo(), FIM, AGORA);
+    assert.equal(d.permitido, false);
+    assert.equal(d.motivo, 'registros_conflitantes');
+  }
+});
+
+test('EMPATE: dois GRANTED no mesmo instante com procedências diferentes negam, nas duas ordens', () => {
+  // Procedência decide: uma inválida nega por procedencia_desconhecida. Duas
+  // válidas e diferentes também não podem ser desempatadas pela ordem.
+  const mesmo = new Date('2026-12-02T00:00:00.000Z');
+  const pares = [
+    [entrada({ occurredAt: mesmo, source: 'AUTHOR_PORTAL' }), entrada({ occurredAt: mesmo, source: 'IMPORT' })],
+    [entrada({ occurredAt: mesmo, source: 'AUTHOR_PORTAL' }), entrada({ occurredAt: mesmo, source: 'TELEFONE' })],
+    [entrada({ occurredAt: mesmo, source: 'AUTHOR_PORTAL' }), entrada({ occurredAt: mesmo, source: null })],
+  ];
+  for (const [a, b] of pares) {
+    for (const ordem of [[a, b], [b, a]]) {
+      assert.equal(projectConsentFromLedger(ordem, alvo(), FIM).ambiguidade, 'empate_no_instante',
+        'procedências ' + String(a.source) + ' e ' + String(b.source));
+      assert.equal(decideConsentFromLedger(ordem, alvo(), FIM, AGORA).motivo, 'registros_conflitantes');
+    }
+  }
+});
+
+test('EMPATE: duas revogações no mesmo instante com procedências diferentes negam', () => {
+  const mesmo = new Date('2026-12-02T00:00:00.000Z');
+  const entradas = [
+    entrada({ kind: 'REVOKED', occurredAt: mesmo, source: 'OPERATOR' }),
+    entrada({ kind: 'REVOKED', occurredAt: mesmo, source: 'AUTHOR_PORTAL' }),
+  ];
+  assert.equal(projectConsentFromLedger(entradas, alvo(), FIM).ambiguidade, 'empate_no_instante');
+});
+
+test('duplicata EQUIVALENTE no mesmo instante passa, inclusive com a data escrita de outro jeito', () => {
+  // O conservadorismo não pode virar bloqueio geral: linha repetida com os
+  // mesmos campos decisórios é inofensiva numa razão append-only.
+  const mesmo = new Date('2026-12-02T00:00:00.000Z');
+  const casos = [
+    [entrada({ occurredAt: mesmo, expiresAt: DEPOIS }), entrada({ occurredAt: mesmo, expiresAt: DEPOIS })],
+    // Mesmo instante de validade, escrito como Date e como texto ISO.
+    [entrada({ occurredAt: mesmo, expiresAt: DEPOIS }), entrada({ occurredAt: mesmo, expiresAt: DEPOIS.toISOString() })],
+    // actorUserId e reason divergem: não decidem, logo não empatam.
+    [entrada({ occurredAt: mesmo, actorUserId: 'u-1', reason: 'portal' }), entrada({ occurredAt: mesmo, actorUserId: 'u-2', reason: 'planilha' })],
+  ];
+  for (const [a, b] of casos) {
+    for (const ordem of [[a, b], [b, a]]) {
+      const p = projectConsentFromLedger(ordem, alvo(), FIM);
+      assert.equal(p.ambiguidade, null, 'duplicata equivalente não é empate');
+      assert.deepEqual(decideConsentFromLedger(ordem, alvo(), FIM, AGORA), { permitido: true, motivo: null });
+    }
+  }
+});
+
+test('empate no instante MAIS ANTIGO não atrapalha, porque só o último decide', () => {
+  const antigo = new Date('2026-12-01T00:00:00.000Z');
+  const entradas = [
+    entrada({ occurredAt: antigo, expiresAt: DEPOIS }),
+    entrada({ occurredAt: antigo, expiresAt: new Date('2026-12-02T00:00:00.000Z') }),
+    entrada({ kind: 'REVOKED', occurredAt: new Date('2026-12-03T00:00:00.000Z') }),
+  ];
+  assert.equal(projectConsentFromLedger(entradas, alvo(), FIM).ambiguidade, null);
+  assert.equal(decideConsentFromLedger(entradas, alvo(), FIM, AGORA).motivo, 'revogado');
+});

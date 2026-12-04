@@ -457,6 +457,21 @@ export function isConsentLedgerKind(valor: unknown): valor is ConsentLedgerKind 
 }
 
 /**
+ * Os campos de uma entrada que MUDAM a decisao, reduzidos a uma string
+ * comparavel. Validade entra pelo valor do instante, e nao pelo objeto, para
+ * que `Date` e a mesma data em texto contem como iguais; validade corrompida
+ * entra pelo texto original, para que duas corrupcoes diferentes nao se
+ * confundam.
+ */
+function assinaturaDecisoria(entrada: CommunicationConsentLedgerEntry): string {
+  const expira = instanteOuCorrompido(entrada.expiresAt);
+  const validade = expira === null ? 'sem-validade'
+    : expira === 'corrompido' ? 'corrompida:' + String(entrada.expiresAt)
+      : String(expira.getTime());
+  return [entrada.kind, String(entrada.source), validade].join('\u0000');
+}
+
+/**
  * Uma entrada da razao. Nunca sofre UPDATE nem DELETE: revogar e inserir uma
  * linha nova, e e por isso que o historico nao se perde.
  */
@@ -531,10 +546,20 @@ export function projectConsentFromLedger(
   let ultimo = consideradas[0].instante.getTime();
   for (const item of consideradas) if (item.instante.getTime() > ultimo) ultimo = item.instante.getTime();
   const noUltimoInstante = consideradas.filter(item => item.instante.getTime() === ultimo);
-  const tipos = new Set(noUltimoInstante.map(item => item.entrada.kind));
-  // Duas entradas iguais no mesmo instante sao inofensivas; GRANTED e REVOKED
-  // no mesmo instante nao, porque a ordem decidiria.
-  if (tipos.size > 1) return { registro: null, consideradas: consideradas.length, ignoradas, ambiguidade: 'empate_no_instante' };
+  // Empate se olha TODOS os campos que decidem, e nao so o tipo.
+  //
+  // Achado `r4794904940` desta PR: comparar apenas `kind` deixava passar dois
+  // GRANTED no mesmo instante com `expiresAt` diferentes — um vigente e outro
+  // expirado —, e ai `noUltimoInstante[0]` escolhia qual valia, de novo pela
+  // ordem do array. `source` tem o mesmo efeito, porque procedencia invalida
+  // nega. Entao a assinatura cobre os tres, e duplicata EQUIVALENTE continua
+  // passando, que e o caso legitimo.
+  //
+  // `actorUserId` e `reason` ficam DE FORA de proposito: identificam quem agiu
+  // e por que, nao mudam a decisao, e incluir qualquer um deles faria duas
+  // linhas inofensivas negarem.
+  const assinaturas = new Set(noUltimoInstante.map(item => assinaturaDecisoria(item.entrada)));
+  if (assinaturas.size > 1) return { registro: null, consideradas: consideradas.length, ignoradas, ambiguidade: 'empate_no_instante' };
 
   const vigente = noUltimoInstante[0].entrada;
   if (vigente.kind === 'REVOKED') {
