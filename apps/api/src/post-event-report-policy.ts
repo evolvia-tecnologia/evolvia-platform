@@ -2,7 +2,7 @@ import type { RegistrationField } from './registration-forms.service';
 
 export type ReportRegistration = {
   status: string; expiresAt: Date | null; categoryId: string;
-  category: { name: string }; basePriceCents?: number; finalPriceCents: number;
+  category: { name: string }; basePriceCents?: number | null; finalPriceCents: number;
   registrationData: unknown; registrationFormVersion: number | null;
   checkIn: { checkedInAt: Date } | null;
   checkout: { status: string; amountCents: number; paidAt?: Date | null } | null;

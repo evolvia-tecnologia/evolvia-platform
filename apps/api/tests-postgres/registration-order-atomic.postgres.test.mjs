@@ -421,11 +421,14 @@ test('G08.5 dez inscrições, quatro isenções e um checkout agrupado', async (
   assert.equal(report.registration.absent, 2);
   assert.equal(report.registration.attendancePercent, 80);
   assert.deepEqual(report.credentialPrints, { issued: 7, confirmed: 6 });
-  const metrics = Object.fromEntries(postEventBiReport(report).rows.map(row => [row.metric, row.value]));
+  const bi = postEventBiReport(report);
+  assert.equal(bi.schemaVersion, 1);
+  assert.ok(bi.rows.every(row => ['count', 'BRL_cents'].includes(row.unit) && Number.isSafeInteger(row.value)));
+  const metrics = Object.fromEntries(bi.rows.map(row => [row.metric, row.value]));
   for (const [key, value] of Object.entries({
     'registration.confirmed': 10, 'registration.list_price': 150000, 'registration.discount': 60000,
     'registration.confirmed_price': 90000, 'payment.received': 90000, 'payment.paid': 6, 'payment.exempt': 4,
-    'attendance.present': 8, 'attendance.absent': 2, 'attendance.percent': 80, 'credential.issued': 7,
+    'attendance.present': 8, 'attendance.absent': 2, 'credential.issued': 7,
     'credential.print_confirmed': 6,
   })) {
     assert.equal(metrics[key], value, key);
