@@ -38,6 +38,11 @@ jobs:
           services:
             api:
               ports: !reset []
+            web:
+              environment:
+                HOSTNAME: 0.0.0.0
+              healthcheck:
+                test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/master >/dev/null 2>&1"]
           COMPOSE
           jwt=$(openssl rand -hex 32)
           echo "::add-mask::$jwt"
@@ -51,7 +56,11 @@ jobs:
         run: |
           set -Eeuo pipefail
           docker compose --env-file .env.ci config --quiet
-          docker compose --env-file .env.ci up --build --detach --wait web master-proxy
+          if ! docker compose --env-file .env.ci up --build --detach --wait web master-proxy; then
+            docker compose --env-file .env.ci logs --no-color --tail=25 web
+            exit 1
+          fi
+          curl -fsS --max-time 10 http://127.0.0.1:3001/master >/dev/null
           api=$(docker compose --env-file .env.ci ps -q api)
           test "$(docker inspect "$api" --format '{{len .HostConfig.PortBindings}}')" = 0
       - name: Executar primeiro acesso e recuperação Master pelo socket
@@ -61,7 +70,7 @@ jobs:
           install -m 0644 scripts/ci-master-socket-front.mjs "$script"
           log=$(mktemp)
           pidfile=$(mktemp)
-          chmod 666 "$pidfile"
+          sudo chown www-data "$pidfile"
           cleanup() {
             if [[ -s "$pidfile" ]]; then sudo kill "$(cat "$pidfile")" 2>/dev/null || true; fi
             rm -f "$script" "$log" "$pidfile" scripts/.ci-master-e7.mjs
