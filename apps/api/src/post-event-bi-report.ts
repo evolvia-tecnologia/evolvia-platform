@@ -1,7 +1,7 @@
 import type { readPostEventReport } from './post-event-report-reader';
 
 type Source = Awaited<ReturnType<typeof readPostEventReport>>;
-type Row = { metric: string; dimension: string | null; value: number; unit: 'count' | 'BRL_cents' };
+type Row = { metric: string; dimension: string | null; value: number; unit: 'count' | 'BRL_cents' | 'percent' };
 
 const SCIENTIFIC_STATUSES = new Set(['DRAFT', 'INCOMPLETE', 'SUBMITTED', 'UNDER_REVIEW', 'ACCEPTED', 'REJECTED', 'ACCEPTED_WITH_CHANGES']);
 
@@ -9,7 +9,7 @@ const SCIENTIFIC_STATUSES = new Set(['DRAFT', 'INCOMPLETE', 'SUBMITTED', 'UNDER_
 export function postEventBiReport(report: Source) {
   const rows: Row[] = [];
   const add = (metric: string, value: number, unit: Row['unit'] = 'count', dimension: string | null = null) => {
-    if (Number.isSafeInteger(value) && value >= 0) rows.push({ metric, dimension, value, unit });
+    if (value >= 0 && (unit === 'percent' ? Number.isFinite(value) && value <= 100 : Number.isSafeInteger(value))) rows.push({ metric, dimension, value, unit });
   };
   const r = report.registration;
   add('registration.confirmed', r.confirmed);
@@ -18,6 +18,11 @@ export function postEventBiReport(report: Source) {
   add('reservation.cancelled', r.cancelled);
   if (report.attendanceEnabled) {
     add('attendance.present', r.present); add('attendance.absent', r.absent);
+    if (r.attendancePercent !== null) add('attendance.percent', r.attendancePercent, 'percent');
+    if (report.credentialPrints) {
+      add('credential.issued', report.credentialPrints.issued);
+      add('credential.print_confirmed', report.credentialPrints.confirmed);
+    }
     for (const row of report.firstCheckInByDay) {
       if (/^\d{4}-\d{2}-\d{2}$/.test(row.label)) add('attendance.first_by_day', row.count, 'count', row.label);
     }
@@ -27,6 +32,9 @@ export function postEventBiReport(report: Source) {
     add('payment.paid', p.paid); add('payment.exempt', p.exempt);
     add('payment.review', p.review); add('payment.unverified', p.unverified);
     add('payment.received', p.receivedCents, 'BRL_cents');
+    add('registration.list_price', p.listPriceCents, 'BRL_cents');
+    add('registration.discount', p.discountCents, 'BRL_cents');
+    add('payment.sandbox_refunded', p.sandboxRefundedCents, 'BRL_cents');
     add('registration.confirmed_price', p.confirmedPriceCents, 'BRL_cents');
   }
   if (report.visits) {
