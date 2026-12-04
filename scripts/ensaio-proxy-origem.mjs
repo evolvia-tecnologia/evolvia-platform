@@ -56,17 +56,27 @@
  * 1. NAO EXECUTADO POR MIM. O ambiente em que escrevo tem cliente Docker mas
  *    nao tem daemon. Verifiquei com `node --check` e com o teste do nucleo
  *    puro. Cada saida e evidencia a conferir, nao resultado previsto.
- * 2. O prefixo da rota Master vem de `--base`, com default `platform/master`.
- *    Eu NAO li o decorador `@Controller` para confirmar. Se estiver errado,
- *    nenhuma origem e gravada e a fase ABORTA com o HTTP observado — caminho
- *    errado nunca aprova em silencio. Confirme e ajuste.
+ * 2. CONFIRMADO, e nao mais suposicao minha. O prefixo e `platform/master`,
+ *    lido no decorador `@Controller('platform/master')` de
+ *    `apps/api/src/platform-master.controller.ts` (blob 5506c699 em b383db0b),
+ *    com `@Post('enrollment/challenge')` no metodo: o caminho completo e
+ *    `/platform/master/enrollment/challenge`, exatamente o default de `--base`.
+ *    A guarda continua valendo: prefixo errado nao grava origem nenhuma e a
+ *    fase ABORTA com o HTTP observado, entao caminho errado nunca aprova em
+ *    silencio.
  * 3. E1b (identidade efetiva do peer) exige recriar a API entre duas rodadas,
  *    porque `configureTrustedProxy` roda em `bootstrap()`. Nao oriento docker
  *    daqui: use `--e1b=sem-confianca` e depois `--e1b=com-confianca`, e o
  *    script compara sem imprimir hash.
- * 4. E7 (jornada Master pelo socket) nao esta aqui. `ci-master-enrollment.mjs`
- *    ja faz a jornada, mas fixa `http://127.0.0.1:4000`; aponta-la ao socket
- *    e mudanca em arquivo de outro autor, e nao faco sem ordem.
+ * 4. E7 (jornada Master pelo socket): a alteracao minima foi autorizada e esta
+ *    feita. `ci-master-enrollment.mjs` passou a ler `EVOLVIA_MASTER_API_BASE`,
+ *    com o literal anterior como default byte a byte — o CI nao muda de
+ *    comportamento. O ensaio aponta essa base para um encaminhador TCP->unix
+ *    na frente do socket, porque `fetch` do Node nao fala socket Unix.
+ *    ESCOPO DECLARADO: isso cobre as chamadas que aquele script faz a API. O
+ *    salto web->API e decidido por `EVOLVIA_API_INTERNAL_URL` no Compose, e
+ *    atravessar o socket tambem nele e mudanca de ambiente do ensaio, nao de
+ *    arquivo. E7 completo exige as duas; a parte que era de codigo esta feita.
  */
 import assert from 'node:assert/strict';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
