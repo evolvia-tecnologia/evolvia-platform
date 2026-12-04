@@ -125,7 +125,14 @@ export class EventAuthorCommunicationConsentService {
    */
   private async travar(tx: Prisma.TransactionClient, chave: { organizationId: string; eventId: string; personId: string; purpose: string }) {
     const texto = [chave.organizationId, chave.eventId, chave.personId, chave.purpose].join('\u0000');
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${texto}))`;
+    // `$executeRaw` e nao `$queryRaw`: `pg_advisory_xact_lock` devolve `void`,
+    // e `$queryRaw` tenta DESSERIALIZAR as colunas do resultado — tipo `void`
+    // nao tem desserializador no cliente, entao a chamada falha em tempo de
+    // execucao mesmo com o SQL correto. `$executeRaw` descarta as linhas e so
+    // executa, que e exatamente o que uma trava precisa. Diagnostico a partir
+    // da falha do job `Migration e integração` em 85515d88: o typecheck passa
+    // nas duas formas, e so a execucao distingue.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${texto}))`;
   }
 
   private async ultimaAcao(tx: Prisma.TransactionClient, chave: { organizationId: string; eventId: string; personId: string; purpose: string }) {

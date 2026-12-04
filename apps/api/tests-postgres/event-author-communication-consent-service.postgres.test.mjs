@@ -320,7 +320,10 @@ test('BORDA: manifestação no futuro, finalidade desconhecida e revogação sem
 
 test('LISTAGEM traz a decisão de cada titular, e a validade vencida aparece como expirado', async t => {
   const f = await montar(t);
-  const expira = new Date(Date.now() + 2000);
+  // Validade com folga de uma hora: segundos contados a partir do envio tornam
+  // a asserção dependente da velocidade do runner, e teste que depende disso
+  // não prova nada quando falha.
+  const expira = new Date(Date.now() + 3600 * 1000);
   await f.service.grant(f.owner.id, f.event.id, { personId: f.autoraUm.id, purpose: FIM, manifestedAt: ontem(), expiresAt: expira });
   await f.service.grant(f.owner.id, f.event.id, { personId: f.autorDois.id, purpose: FIM, manifestedAt: ontem() });
   const antes = await f.service.list(f.owner.id, f.event.id);
