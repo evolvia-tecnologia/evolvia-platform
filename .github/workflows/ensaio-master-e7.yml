@@ -87,14 +87,7 @@ jobs:
           Path('scripts/.ci-master-e7.mjs').write_text(source.replace(original, "'http://127.0.0.1:3000/api' + path"))
           PY
           if ! node scripts/.ci-master-e7.mjs; then
-            grep -E '^POST /platform/master/[a-z/]+ [0-9]{3}
-          grep -Fx 'POST /platform/master/enrollment/credential 201' "$log"
-          grep -Fx 'POST /platform/master/sessions 201' "$log"
-          grep -Ex '^POST /platform/master/overview (200|201)$' "$log"
-      - name: Remover ambiente descartável
-        if: always()
-        run: docker compose --env-file .env.ci down --volumes --remove-orphans
- "$log" || true
+            grep -E '^POST /platform/master/[a-z/]+ [0-9]{3}$' "$log" || true
             exit 1
           fi
           grep -Fx 'POST /platform/master/enrollment/credential 201' "$log"
