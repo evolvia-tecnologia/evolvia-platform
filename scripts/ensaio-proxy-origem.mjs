@@ -85,7 +85,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import {
   CABECALHOS_FORJADOS, CLIENTE_A, CLIENTE_B,
-  avaliarEnsaio, avaliarIdentidadeDoPeer, relatar,
+  avaliarEnsaio, avaliarIdentidadeDoPeer, relatar, executarFaseComJanela,
 } from './ensaio-proxy-origem.policy.mjs';
 
 const argumento = (nome, padrao) => {
@@ -147,7 +147,7 @@ const unicaOrigem = () => {
 
 async function postJson({ caminho, corpo, cabecalhos, viaSocket }) {
   const dados = JSON.stringify(corpo);
-  const comuns = { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(dados), ...cabecalhos };
+  const comuns = { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(dados), ...(cabecalhos ?? {}) };
   if (!viaSocket) {
     const res = await fetch(`${PORTA}${caminho}`, { method: 'POST', headers: comuns, body: dados });
     return { status: res.status, corpo: await res.text() };
@@ -238,21 +238,10 @@ async function sondar({ cliente, forjar = false, viaSocket }) {
  * que sondagens aborta em vez de produzir veredito.
  */
 async function fase(sondagens) {
-  zerar();
-  for (let i = 0; i < sondagens.length; i += 1) {
-    const antes = escritasDeOrigem();
-    const status = await sondar(sondagens[i]);
-    const depois = escritasDeOrigem();
-    assert.ok(
-      depois > antes,
-      `A sondagem ${i + 1} nao gravou origem (HTTP ${status}). Ela nao chegou ao limitador: `
-      + 'confira --base, a autenticacao e o gate de ambiente. Fase sem medicao nao vira veredito.',
-    );
-  }
-  const escritas = escritasDeOrigem();
-  assert.equal(escritas, sondagens.length,
-    `Escritas de origem (${escritas}) diferem das sondagens (${sondagens.length}).`);
-  return { distintas: origensDistintas(), requisicoes: sondagens.length };
+  return executarFaseComJanela(sondagens, {
+    zerar, sondar, escritasDeOrigem, origensDistintas,
+    janelaAtual: () => sql("SELECT floor(extract(epoch FROM clock_timestamp()) / 900)::bigint;"),
+  });
 }
 
 const e1b = argumento('e1b', null);

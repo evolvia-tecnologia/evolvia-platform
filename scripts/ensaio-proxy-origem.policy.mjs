@@ -161,3 +161,27 @@ export function relatar(veredito) {
   linhas.push(veredito.aprovado ? 'ENSAIO APROVADO' : 'ENSAIO REPROVADO');
   return linhas.join('\n');
 }
+
+/** Retry a phase only when the PostgreSQL clock crosses a 15-minute bucket boundary. */
+export async function executarFaseComJanela(sondagens, deps, maxTentativas = 3) {
+  if (!Array.isArray(sondagens) || !sondagens.length || !Number.isSafeInteger(maxTentativas) || maxTentativas < 1) throw new Error('Fase invalida');
+  for (let tentativa = 0; tentativa < maxTentativas; tentativa++) {
+    const janela = deps.janelaAtual();
+    deps.zerar();
+    let mudou = false;
+    for (let i = 0; i < sondagens.length; i++) {
+      const antes = deps.escritasDeOrigem();
+      const status = await deps.sondar(sondagens[i]);
+      const depois = deps.escritasDeOrigem();
+      if (deps.janelaAtual() !== janela) { mudou = true; break; }
+      if (depois !== antes + 1) throw new Error('Sondagem ' + (i + 1) + ' nao gravou exatamente uma origem (HTTP ' + status + ')');
+    }
+    if (mudou) continue;
+    const escritas = deps.escritasDeOrigem();
+    const distintas = deps.origensDistintas();
+    if (deps.janelaAtual() !== janela) continue;
+    if (escritas !== sondagens.length) throw new Error('Escritas de origem diferem das sondagens');
+    return { distintas, requisicoes: sondagens.length };
+  }
+  throw new Error('Janela de rate limit mudou em todas as tentativas; ensaio inconclusivo');
+}

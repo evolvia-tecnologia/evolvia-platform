@@ -26,6 +26,7 @@ import {
   avaliarFase,
   avaliarIdentidadeDoPeer,
   relatar,
+  executarFaseComJanela,
 } from '../../../scripts/ensaio-proxy-origem.policy.mjs';
 
 const hash = (c) => c.repeat(64);
@@ -148,4 +149,31 @@ test('o relatorio de reprovacao diz QUAL fase caiu e por que', () => {
   assert.match(texto, /ENSAIO REPROVADO/u);
   assert.match(texto, /REPROVADO {2}socket_dois_clientes/u);
   assert.match(texto, /APROVADO {2}socket_forja/u);
+});
+
+test('fase reinicia integralmente na virada da janela e mede ambas as sondagens', async () => {
+  let janela = '1', escritas = 0, chamadas = 0, resets = 0;
+  const resultado = await executarFaseComJanela([1, 2], {
+    janelaAtual: () => janela, zerar: () => { escritas = 0; resets++; },
+    escritasDeOrigem: () => escritas, origensDistintas: () => 2,
+    sondar: async () => { chamadas++; if (chamadas === 2) { janela = '2'; escritas = 0; } escritas++; return 400; },
+  });
+  assert.deepEqual(resultado, { distintas: 2, requisicoes: 2 });
+  assert.equal(resets, 2); assert.equal(chamadas, 4);
+});
+test('fase sem gravacao na mesma janela reprova sem retry', async () => {
+  let resets = 0;
+  await assert.rejects(executarFaseComJanela([1], {
+    janelaAtual: () => '1', zerar: () => { resets++; }, escritasDeOrigem: () => 0,
+    origensDistintas: () => 0, sondar: async () => 401,
+  }), /nao gravou exatamente uma origem/u);
+  assert.equal(resets, 1);
+});
+test('viradas repetidas encerram com ensaio inconclusivo', async () => {
+  let janela = 0, resets = 0;
+  await assert.rejects(executarFaseComJanela([1], {
+    janelaAtual: () => janela, zerar: () => { resets++; }, escritasDeOrigem: () => 1,
+    origensDistintas: () => 1, sondar: async () => { janela++; return 400; },
+  }), /ensaio inconclusivo/u);
+  assert.equal(resets, 3);
 });
