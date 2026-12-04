@@ -142,14 +142,30 @@ export class EventAuthorCommunicationConsentService {
    * compartilharem a trava: custa contencao, nunca correcao.
    */
   private async travar(tx: Prisma.TransactionClient, chave: { organizationId: string; eventId: string; personId: string; purpose: string }) {
-    const texto = [chave.organizationId, chave.eventId, chave.personId, chave.purpose].join('\u0000');
+    // A CHAVE NAO PODE CONTER NUL, e era isso que derrubava o job.
+    //
+    // Esta linha juntava as quatro partes com `\u0000`. PostgreSQL NAO aceita o
+    // byte 0x00 dentro de um valor `text`: o parametro e recusado com
+    // `22021 invalid byte sequence for encoding "UTF8": 0x00`, apontando
+    // `unnamed portal parameter $1`. Como `travar()` e o PRIMEIRO comando da
+    // transacao de `grant` e de `revoke`, a transacao fica abortada
+    // (`25P02`), o COMMIT vira ROLLBACK e NENHUMA linha e escrita — ou seja,
+    // o fluxo inteiro era inalcancavel em banco real. Medido em PostgreSQL
+    // 16.15 real, com o parametro enviado byte a byte pelo protocolo: a chave
+    // com NUL aborta a transacao e a mesma chamada com esta chave grava e
+    // libera no commit.
+    //
+    // Prefixo de comprimento em vez de separador: `9:organizac|...` e injetivo
+    // sem depender de nenhum caractere estar ausente das partes, o que um
+    // separador escolhido sempre pressupoe.
+    //
     // `$executeRaw` e nao `$queryRaw`: `pg_advisory_xact_lock` devolve `void`,
     // e `$queryRaw` tenta DESSERIALIZAR as colunas do resultado — tipo `void`
     // nao tem desserializador no cliente, entao a chamada falha em tempo de
     // execucao mesmo com o SQL correto. `$executeRaw` descarta as linhas e so
-    // executa, que e exatamente o que uma trava precisa. Diagnostico a partir
-    // da falha do job `Migration e integração` em 85515d88: o typecheck passa
-    // nas duas formas, e so a execucao distingue.
+    // executa, que e exatamente o que uma trava precisa.
+    const texto = [chave.organizationId, chave.eventId, chave.personId, chave.purpose]
+      .map(parte => parte.length + ':' + parte).join('|');
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${texto}))`;
   }
 
