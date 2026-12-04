@@ -2028,13 +2028,13 @@
     }
   ],
   "lastConfirmedDeployment": {
-    "sourceSha": "469c0fecf4353a370fd73c58770e792eee2fc3fa",
-    "run": 46803100550,
-    "job": 143197827613,
-    "commitAtUtc": "2026-12-02T03:42:02Z",
-    "readinessAtUtc": "2026-12-02T03:42:03Z",
+    "sourceSha": "b319c587b889ff0975474406abbd2feaf48d602d",
+    "run": 47197019069,
+    "job": 144584855296,
+    "commitAtUtc": "2026-12-03T20:43:42.976Z",
+    "readinessAtUtc": "2026-12-03T20:43:44.312Z",
     "httpsStatus": 200,
     "publicGatePassed": true,
-    "note": "O gateway registrou o SHA, HTTPS 200 e readiness da API e do PostgreSQL. Identificação independente das imagens ativas e jornadas autenticadas pendentes."
+    "note": "Recibo do gateway de homologação com migrations concluídas, PostgreSQL e Redis saudáveis, prontidão da API e HTTPS 200. Os digests de build da API e Web coincidem com c57aa1e0. A comparação independente desses digests com as imagens ativas e o aceite por perfil continuam pendentes."
   }
 }

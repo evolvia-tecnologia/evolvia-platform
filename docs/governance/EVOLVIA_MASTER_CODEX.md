@@ -3,7 +3,9 @@
 
 Implementação **96,9%**; conclusão comprovada **73,0%**; **89/93** unidades integradas; **0/11 Gates encerrados**.
 
-A #754 publicou a comunicação em lote para inscrições confirmadas. G6.8 permanece parcial: o envio em lote a autores científicos é bloqueado até existir base legal e consentimento específicos; I/T/D/F integrais não são creditados. A jornada com destinatário autorizado aguarda aceite. O gateway publicou `469c0fecf4353a370fd73c58770e792eee2fc3fa` e confirmou HTTPS 200 e readiness da API e do PostgreSQL. [Publicação de G6.8](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/46268837171/job/141367575904) · [Publicação mais recente](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/46803100550/job/143197827613).
+A #754 publicou a comunicação em lote para inscrições confirmadas. G6.8 permanece parcial: o envio em lote a autores científicos é bloqueado até existir base legal e consentimento específicos; I/T/D/F integrais não são creditados. A jornada com destinatário autorizado aguarda aceite. [Publicação parcial de G6.8](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/46268837171/job/141367575904).
+
+Em 03/12/2026 às 17h43 BRT, o gateway registrou o deploy de homologação de `b319c587b889ff0975474406abbd2feaf48d602d`. A execução confirmou migrations concluídas, PostgreSQL e Redis saudáveis, prontidão da API e HTTPS 200. O recibo posterior preserva `469c0fecf4353a370fd73c58770e792eee2fc3fa` como SHA do recorte auditado. A verificação independente das imagens ativas e o aceite das jornadas por perfil permanecem pendentes. [Recibo do gateway](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/47197019069/job/144584855296) · [Roteiro de testes](https://github.com/evolvia-tecnologia/evolvia-platform/issues/721#issuecomment-7391386312).
 
 ## Revisão técnica e acessos — 27/11/2026
 
