@@ -346,10 +346,13 @@ test('FIDELIDADE: reconstruir devolve a LINHA GRAVADA em cada passo do ciclo (r4
   // apenas as decisões era o que deixava o defeito passar: as duas diziam
   // "revogado" enquanto os dados divergiam.
   const e = escopo();
-  const t1 = new Date('2026-12-01T00:00:00.000Z');
-  const t2 = new Date('2026-12-02T00:00:00.000Z');
-  const t3 = new Date('2026-12-03T00:00:00.000Z');
-  const t4 = new Date('2026-12-04T00:00:00.000Z');
+  // TODAS AS DATAS NO PASSADO, e com folga. Concessão datada no futuro faz a
+  // decisão sair como `concessao_no_futuro` em vez do motivo que o caso quer
+  // observar — e em teste que roda no CI "futuro" depende da hora do dia.
+  const t1 = new Date('2026-11-01T00:00:00.000Z');
+  const t2 = new Date('2026-11-02T00:00:00.000Z');
+  const t3 = new Date('2026-11-03T00:00:00.000Z');
+  const t4 = new Date('2026-11-04T00:00:00.000Z');
 
   await concederNaMao(e, { quando: t1, source: 'AUTHOR_PORTAL', expiresAt: new Date('2027-06-01T00:00:00.000Z') });
   await conferirFidelidade(e, 'após conceder');
@@ -378,9 +381,9 @@ test('MONOTONICIDADE: a revogação que o serviço grava tem de ser a última da
   // Sem isso, a projeção ficaria revogada enquanto a razão terminaria na
   // concessão, e `history()` acusaria divergência com escrita correta.
   const e = escopo();
-  const concessao = new Date('2026-12-05T00:00:00.000Z');
+  const concessao = new Date('2026-11-05T00:00:00.000Z');
   await concederNaMao(e, { quando: concessao, source: 'OPERATOR' });
-  const relogioAtrasado = new Date('2026-12-04T00:00:00.000Z');
+  const relogioAtrasado = new Date('2026-11-04T00:00:00.000Z');
   const ultima = await razao.findFirst({ where: { ...e, purpose: FIM }, orderBy: { occurredAt: 'desc' }, select: { occurredAt: true } });
   const forcado = new Date(Math.max(relogioAtrasado.getTime(), ultima.occurredAt.getTime() + 1));
   assert.equal(forcado.getTime(), concessao.getTime() + 1, 'o instante foi empurrado para depois da concessão');
