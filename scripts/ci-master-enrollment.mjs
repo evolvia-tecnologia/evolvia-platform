@@ -18,8 +18,29 @@ function sql(statement) {
   return run.stdout.trim();
 }
 
+// Base da API usada pelas chamadas diretas deste script. O default e o
+// literal que estava aqui antes, byte a byte, entao o CI nao muda de
+// comportamento.
+//
+// A variavel existe para a prova E7 da #757 — "jornada Master pelo socket".
+// `fetch` do Node nao fala socket Unix, entao o ensaio sobe um encaminhador
+// TCP->unix na frente do socket do sidecar e aponta esta base para ele. Essa e
+// a alteracao MINIMA que tornava E7 executavel: um ponto de configuracao, sem
+// nova dependencia e sem logica nova.
+//
+// ESCOPO DECLARADO: isto cobre as chamadas que ESTE script faz a API — registro
+// e confirmacao de e-mail. A jornada WebAuthn passa pelo app web em :3000, e o
+// salto web->API e decidido por EVOLVIA_API_INTERNAL_URL no Compose, nao aqui.
+// Atravessar o socket tambem nesse salto e mudanca de ambiente do ensaio, nao
+// deste arquivo. E7 completo exige as duas; esta linha entrega a primeira.
+// `||` e nao `??`, de proposito: medi que com a variavel definida mas VAZIA o
+// `??` devolve a string vazia, e `fetch('' + '/auth/register')` falha. Ambiente
+// que exporta a variavel vazia e caso real num ensaio; vazio aqui vale como
+// ausente.
+const apiBase = process.env.EVOLVIA_MASTER_API_BASE?.trim() || 'http://127.0.0.1:4000';
+
 async function post(path, body) {
-  const res = await fetch('http://127.0.0.1:4000' + path, {
+  const res = await fetch(apiBase + path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
   assert.equal(res.status, 201, path);
