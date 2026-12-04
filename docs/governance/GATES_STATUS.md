@@ -1,3 +1,11 @@
+## MEGA-FINAL-08 — evidências financeiras de 4 de dezembro
+
+Na `develop` em `7073bcd267cebf8d6bc06873101db84dc8eaf666`, a #747 (Pix/JMAP), a #613 (orquestração fiscal) e a #762 (valor por inscrição em pedidos agrupados) estão integradas. A homologação de `b319c587` foi registrada no [run 47197019069](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/47197019069), com os mesmos digests de build da API e Web de `c57aa1e0`. A [validação financeira](https://github.com/evolvia-tecnologia/evolvia-platform/issues/571#issuecomment-7383209062) registrou 82 testes locais, incluindo PostgreSQL e transportes simulados.
+
+A #766 em `0895543a` passou no [CI](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/47310310908) com G08.5, CSV e BI v1. Este candidato aguarda revisão independente e integração. O teste verificou dez inscrições, R$ 1.500 de tabela, R$ 600 de descontos, R$ 900 nominais e recebidos, 80% de presença, sete emissões e seis impressões confirmadas. Painel/PDF na versão integrada seguem para o ensaio em homologação.
+
+G2.11, G2.13 e G2.14 conservam a pontuação da matriz. Faltam estorno Pix integral e parcial conciliados com extrato Sandbox, recebimento em caixa JMAP autorizada e prova fiscal em ambiente autorizado. A emissão fiscal real permanece desabilitada.
+
 
 ## Homologação de 2 de dezembro e reconciliação de G6.8
 
@@ -443,10 +451,10 @@ Cada critério recebe I/T/D/F binários (25% cada). Percentual do Gate = marcos/
 | G2.8 — Participante/pagador/tomador e comprovante de pagamento | Integrado | ✓ | ✓ | ✓ | — | #358/#360/#361/#363 Próximo: Fluxo financeiro em sandbox; não equivale a NFS-e |
 | G2.9 — Fila de espera por lote | Integrado | ✓ | ✓ | ✓ | — | #468 integrado em e8aac41; UI/API/migration da fila; PostgreSQL concorrência no CI 37607144430; fonte atual CI/deploy 37837951585 Próximo: Ensaiar no SHA implantado: FIFO, última vaga, expiração, isolamento e aceite; sem aviso por e-mail. Reserva histórica limita reentrada. |
 | G2.10 — Compra com várias entradas e ficha por comprador | Pendente | — | — | — | — | operacao-do-evento.md, fatia 10 Próximo: Implementar sem duplicar identidade |
-| G2.11 — Regra de reembolso visível e fluxo correspondente | Entrega parcial publicada | — | — | — | — | Reembolso individual e de compra múltipla preparado na #693. A #694 persiste a cobrança sandbox e a #680 integra a interface e valida a justificativa. Publicação 8f6409b0 no job 136701219650. A simulação registra moneyReturned=false. Próximo: Codex deve comprovar restituição integral e parcial no provedor sandbox, conciliação e replay idempotente. |
+| G2.11 — Regra de reembolso visível e fluxo correspondente | Entrega parcial publicada | — | — | — | — | A #747 foi integrada em 913483d2 com processamento Pix restrito ao Sandbox e verificador de conciliação. A suíte PostgreSQL confirmou estorno integral/parcial, replay e recuperação com transporte local. Próximo: Executar no Asaas Sandbox autorizado e conferir operações integral/parcial, replay e extrato do provedor. |
 | G2.12 — Troca de categoria de inscrição paga | Integrado | ✓ | ✓ | ✓ | — | #58986d66596; CI1762 e publicação da289784/job121056008408. Próximo: ensaio autenticado; diferenças de preço bloqueadas |
-| G2.13 — E-mail transacional entregue com confirmação/credencial | Entrega parcial integrada | — | — | — | — | A #579 integrou a retomada da confirmação após a configuração do canal (0213c9e3). A regressão com transporte simulado está registrada na #571, comentário 7056044955. Próximo: Codex deve comprovar o recebimento da confirmação e da credencial por destinatário de teste autorizado. |
-| G2.14 — Emissão fiscal NFS-e | Prévia fiscal em revisão | — | — | — | — | A #613 em e4deefb6 protege a escrita do rascunho e registra auditoria. O candidato inclui teste PostgreSQL. Onze discussões aguardavam decisão independente na consulta. Próximo: Codex e revisor fiscal devem fechar a revisão da prévia. A emissão exige município e conta sandbox autorizada. |
+| G2.13 — E-mail transacional entregue com confirmação/credencial | Entrega parcial publicada | — | — | — | — | A #747 foi integrada em 913483d2 com o verificador JMAP na imagem da API. O teste PostgreSQL comprovou correlação da inscrição e persistência idempotente com transporte simulado. Próximo: Ler a mensagem na caixa de teste autorizada e correlacionar com a inscrição. |
+| G2.14 — Emissão fiscal NFS-e | Orquestração interna publicada | — | — | — | — | A #613 foi integrada em ec8d7fb4. Testes HTTP/PostgreSQL comprovaram prévia idempotente, escopo, autorização e reconciliação interna. Emissão fiscal real desabilitada. Próximo: Confirmar emissor, provedor e município de homologação autorizados e obter prova fiscal externa nesse ambiente. |
 
 ## Gate 3 — Área reservada do inscrito
 
