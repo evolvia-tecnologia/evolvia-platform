@@ -1,3 +1,12 @@
+
+## Homologação de 2 de dezembro e reconciliação de G6.8
+
+Implementação **96,9%**; conclusão comprovada **73,0%**; **89/93** unidades integradas; **0/11 Gates encerrados**.
+
+A #754 publicou a comunicação em lote para inscrições confirmadas. G6.8 permanece parcial: o envio em lote a autores científicos é bloqueado até existir base legal e consentimento específicos; I/T/D/F integrais não são creditados. A jornada com destinatário autorizado aguarda aceite. [Publicação parcial de G6.8](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/46268837171/job/141367575904).
+
+Em 03/12/2026 às 17h43 BRT, o gateway registrou o deploy de homologação de `b319c587b889ff0975474406abbd2feaf48d602d`. A execução confirmou migrations concluídas, PostgreSQL e Redis saudáveis, prontidão da API e HTTPS 200. O recibo posterior preserva `469c0fecf4353a370fd73c58770e792eee2fc3fa` como SHA do recorte auditado. A verificação independente das imagens ativas e o aceite das jornadas por perfil permanecem pendentes. [Recibo do gateway](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/47197019069/job/144584855296) · [Roteiro de testes](https://github.com/evolvia-tecnologia/evolvia-platform/issues/721#issuecomment-7391386312).
+
 ## Revisão técnica e acessos — 27/11/2026
 
 O fundador autorizou o Copilot Business como revisor técnico automatizado, com teto adicional de US$ 10. Antes de solicitar uma rodada, conferir revisão existente, autor, SHA e escopo. Uma revisão válida no mesmo SHA pode ser reutilizada. Após mudança, concentrar a revisão no diff e nas dependências atingidas; validar os checks exigidos no HEAD candidato. Evitar nova solicitação paga até confirmar saldo e necessidade. O proprietário controla o faturamento e o limite no GitHub. Gemini e Claude cobrem áreas independentes de sua autoria. O Work registra as evidências e integra conforme a política vigente. Aprovação do bot, independência humana e aceite funcional são registrados separadamente. [Decisão #717](https://github.com/evolvia-tecnologia/evolvia-platform/issues/717#issuecomment-7204277421).
