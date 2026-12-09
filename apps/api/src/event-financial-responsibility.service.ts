@@ -7,6 +7,7 @@ import {
 } from './nfse-emission-store';
 import { prepareFiscalSandbox, readFiscalSandboxPreparation } from './nfse-sandbox-preparation';
 import { buildSandboxFiscalRegistry } from './nfse-sandbox-registry';
+import { listSandboxFiscalReceipts } from './nfse-sandbox-receipt-list';
 import type { FiscalSetup } from './nfse-draft-policy';
 import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { MembershipRole, Prisma } from '@prisma/client';
@@ -36,6 +37,10 @@ export class EventFinancialResponsibilityService {
     private readonly prisma: PrismaService,
     private readonly authorization: AuthorizationService,
   ) {}
+
+  listSandboxReceipts(userId: string, eventId: string) {
+    return listSandboxFiscalReceipts(this.prisma, userId, eventId);
+  }
 
   fiscalDraft(userId: string, eventId: string, receiptId: string, command?: { setup: FiscalSetup }) {
     return readOrPrepareFiscalDraft(this.prisma, userId, eventId, receiptId, command);

@@ -514,3 +514,27 @@ test('rotas HTTP sandbox autorizam, processam e conciliam com adaptador enotas m
   assert.equal(issued.documentIssuanceAvailable, true);
   assert.equal((await fetch(processUrl, { method: 'POST', headers: { authorization: 'Bearer ' + token } })).status, 409);
 });
+
+test('lista HTTP de recibos fiscais Sandbox exige OWNER e omite PII', async t => {
+  const { receipt, token, outsider, url } = await fiscalFixture(t);
+  const listUrl = url.replace(/\/receipts\/[^/]+\/nfse-draft$/, '/receipts');
+  assert.equal((await fetch(listUrl)).status, 401);
+  assert.equal((await fetch(listUrl, { headers: { authorization: 'Bearer ' + outsider.token } })).status, 404);
+  const response = await fetch(listUrl, { headers: { authorization: 'Bearer ' + token } });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('cache-control'), /no-store/);
+  const body = await response.json();
+  assert.equal(body.environment, 'SANDBOX');
+  assert.equal(typeof body.transportAvailable, 'boolean');
+  assert.equal(body.items.length, 1);
+  assert.equal(body.items[0].id, receipt.id);
+  assert.equal(body.items[0].number, receipt.number);
+  assert.equal(body.items[0].amountCents, receipt.amountCents);
+  assert.equal(body.items[0].draftReady, false);
+  assert.equal(body.items[0].prepared, false);
+  assert.equal(body.items[0].emissionState, null);
+  assert.equal(body.items[0].documentIssuanceAvailable, false);
+  assert.equal('billingSnapshot' in body.items[0], false);
+  assert.equal('taxId' in body.items[0], false);
+  assert.equal('email' in body.items[0], false);
+});
