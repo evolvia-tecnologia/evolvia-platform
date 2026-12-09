@@ -92,6 +92,11 @@ export class RegistrationRefundOrganizerController {
     return this.refunds.resolveSandboxPayment(request.user!.id, eventId, requestId);
   }
 
+  @Get('requests/:requestId/sandbox-retry-eligibility')
+  sandboxRetryEligibility(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string, @Param('requestId') requestId: string) {
+    return this.refunds.sandboxRetryEligibility(request.user!.id, eventId, requestId);
+  }
+
   @Post('requests/:requestId/sandbox-processing')
   processSandbox(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string, @Param('requestId') requestId: string) {
     return this.refunds.processSandboxRefund(request.user!.id, eventId, requestId);
