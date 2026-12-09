@@ -140,6 +140,9 @@ export default function EventFinancialPage() {
       <h2>Reembolso</h2>
       <p>A regra publicada aparece antes do pagamento. Aprovar um pedido nesta tela não devolve o dinheiro.</p>
       <Link href={`/eventos/${id}/painel/reembolsos`}>Configurar reembolso e analisar pedidos</Link>
+      <h2>NFS-e Sandbox</h2>
+      <p>A emissão fiscal de produção permanece desligada. Em homologação, use o painel Sandbox para prévia, autorização, processamento e conciliação de recibos pagos.</p>
+      <Link href={`/eventos/${id}/painel/nfse-sandbox`}>Abrir jornada NFS-e Sandbox</Link>
     </section>}
   </main>
   <EvaScreenSupport guide="financial" additionalQuestions={financialEva} />
