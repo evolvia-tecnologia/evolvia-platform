@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import test, { after } from 'node:test';
+import { readPostEventReport } from '../dist/post-event-report-reader.js';
 import { PrismaClient } from '@prisma/client';
 import { RegistrationReservationsService } from '../dist/registration-reservations.service.js';
 import { RegistrationOrderCheckoutService } from '../dist/registration-order-checkout.service.js';
@@ -84,7 +85,11 @@ test('G2.10 PostgreSQL Serializable: two concurrent 2-entry orders never oversel
     const success = outcomes.filter((item) => item.status === 'fulfilled');
     assert.equal(success.length, 1, 'exactly one atomic order wins');
     const failed = outcomes.find((item) => item.status === 'rejected');
-    assert.equal(failed.reason.getStatus?.(), 409);
+    // A raw Prisma/transaction exception was previously reported only as
+    // "undefined !== 409"; identify the error class/code without PII.
+    const cause = failed.reason;
+    const diagnosis = [cause?.constructor?.name ?? 'unknown', typeof cause?.code === 'string' ? cause.code : 'no-code'].join('/');
+    assert.equal(cause?.getStatus?.(), 409, 'unexpected concurrent loser exception: ' + diagnosis);
     const rows = await prisma.eventRegistrationReservation.findMany({
       where: { eventId: ctx.event.id, organizationId: ctx.organization.id },
     });
@@ -147,7 +152,20 @@ test('G2.10 PostgreSQL: webhook pago reverte toda a transação se a confirmaç�
   try {
     const ctx = await fixture('paid-rollback', 2);
     const key = randomUUID();
-    const reserved = await reservations.reserveOrder(ctx.event.slug, order(ctx, 'paid-rollback'), key);
+    const scope = { eventId: ctx.event.id, organizationId: ctx.organization.id };
+    const category = await prisma.eventRegistrationCategory.create({ data: {
+      ...scope, catalogId: ctx.category.catalogId, code: 'PLUS', name: 'Plus', capacity: 2,
+    } });
+    const lot = await prisma.eventRegistrationLot.create({ data: {
+      ...scope, categoryId: category.id, code: 'PLUS', name: 'Plus', quantity: 2,
+      startsAt: ctx.lot.startsAt, endsAt: ctx.lot.endsAt, priceCents: 4500,
+    } });
+    await prisma.eventRegistrationLot.update({ where: { id: ctx.lot.id }, data: { priceCents: 1500 } });
+    const body = order(ctx, 'paid-rollback');
+    body.entries[1].categoryId = category.id;
+    body.entries[1].lotId = lot.id;
+    body.entries[1].answers.registration_type = category.id;
+    const reserved = await reservations.reserveOrder(ctx.event.slug, body, key);
     const providerCheckoutId = 'chk_g210_' + randomBytes(10).toString('hex');
     const providerEventId = 'stub_' + providerCheckoutId;
     const checkout = await prisma.eventRegistrationOrderCheckout.create({ data: {
@@ -186,7 +204,6 @@ test('G2.10 PostgreSQL: webhook pago reverte toda a transação se a confirmaç�
       () => blocked.receiveWebhook(token, payload),
       /simulated_post_batch_confirmation_failure/,
     );
-    const scope = { eventId: ctx.event.id, organizationId: ctx.organization.id };
     const afterFailure = await prisma.eventRegistrationReservation.findMany({
       where: scope, select: { status: true, confirmedAt: true },
     });
@@ -231,6 +248,14 @@ test('G2.10 PostgreSQL: webhook pago reverte toda a transação se a confirmaç�
       accepted: true, queued: false, duplicate: true,
     });
     assert.equal(notices.length, 2, 'Replay não pode duplicar notificações');
+    const report = await readPostEventReport(prisma, ctx.event);
+    assert.equal(report.payment.paid, 2);
+    assert.equal(report.payment.receivedCents, 6000);
+    assert.deepEqual(Object.fromEntries(report.payment.categories.map(row => [row.label, row.receivedCents])),
+      { Geral: 1500, Plus: 4500 });
+    assert.equal(report.salesByDay.length, 1);
+    assert.equal(report.salesByDay[0].receivedCents, 6000);
+
   } finally {
     for (const name of names) {
       if (before[name] === undefined) delete process.env[name];
@@ -288,4 +313,52 @@ test('G2.10/G2.11: failure after consent persistence rolls back order, entries, 
   assert.equal(await prisma.eventRegistrationReservation.count({ where }), 0);
   assert.equal(await prisma.registrationRefundAcceptance.count({ where }), 0);
   assert.equal(await prisma.auditLog.count({ where }), 0);
+});
+
+test('G2.10 reinicia a transação inteira após SQLSTATE 40001 de uma leitura com lock', async () => {
+  const ctx = await fixture('raw-conflict');
+  let attempts = 0;
+  const coordinated = {
+    $transaction: (callback, options) => prisma.$transaction(async tx => {
+      attempts++;
+      if (attempts === 1) {
+        await tx.eventRegistrationLot.findUniqueOrThrow({ where: { id: ctx.lot.id } });
+        // Another connection commits after this Serializable snapshot was established.
+        await prisma.eventRegistrationLot.update({ where: { id: ctx.lot.id }, data: { quantity: 3 } });
+        await tx.$queryRaw`SELECT id FROM "EventRegistrationLot" WHERE id = ${ctx.lot.id} FOR UPDATE`;
+      }
+      return callback(tx);
+    }, options),
+  };
+  const service = new RegistrationReservationsService(coordinated, {}, {}, refunds);
+  const result = await service.reserveOrder(ctx.event.slug, order(ctx, 'raw'), randomUUID());
+  assert.equal(attempts, 2);
+  assert.equal(result.entryCount, 2);
+  assert.equal(await prisma.eventRegistrationOrder.count({ where: { eventId: ctx.event.id } }), 1);
+});
+
+test('cupom de 100% confirma a inscrição sem checkout e sem receita no relatório', async () => {
+  const ctx = await fixture('full-discount');
+  const scope = { organizationId: ctx.organization.id, eventId: ctx.event.id };
+  const catalog = await prisma.eventRegistrationBenefitCatalog.create({ data: scope });
+  const benefit = await prisma.eventRegistrationBenefit.create({ data: {
+    ...scope, catalogId: catalog.id, name: 'Isenção integral', code: 'ISENTO100',
+    kind: 'COUPON', discountPercent: 100, maxUses: 1, validFrom: new Date(Date.now() - 60000),
+    validUntil: new Date(Date.now() + 3600000),
+  } });
+  const entry = order(ctx, 'full-discount').entries[0];
+  const { refund_policy_acceptance, refund_policy_version, ...answers } = entry.answers;
+  const input = { ...entry, answers, benefitCode: benefit.code };
+  const key = randomUUID();
+  await reservations.reserve(ctx.event.slug, input, key);
+  await reservations.reserve(ctx.event.slug, input, key);
+  const row = await prisma.eventRegistrationReservation.findFirstOrThrow({ where: scope });
+  assert.equal(row.status, 'CONFIRMED');
+  assert.equal(row.basePriceCents, 3000);
+  assert.equal(row.finalPriceCents, 0);
+  assert.equal(await prisma.eventRegistrationCheckout.count({ where: scope }), 0);
+  assert.equal((await prisma.eventRegistrationBenefit.findUniqueOrThrow({ where: { id: benefit.id } })).usedCount, 1);
+  const report = await readPostEventReport(prisma, ctx.event);
+  assert.equal(report.payment.exempt, 1);
+  assert.equal(report.payment.receivedCents, 0);
 });
