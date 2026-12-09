@@ -43,7 +43,10 @@ async function fiscalFixture(t) {
   const paidAt = new Date('2026-10-01');
   const reservation = await db.eventRegistrationReservation.create({ data: { ...scope, categoryId: category.id, lotId: lot.id,
     protocol: randomUUID().slice(0,16), idempotencyKeyHash: randomUUID(), payloadHash: randomUUID(), identityHash: randomUUID(), emailHash: randomUUID(),
-    registrationData: {}, basePriceCents: 750, finalPriceCents: 750, status: 'CONFIRMED', confirmedAt: paidAt } });
+    registrationData: {}, billingSnapshot: {
+      payer: { kind: 'COMPANY', name: 'Pagador Homologacao', document: '00000000000191', email: 'pagador@example.invalid' },
+      recipient: { kind: 'COMPANY', name: 'Tomador Homologacao Ltda', document: '00000000000191', email: 'tomador@example.invalid' },
+    }, basePriceCents: 750, finalPriceCents: 750, status: 'CONFIRMED', confirmedAt: paidAt } });
   const checkout = await db.eventRegistrationCheckout.create({ data: { ...scope, reservationId: reservation.id,
     idempotencyKeyHash: randomUUID(), requestHash: randomUUID(), amountCents: 750, expiresAt: paidAt, paidAt, status: 'PAID' } });
   const receipt = await db.eventRegistrationPaymentReceipt.create({ data: { ...scope, reservationId: reservation.id, checkoutId: checkout.id,
@@ -437,4 +440,77 @@ test('consulta HTTP de estado fiscal é somente leitura, minimizada e restrita a
   assert.equal(await db.auditLog.count({ where: { entityId: receipt.id, action: 'nfse.emission_claim_expired' } }), 0);
   await db.organization.update({ where: { id: org.id }, data: { status: 'SUSPENDED' } });
   assert.equal((await get(token)).status, 404);
+});
+
+test('rotas HTTP sandbox autorizam, processam e conciliam com adaptador enotas mockado', async t => {
+  const { db, org, outsider, receipt, setup, token, send, url } = await fiscalFixture(t);
+  const config = {
+    EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas',
+    EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
+    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode,
+    EVOLVIA_NFSE_SANDBOX_API_KEY: 'encoded-api-key-fixture-123456',
+    EVOLVIA_NFSE_SANDBOX_EMPRESA_ID: 'empresa-sandbox-01',
+  };
+  for (const [key, value] of Object.entries(config)) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
+  const draft = await (await send(token, setup)).json();
+  assert.equal((await fetch(url.replace(/nfse-draft$/, 'nfse-sandbox/preparation'), {
+    method: 'PUT', headers: { authorization: 'Bearer ' + token },
+  })).status, 200);
+  const authorizeUrl = url.replace(/nfse-draft$/, 'nfse-sandbox/emission/authorization');
+  const processUrl = url.replace(/nfse-draft$/, 'nfse-sandbox/emission/processing');
+  const reconcileUrl = url.replace(/nfse-draft$/, 'nfse-sandbox/emission/reconciliation');
+  const command = {
+    confirmation: 'EMITIR_NFSE', environment: 'SANDBOX', provider: 'enotas', idempotencyKey: draft.idempotencyKey,
+  };
+  assert.equal((await fetch(authorizeUrl, {
+    method: 'POST', headers: { authorization: 'Bearer ' + outsider.token, 'content-type': 'application/json' },
+    body: JSON.stringify(command),
+  })).status, 404);
+  assert.equal((await fetch(authorizeUrl, {
+    method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify({ ...command, environment: 'PRODUCTION' }),
+  })).status, 400);
+  const authorized = await fetch(authorizeUrl, {
+    method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify(command),
+  });
+  assert.equal(authorized.status, 201);
+  assert.equal((await authorized.json()).state, 'AUTHORIZED');
+  const originalFetch = globalThis.fetch;
+  let mode = 'accept';
+  globalThis.fetch = async (resource, init = {}) => {
+    const target = String(resource);
+    if (!target.includes('/v1/empresas/')) return originalFetch(resource, init);
+    if (init.method === 'POST') {
+      assert.equal(JSON.parse(init.body).ambienteEmissao, 'Homologacao');
+      return new Response(JSON.stringify({ nfeId: 'nfe_http_1' }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (mode === 'pending') {
+      return new Response(JSON.stringify({ nfeId: 'nfe_http_1', status: 'EmProcessoDeAutorizacao' }), {
+        status: 200, headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({ nfeId: 'nfe_http_1', status: 'Autorizada' }), {
+      status: 200, headers: { 'content-type': 'application/json' },
+    });
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+  mode = 'pending';
+  const processing = await fetch(processUrl, { method: 'POST', headers: { authorization: 'Bearer ' + token } });
+  assert.equal(processing.status, 201);
+  assert.equal((await processing.json()).state, 'UNKNOWN');
+  const stillUnknown = await fetch(reconcileUrl, { method: 'POST', headers: { authorization: 'Bearer ' + token } });
+  assert.equal(stillUnknown.status, 201);
+  assert.equal((await stillUnknown.json()).state, 'UNKNOWN');
+  mode = 'authorized';
+  const reconciled = await fetch(reconcileUrl, { method: 'POST', headers: { authorization: 'Bearer ' + token } });
+  assert.equal(reconciled.status, 201);
+  const issued = await reconciled.json();
+  assert.equal(issued.state, 'ISSUED');
+  assert.equal(issued.documentIssuanceAvailable, true);
+  assert.equal((await fetch(processUrl, { method: 'POST', headers: { authorization: 'Bearer ' + token } })).status, 409);
 });
