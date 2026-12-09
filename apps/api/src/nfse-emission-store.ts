@@ -30,7 +30,7 @@ async function audit(tx: Prisma.TransactionClient, scope: Scope, organizationId:
   } });
 }
 
-/** Internal mutation only. No HTTP mutation or provider adapter is enabled by this store. */
+/** Internal mutation used by a rota HTTP SANDBOX protegida. Sem adaptador PRODUCTION. */
 export function authorizeFiscalEmission(db: Db, scope: Scope, command: {
   confirmation: unknown; environment: string; provider: string; idempotencyKey: string;
 }) {
@@ -263,13 +263,15 @@ export async function readFiscalEmissionStatus(db: Pick<PrismaClient, '$queryRaw
     WHERE r.id = ${scope.receiptId} AND r."eventId" = ${scope.eventId}
       AND o.status = 'ACTIVE' AND m."userId" = ${scope.userId} AND m.status = 'ACTIVE' AND m.role = 'OWNER'`;
   if (!row) throw new NotFoundException('Emissão fiscal indisponível.');
+  const state = row.state ?? 'NOT_AUTHORIZED';
   return {
     environment: 'SANDBOX' as const,
-    state: row.state ?? 'NOT_AUTHORIZED',
+    state,
     prepared: row.prepared,
     attempts: row.attempts ?? 0,
     lastTransitionAt: row.lastTransitionAt,
     recoveryRequired: row.claimExpired || row.state === 'UNKNOWN',
-    documentIssuanceAvailable: false as const,
+    // Documento fiscal só fica disponível após Autorizada no provedor Sandbox.
+    documentIssuanceAvailable: state === 'ISSUED',
   };
 }
