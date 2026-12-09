@@ -1,3 +1,11 @@
+## MEGA-FINAL-08 — evidências financeiras de 4 de dezembro
+
+Na `develop` em `7073bcd267cebf8d6bc06873101db84dc8eaf666`, a #747 (Pix/JMAP), a #613 (orquestração fiscal) e a #762 (valor por inscrição em pedidos agrupados) estão integradas. A homologação de `b319c587` foi registrada no [run 47197019069](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/47197019069), com os mesmos digests de build da API e Web de `c57aa1e0`. A [validação financeira](https://github.com/evolvia-tecnologia/evolvia-platform/issues/571#issuecomment-7383209062) registrou 82 testes locais, incluindo PostgreSQL e transportes simulados.
+
+A #766 em `0895543a` passou no [CI](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/47310310908) com G08.5, CSV e BI v1. Este candidato aguarda revisão independente e integração. O teste verificou dez inscrições, R$ 1.500 de tabela, R$ 600 de descontos, R$ 900 nominais e recebidos, 80% de presença, sete emissões e seis impressões confirmadas. Painel/PDF na versão integrada seguem para o ensaio em homologação.
+
+G2.11, G2.13 e G2.14 conservam a pontuação da matriz. Faltam estorno Pix integral e parcial conciliados com extrato Sandbox, recebimento em caixa JMAP autorizada e prova fiscal em ambiente autorizado. A emissão fiscal real permanece desabilitada.
+
 
 ## Homologação de 2 de dezembro e reconciliação de G6.8
 

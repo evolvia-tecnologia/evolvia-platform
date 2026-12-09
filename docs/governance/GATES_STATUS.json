@@ -268,8 +268,8 @@
           "ci": false,
           "deployed": false,
           "accepted": false,
-          "evidence": "Reembolso individual e de compra múltipla preparado na #693. A #694 persiste a cobrança sandbox e a #680 integra a interface e valida a justificativa. Publicação 8f6409b0 no job 136701219650. A simulação registra moneyReturned=false.",
-          "next": "Codex deve comprovar restituição integral e parcial no provedor sandbox, conciliação e replay idempotente.",
+          "evidence": "A #747 foi integrada em 913483d2 com processamento Pix restrito ao Sandbox e verificador de conciliação. A suíte PostgreSQL confirmou estorno integral/parcial, replay e recuperação com transporte local.",
+          "next": "Executar no Asaas Sandbox autorizado e conferir operações integral/parcial, replay e extrato do provedor.",
           "implementationState": "Entrega parcial publicada",
           "ciSourceSha": null
         },
@@ -293,9 +293,9 @@
           "ci": false,
           "deployed": false,
           "accepted": false,
-          "evidence": "A #579 integrou a retomada da confirmação após a configuração do canal (0213c9e3). A regressão com transporte simulado está registrada na #571, comentário 7056044955.",
-          "next": "Codex deve comprovar o recebimento da confirmação e da credencial por destinatário de teste autorizado.",
-          "implementationState": "Entrega parcial integrada",
+          "evidence": "A #747 foi integrada em 913483d2 com o verificador JMAP na imagem da API. O teste PostgreSQL comprovou correlação da inscrição e persistência idempotente com transporte simulado.",
+          "next": "Ler a mensagem na caixa de teste autorizada e correlacionar com a inscrição.",
+          "implementationState": "Entrega parcial publicada",
           "ciSourceSha": null
         },
         {
@@ -305,9 +305,9 @@
           "ci": false,
           "deployed": false,
           "accepted": false,
-          "evidence": "A #613 em e4deefb6 protege a escrita do rascunho e registra auditoria. O candidato inclui teste PostgreSQL. Onze discussões aguardavam decisão independente na consulta.",
-          "next": "Codex e revisor fiscal devem fechar a revisão da prévia. A emissão exige município e conta sandbox autorizada.",
-          "implementationState": "Prévia fiscal em revisão",
+          "evidence": "A #613 foi integrada em ec8d7fb4. Testes HTTP/PostgreSQL comprovaram prévia idempotente, escopo, autorização e reconciliação interna. Emissão fiscal real desabilitada.",
+          "next": "Confirmar emissor, provedor e município de homologação autorizados e obter prova fiscal externa nesse ambiente.",
+          "implementationState": "Orquestração interna publicada",
           "ciSourceSha": null
         }
       ],
