@@ -170,9 +170,8 @@ function ConsentimentoDoEvento({ eventId }: { eventId: string }) {
       <h1>Consentimento de comunicação com autores</h1>
       <p className={styles.aviso} role="note">
         <strong>Esta tela não envia e-mail.</strong> Ela registra, revoga e audita o consentimento específico
-        de comunicação em lote com autores científicos. O envio em lote para públicos de autores continua
-        recusado pelo servidor enquanto o controle não estiver completo e comprovado. Autoria não é
-        consentimento, ter e-mail não é consentimento e participar do evento não é consentimento.
+        de comunicação em lote com autores científicos. O servidor verifica o consentimento ao preparar
+        o lote e antes do envio. Autoria, endereço de e-mail e participação no evento não constituem consentimento.
       </p>
 
       {mensagem ? <p role="status">{mensagem}</p> : null}
