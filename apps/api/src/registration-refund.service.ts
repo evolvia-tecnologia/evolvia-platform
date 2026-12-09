@@ -419,11 +419,15 @@ export class RegistrationRefundService {
         createdAt: true,
         decidedAt: true,
         preparedAmountCents: true, sandboxPaymentId: true, mockReceipt: { select: { reconciledAt: true } },
+        sandboxOperation: { select: { status: true, attempts: true, reconciledAt: true } },
         reservation: { select: { protocol: true } },
       },
     });
     const page = rows.slice(0, REFUND_PAGE_SIZE);
+    const canProcessSandboxRefund = event.organizerRole === MembershipRole.OWNER
+      && organizationId === this.sandboxRecoveryAccount()?.org;
     return {
+      canProcessSandboxRefund,
       canSimulateRefund: event.organizerRole === MembershipRole.OWNER
         && organizationId === simulationOrganization(),
       items: page.map((row) => ({
@@ -437,6 +441,10 @@ export class RegistrationRefundService {
         decidedAt: row.decidedAt?.toISOString() ?? null,
         preparedAmountCents: row.preparedAmountCents,
         sandboxPaymentIdentified: row.sandboxPaymentId !== null,
+        sandboxProcessingStatus: row.sandboxOperation?.status === 'RECONCILED' && !row.sandboxOperation.reconciledAt
+          ? 'PROCESSING' : row.sandboxOperation?.status ?? null,
+        canRetrySandboxRefund: canProcessSandboxRefund
+          && row.sandboxOperation?.status === 'FAILED' && row.sandboxOperation.attempts === 1,
         mockRefundStatus: row.mockReceipt ? (row.mockReceipt.reconciledAt ? 'RECONCILED' : 'ISSUED') : null,
       })),
       nextCursor: rows.length > REFUND_PAGE_SIZE ? page.at(-1)?.id ?? null : null,

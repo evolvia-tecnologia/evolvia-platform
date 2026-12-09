@@ -68,3 +68,14 @@ test('motivos de reembolso são normalizados e validados antes de chamar a API',
   assert.match(organizer, /if \(busyId\) return;/u);
   assert.ok(organizer.indexOf('if (busyId) return;') < organizer.indexOf("const note = (notes[item.id]"), 'bloquear outra decisão antes de validar o texto');
 });
+
+test('painel usa o motor Pix Sandbox e atualiza conciliação sem repetir POST', () => {
+  assert.match(organizer, /canProcessSandboxRefund === true/u);
+  assert.match(organizer, /sandbox-payment-reference/u);
+  assert.match(organizer, /sandbox-processing/u);
+  assert.doesNotMatch(organizer, /mock-refund|mock-reconciliation|canSimulateRefund/u);
+  assert.match(organizer, /processingStatus === 'RECONCILED' && result.sandboxRefundConfirmed === true/u);
+  assert.match(organizer, /sandboxProcessingStatus === 'FAILED' && item.canRetrySandboxRefund/u);
+  assert.match(organizer, /Atualizar pedidos/u);
+  assert.match(organizer, /processing\.current/u);
+});
