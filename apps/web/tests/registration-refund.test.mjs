@@ -78,4 +78,7 @@ test('painel usa o motor Pix Sandbox e atualiza conciliação sem repetir POST',
   assert.match(organizer, /sandboxProcessingStatus === 'FAILED' && item.canRetrySandboxRefund/u);
   assert.match(organizer, /Atualizar pedidos/u);
   assert.match(organizer, /processing\.current/u);
+  assert.match(organizer, /sandbox-retry-eligibility/u);
+  assert.match(organizer, /canCheckSandboxRetry && !item\.canRetrySandboxRefund/u);
+  assert.match(organizer, /canRetrySandboxRefund: result\.eligible/u);
 });

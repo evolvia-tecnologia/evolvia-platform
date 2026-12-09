@@ -7,7 +7,7 @@ import styles from './registration-refund.module.css';
 type WindowCode = 'NONE' | 'DAYS_30' | 'DAYS_7' | 'DAYS_1' | 'ANYTIME';
 type Policy = { window: WindowCode | null; message: string; pending: string | null; version: number | null };
 type SandboxStatus = 'PROCESSING' | 'FAILED' | 'RECONCILED';
-type Item = { id: string; protocol: string; reason: string; status: string; statusLabel: string; decisionNote: string | null; createdAt: string; preparedAmountCents?: number | null; sandboxPaymentIdentified?: boolean; sandboxProcessingStatus?: SandboxStatus | 'UNKNOWN' | null; canRetrySandboxRefund?: boolean };
+type Item = { id: string; protocol: string; reason: string; status: string; statusLabel: string; decisionNote: string | null; createdAt: string; preparedAmountCents?: number | null; sandboxPaymentIdentified?: boolean; sandboxProcessingStatus?: SandboxStatus | 'UNKNOWN' | null; canCheckSandboxRetry?: boolean; canRetrySandboxRefund?: boolean };
 type RequestPage = { canProcessSandboxRefund?: boolean; items: Item[]; nextCursor: string | null };
 type RequestFilter = '' | 'REQUESTED' | 'APPROVED' | 'REJECTED';
 
@@ -153,6 +153,30 @@ function RefundPanel({ eventId }: { eventId: string }) {
     }
   }
 
+  async function checkSandboxRetry(item: Item) {
+    if (!canProcessSandbox || busyId || processing.current || item.status !== 'APPROVED' ||
+        item.sandboxProcessingStatus !== 'FAILED' || !item.canCheckSandboxRetry) return;
+    processing.current = true;
+    setBusyId(item.id);
+    setError('');
+    setNotice('');
+    setItems(current => current.map(row => row.id === item.id ? { ...row, canRetrySandboxRefund: false } : row));
+    try {
+      const result = await api<{ requestId: string; environment: string; eligible: boolean }>(
+        `/events/${encodeURIComponent(eventId)}/refunds/requests/${encodeURIComponent(item.id)}/sandbox-retry-eligibility`,
+      );
+      if (result.requestId !== item.id || result.environment !== 'SANDBOX' || typeof result.eligible !== 'boolean')
+        throw new Error('Resposta de elegibilidade inesperada.');
+      setItems(current => current.map(row => row.id === item.id ? { ...row, canRetrySandboxRefund: result.eligible } : row));
+      setNotice(result.eligible ? 'Nova tentativa disponível; o servidor verificará novamente antes de executar.' : 'O provedor não permite nova tentativa para este pedido.');
+    } catch {
+      setError('Não foi possível confirmar a elegibilidade. Nenhuma nova tentativa foi autorizada.');
+    } finally {
+      processing.current = false;
+      setBusyId('');
+    }
+  }
+
   async function advanceSandbox(item: Item) {
     if (!canProcessSandbox || busyId || processing.current || item.status !== 'APPROVED') return;
     if (item.sandboxProcessingStatus && !(item.sandboxProcessingStatus === 'FAILED' && item.canRetrySandboxRefund)) return;
@@ -183,14 +207,14 @@ function RefundPanel({ eventId }: { eventId: string }) {
       else if (step === 'sandbox-processing' && result.environment === 'SANDBOX' && result.amountCents === item.preparedAmountCents &&
         (result.processingStatus === 'PROCESSING' || result.processingStatus === 'FAILED' ||
           (result.processingStatus === 'RECONCILED' && result.sandboxRefundConfirmed === true))) {
-        update = { sandboxProcessingStatus: result.processingStatus, canRetrySandboxRefund: false };
+        update = { sandboxProcessingStatus: result.processingStatus, canCheckSandboxRetry: false, canRetrySandboxRefund: false };
       }
       else throw new Error('Não foi possível confirmar a etapa. Recarregue os pedidos.');
       setItems(current => current.map(row => row.id === item.id ? { ...row, ...update } : row));
       setNotice(`Pedido ${item.protocol} atualizado.`);
     } catch (reason) {
       if (step === 'sandbox-processing') {
-        setItems(current => current.map(row => row.id === item.id ? { ...row, sandboxProcessingStatus: 'UNKNOWN', canRetrySandboxRefund: false } : row));
+        setItems(current => current.map(row => row.id === item.id ? { ...row, sandboxProcessingStatus: 'UNKNOWN', canCheckSandboxRetry: false, canRetrySandboxRefund: false } : row));
         setError('O estado do processamento Pix não foi confirmado. Atualize os pedidos antes de tentar outra ação.');
       } else {
         setError(reason instanceof Error ? reason.message : 'Não foi possível concluir a etapa de homologação.');
@@ -265,6 +289,8 @@ function RefundPanel({ eventId }: { eventId: string }) {
               {item.sandboxProcessingStatus === 'PROCESSING' && <p>Aguardando conciliação. Atualize os pedidos para consultar o estado.</p>}
               {item.sandboxProcessingStatus === 'UNKNOWN' && <p>Estado não confirmado. Atualize os pedidos para consultar.</p>}
               {item.sandboxProcessingStatus === 'FAILED' && <p>O Asaas Sandbox recusou o processamento.</p>}
+              {item.sandboxProcessingStatus === 'FAILED' && item.canCheckSandboxRetry && !item.canRetrySandboxRefund &&
+                <button type="button" onClick={() => void checkSandboxRetry(item)}>Verificar elegibilidade de nova tentativa</button>}
               {(!item.sandboxProcessingStatus || (item.sandboxProcessingStatus === 'FAILED' && item.canRetrySandboxRefund)) &&
                 <button type="button" onClick={() => void advanceSandbox(item)}>
                   {item.sandboxProcessingStatus === 'FAILED' ? 'Tentar novamente no Sandbox' : sandboxLabels[sandboxStep(item)]}

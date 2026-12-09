@@ -988,7 +988,17 @@ test('sandbox Pix permite uma única reiteração explícita após HTTP 400 defi
   assert.equal(failed.attempts, 1);
   const listed = async () => (await refunds.listRequests(people.owner.id, event.id)).items.find(row => row.id === req.id);
   assert.equal((await listed()).sandboxProcessingStatus, 'FAILED');
-  assert.equal((await listed()).canRetrySandboxRefund, true);
+  assert.equal((await listed()).canCheckSandboxRetry, true);
+  assert.equal((await listed()).canRetrySandboxRefund, false);
+  const eligibility = () => refunds.sandboxRetryEligibility(people.owner.id, event.id, req.id);
+  await rejects(refunds.sandboxRetryEligibility(people.outsider.id, event.id, req.id), 404);
+  history = [{ description: 'Evolvia/' + req.id, value: 7.5, status: 'CANCELLED' }];
+  assert.deepEqual(await eligibility(), { requestId: req.id, environment: 'SANDBOX', eligible: false });
+  assert.equal((await listed()).canRetrySandboxRefund, false);
+  assert.equal(posts, 1, 'consulta de elegibilidade jamais envia POST');
+  history = [];
+  assert.deepEqual(await eligibility(), { requestId: req.id, environment: 'SANDBOX', eligible: true });
+  assert.equal(posts, 1);
   // Two owners call simultaneously: only one may claim the second and final POST.
   const second = await Promise.all([execute(), execute()]);
   assert.ok(second.every(r => r.processingStatus === 'PROCESSING' && r.moneyReturned === false));
