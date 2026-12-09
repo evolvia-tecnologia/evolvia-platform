@@ -65,8 +65,7 @@ export class EventCommunicationAudienceService {
           where: { ...scope, ...(input.audience === 'CORRESPONDING_AUTHORS' ? { isCorresponding: true } : {}),
             submission: { is: { ...scope, submittedAt: { not: null }, status: input.submissionStatus === 'ALL' ? { in: [...COMMUNICATION_SCIENTIFIC_STATUSES] } : input.submissionStatus } },
             person: { is: { ...scope, status: 'ACTIVE' } },
-            // Dentro da transacao do despacho, so os titulares travados.
-            ...(lockedIds ? { personId: { in: [...lockedIds] } } : {}),
+            // Consultar toda a audiência: um cotitular novo pode compartilhar o endereço.
           },
           select: { personId: true, nameSnapshot: true, person: { select: { name: true, email: true } } },
           orderBy: { id: 'asc' }, take: 5001,
@@ -90,10 +89,13 @@ export class EventCommunicationAudienceService {
         );
         // A identidade que o despacho vai travar e RECONFERIR e o titular, nao
         // uma inscricao inventada para ele.
+        const travados = lockedIds ? new Set(lockedIds) : null;
+        const recipients = selecao.recipients.filter(destinatario =>
+          !travados || (destinatario.personIds.length > 0 && destinatario.personIds.every(id => travados.has(id))));
         const personIdsByEmail = new Map<string, string[]>();
-        for (const destinatario of selecao.recipients) personIdsByEmail.set(destinatario.email, [...destinatario.personIds]);
+        for (const destinatario of recipients) personIdsByEmail.set(destinatario.email, [...destinatario.personIds]);
         return { eventId, audience: input.audience, filters: input,
-          contacts: selecao.recipients.map(destinatario => ({ name: destinatario.name, email: destinatario.email })),
+          contacts: recipients.map(destinatario => ({ name: destinatario.name, email: destinatario.email })),
           personIdsByEmail, matchedAuthors: autorias.length, matchedRegistrations: 0,
           missingEmail: selecao.excludedByReason.email_ausente_ou_invalido,
           duplicates: selecao.duplicates, excludedByReason: selecao.excludedByReason };
