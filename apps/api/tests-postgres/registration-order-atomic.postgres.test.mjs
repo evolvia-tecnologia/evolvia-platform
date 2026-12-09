@@ -117,7 +117,7 @@ test('G2.10 PostgreSQL: raw SQLSTATE 40001 rolls back every write and retries th
       attempts += 1;
       const result = await work(tx);
       if (attempts === 1) {
-        await tx.$executeRaw`DO $ BEGIN RAISE EXCEPTION 'serialization regression' USING ERRCODE = '40001'; END $`;
+        await tx.$executeRaw`DO $body$ BEGIN RAISE EXCEPTION 'serialization regression' USING ERRCODE = '40001'; END; $body$`;
       }
       return result;
     }, options),
