@@ -16,3 +16,11 @@ Rotas HTTP protegidas (OWNER ativo, deny-by-default):
 Produção permanece desabilitada: nenhum transporte `PRODUCTION` é registrado. Sem `EVOLVIA_NFSE_SANDBOX_API_KEY` e `EVOLVIA_NFSE_SANDBOX_EMPRESA_ID` o registro fica vazio e as rotas de processamento/conciliação respondem 503.
 
 Aceite desta entrega: CI/unitários do adaptador e HTTP PostgreSQL das rotas. Prova externa Autorizada no município homologado continua dependente das credenciais e da jornada operacional autorizada.
+
+Verificador operacional (imagem da API):
+
+```bash
+docker compose exec -T api node scripts/verify-sandbox-nfse.mjs "$EVENT_ID" "$RECEIPT_ID"
+```
+
+Esperado: JSON `environment=SANDBOX`, `status=ISSUED`, `evidenceHash`. Sem secrets/config o script falha fechado.
