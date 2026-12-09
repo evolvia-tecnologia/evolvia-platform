@@ -1,3 +1,9 @@
+## MEGA-FINAL-09 — reconciliação de G6.8 em 9 de dezembro
+
+Implementação **96,9%**; conclusão comprovada **73,0%**; **89/93** unidades integradas; **0/11 Gates encerrados**.
+
+A [#764](https://github.com/evolvia-tecnologia/evolvia-platform/pull/764) publicou o cadastro de consentimento e o despacho controlado de autores em `5700e77e2669206384d56f62cd7c835a15121510`. O [CI do candidato](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/48309621406) aprovou 349 testes PostgreSQL. O [deploy auditado](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/48311869550/job/148336770483) comprovou prontidão da API e do PostgreSQL e HTTPS. No SHA auditado, a interface mantém a preparação limitada a inscrições confirmadas. A ligação dos filtros científicos ao comando de preparação e o acesso ao consentimento precisam de publicação e ensaio com caixa autorizada. Os marcos integrais do critério aguardam essas evidências.
+
 ## MEGA-FINAL-08 — evidências financeiras de 4 de dezembro
 
 Na `develop` em `7073bcd267cebf8d6bc06873101db84dc8eaf666`, a #747 (Pix/JMAP), a #613 (orquestração fiscal) e a #762 (valor por inscrição em pedidos agrupados) estão integradas. A homologação de `b319c587` foi registrada no [run 47197019069](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/47197019069), com os mesmos digests de build da API e Web de `c57aa1e0`. A [validação financeira](https://github.com/evolvia-tecnologia/evolvia-platform/issues/571#issuecomment-7383209062) registrou 82 testes locais, incluindo PostgreSQL e transportes simulados.
