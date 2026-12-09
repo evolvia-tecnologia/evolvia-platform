@@ -78,6 +78,7 @@ export const MISSING_PROVIDER_DEPENDENCIES = [
     id: 'api_contract',
     what: 'Especificação de API do provedor: endpoints, formato, taxonomia de erro e garantia de idempotência por chave.',
     blocks: 'É o que esta porta exige e o que não se pode inventar: um formato suposto não emite nada.',
+    // Contrato SANDBOX do provedor `enotas` (Nota Gateway) já está materializado em nfse-enotas-sandbox-transport.ts.
   },
   {
     id: 'credentials',
