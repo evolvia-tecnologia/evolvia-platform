@@ -302,3 +302,36 @@ test('ISOLAMENTO: consentimento de outra organização não autoriza este evento
   assert.equal(previa.excludedByReason.sem_registro, 1);
   assert.equal(await prisma.eventCommunicationBatch.count({ where: { eventId: dono.event.id } }), 0);
 });
+
+
+test('NOVO COTITULAR sem consentimento entre retrato e despacho bloqueia endereço compartilhado', async t => {
+  const mailbox = 'novo.cotitular@example.test';
+  const f = await montar(t, { emails: [mailbox, 'distinto@example.test'] });
+  configurarEnvio(t, { ...f, mailbox });
+  const autorizacao = new AuthorizationService(prisma);
+  const real = new EventCommunicationAudienceService(prisma, autorizacao);
+  const consentimento = new EventAuthorCommunicationConsentService(prisma, autorizacao);
+  await consentimento.grant(f.owner.id, f.event.id, { personId: f.autores[0].id, purpose: FIM, manifestedAt: ontem() });
+  let mudarDepoisDoRetrato = false;
+  const audiencia = { snapshot: async (...args) => {
+    const resultado = await real.snapshot(...args);
+    if (mudarDepoisDoRetrato && !args[4]) {
+      mudarDepoisDoRetrato = false;
+      await prisma.scientificPerson.update({ where: { id: f.autores[1].id }, data: { email: 'Novo.cotitular@example.test' } });
+    }
+    return resultado;
+  } };
+  const lotes = new EventCommunicationBatchService(prisma, autorizacao, audiencia);
+  const despacho = new EventCommunicationDispatchService(prisma, audiencia);
+  const lote = await lotes.prepare(f.owner.id, f.event.id, {
+    id: randomUUID(), draftId: f.draftId, draftRevision: 1, filters: { audience: 'ALL_SCIENTIFIC_AUTHORS' },
+  });
+  await despacho.start(f.owner.id, f.event.id, lote.id);
+  mudarDepoisDoRetrato = true;
+  let postou = 0;
+  assert.equal(await despacho.drain(async () => { postou++; return 202; }), 1);
+  assert.equal(postou, 0);
+  const recusado = await prisma.eventCommunicationRecipient.findFirstOrThrow({ where: { batchId: lote.id } });
+  assert.equal(recusado.status, 'CANCELLED');
+  assert.equal((await motivoDa(recusado.id)).motivo, 'consentimento_revogado_ou_invalido_no_despacho');
+});
