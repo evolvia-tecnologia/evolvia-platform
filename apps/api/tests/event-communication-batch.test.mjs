@@ -22,10 +22,21 @@ test('G6.8 só prepara lote com UUID, versão e filtro permitidos; nenhum campo 
     communicationBatchPayloadHash('org-b','event-a',normalized));
   for (const patch of [
     { id: 'not-id' }, { draftId: '../other' }, { draftRevision: -1 },
-    { draftRevision: 1.5 }, { filters: { audience: 'ALL_SCIENTIFIC_AUTHORS' } },
+    { draftRevision: 1.5 },
     { filters: { page: 2 } }, { emails: ['outside@example.test'] },
     { organizationId: 'other' }, { send: true }, { body: 'unsafe' },
   ]) assert.throws(() => normalizeCommunicationBatch({ ...input(), ...patch }));
+  // AUTORES ENTRAM NO LOTE, junto da conferência de consentimento que decide
+  // QUEM entra. Este portão deixou de recusá-los por público; a recusa por
+  // falta de base legal passou para a seleção, onde é auditável e diz o motivo.
+  // Paginação continua recusada, inclusive para autores.
+  for (const audience of ['CORRESPONDING_AUTHORS', 'ALL_SCIENTIFIC_AUTHORS']) {
+    const autores = normalizeCommunicationBatch({ ...input(), filters: { audience } });
+    assert.equal(autores.filters.audience, audience);
+    assert.equal(autores.filters.page, 1);
+    assert.throws(() => normalizeCommunicationBatch({ ...input(), filters: { audience, page: 2 } }));
+  }
+  assert.throws(() => normalizeCommunicationBatch({ ...input(), filters: { audience: 'OUTRO_PUBLICO' } }));
 });
 
 test('G6.8 criptografa destinatários com envelope autenticado, sem email em texto ou HMAC reversível', () => {
@@ -60,11 +71,23 @@ test('G6.8 snapshot completo conserva prévia, mas lote só usa inscrições con
     { registrationData: { full_name:'Duplicada', email:'ANA@example.test', event_communications_consent:true } },
   ];
   let reads=0;
+  const consentimentos = [];
   const service = new EventCommunicationAudienceService({
     event: { findUnique:async()=>({id:'event-a',organizationId:'org-a'}) },
     eventRegistrationReservation: {findMany:async({where,select,take})=>{
       assert.deepEqual(where.AND.slice(0,2),[{eventId:'event-a',organizationId:'org-a'},{status:'CONFIRMED'}]);
       assert.deepEqual(select,{id:true,registrationData:true});assert.equal(take,5001);reads++;return rows.map((row,index)=>({id:`reservation-${index}`, ...row}));
+    }},
+    scientificSubmissionAuthor: {findMany:async({select,take})=>{
+      // A seleção por consentimento precisa do TITULAR, não só do nome e do
+      // e-mail: é ele que casa com o registro e é ele que o despacho trava.
+      assert.deepEqual(select,{personId:true,nameSnapshot:true,person:{select:{name:true,email:true}}});
+      assert.equal(take,5001);
+      return [{personId:'pessoa-1', nameSnapshot:'Autora Um', person:{name:'Autora', email:'autora@example.test'}}];
+    }},
+    eventAuthorCommunicationConsent: {findMany:async({where})=>{
+      assert.deepEqual(where,{eventId:'event-a',organizationId:'org-a',purpose:'EVENT_BULK_AUTHORS'});
+      return consentimentos;
     }},
   }, {requireRole:async()=>{}});
   const audience = await service.snapshot('owner','event-a',{},true);
@@ -77,8 +100,35 @@ test('G6.8 snapshot completo conserva prévia, mas lote só usa inscrições con
   assert.equal(preview.sendingAvailable,false);
   assert.equal(Object.hasOwn(preview,'registrationIdsByEmail'),false);
   assert.equal(reads,2);
-  await assert.rejects(service.snapshot('owner','event-a',{audience:'ALL_SCIENTIFIC_AUTHORS'},true),
-    /consentimento/u);
+  // A RECUSA CEGA VIROU CONFERÊNCIA. Antes, qualquer público de autor recebia
+  // 400 e o lote nem nascia: o controle protegia por não existir. Agora a
+  // decisão é por titular, auditável, e continua negando por omissão — sem
+  // registro de consentimento o lote segue vazio, mas com o motivo contado.
+  const semConsentimento = await service.snapshot('owner','event-a',{audience:'ALL_SCIENTIFIC_AUTHORS'},true);
+  assert.deepEqual(semConsentimento.contacts, []);
+  assert.equal(semConsentimento.excludedByReason.sem_registro, 1);
+  assert.equal(semConsentimento.matchedAuthors, 1);
+  assert.equal(semConsentimento.personIdsByEmail.size, 0);
+
+  consentimentos.push({ organizationId:'org-a', eventId:'event-a', personId:'pessoa-1', purpose:'EVENT_BULK_AUTHORS',
+    grantedAt:new Date('2026-11-01T00:00:00.000Z'), revokedAt:null, expiresAt:null, source:'OPERATOR' });
+  const autorizado = await service.snapshot('owner','event-a',{audience:'ALL_SCIENTIFIC_AUTHORS'},true);
+  assert.deepEqual(autorizado.contacts.map(x=>x.email), ['autora@example.test']);
+  assert.deepEqual(autorizado.personIdsByEmail.get('autora@example.test'), ['pessoa-1']);
+  assert.equal(Object.hasOwn(autorizado,'registrationIdsByEmail'), false,
+    'autor não tem inscrição, e não se inventa uma para ele');
+
+  consentimentos[0] = { ...consentimentos[0], revokedAt:new Date('2026-11-02T00:00:00.000Z') };
+  const revogado = await service.snapshot('owner','event-a',{audience:'ALL_SCIENTIFIC_AUTHORS'},true);
+  assert.deepEqual(revogado.contacts, []);
+  assert.equal(revogado.excludedByReason.revogado, 1);
+
+  consentimentos[0] = { ...consentimentos[0], revokedAt:null, source:null };
+  const semProcedencia = await service.snapshot('owner','event-a',{audience:'ALL_SCIENTIFIC_AUTHORS'},true);
+  assert.deepEqual(semProcedencia.contacts, []);
+  assert.equal(semProcedencia.excludedByReason.procedencia_desconhecida, 1);
+
+  assert.equal(reads,2,'o caminho de autores não toca em inscrições');
 });
 
 

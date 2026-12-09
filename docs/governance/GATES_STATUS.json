@@ -268,8 +268,8 @@
           "ci": false,
           "deployed": false,
           "accepted": false,
-          "evidence": "Reembolso individual e de compra múltipla preparado na #693. A #694 persiste a cobrança sandbox e a #680 integra a interface e valida a justificativa. Publicação 8f6409b0 no job 136701219650. A simulação registra moneyReturned=false.",
-          "next": "Codex deve comprovar restituição integral e parcial no provedor sandbox, conciliação e replay idempotente.",
+          "evidence": "A #747 foi integrada em 913483d2 com processamento Pix restrito ao Sandbox e verificador de conciliação. A suíte PostgreSQL confirmou estorno integral/parcial, replay e recuperação com transporte local.",
+          "next": "Executar no Asaas Sandbox autorizado e conferir operações integral/parcial, replay e extrato do provedor.",
           "implementationState": "Entrega parcial publicada",
           "ciSourceSha": null
         },
@@ -293,9 +293,9 @@
           "ci": false,
           "deployed": false,
           "accepted": false,
-          "evidence": "A #579 integrou a retomada da confirmação após a configuração do canal (0213c9e3). A regressão com transporte simulado está registrada na #571, comentário 7056044955.",
-          "next": "Codex deve comprovar o recebimento da confirmação e da credencial por destinatário de teste autorizado.",
-          "implementationState": "Entrega parcial integrada",
+          "evidence": "A #747 foi integrada em 913483d2 com o verificador JMAP na imagem da API. O teste PostgreSQL comprovou correlação da inscrição e persistência idempotente com transporte simulado.",
+          "next": "Ler a mensagem na caixa de teste autorizada e correlacionar com a inscrição.",
+          "implementationState": "Entrega parcial publicada",
           "ciSourceSha": null
         },
         {
@@ -305,9 +305,9 @@
           "ci": false,
           "deployed": false,
           "accepted": false,
-          "evidence": "A #613 em e4deefb6 protege a escrita do rascunho e registra auditoria. O candidato inclui teste PostgreSQL. Onze discussões aguardavam decisão independente na consulta.",
-          "next": "Codex e revisor fiscal devem fechar a revisão da prévia. A emissão exige município e conta sandbox autorizada.",
-          "implementationState": "Prévia fiscal em revisão",
+          "evidence": "A #613 foi integrada em ec8d7fb4. Testes HTTP/PostgreSQL comprovaram prévia idempotente, escopo, autorização e reconciliação interna. Emissão fiscal real desabilitada.",
+          "next": "Confirmar emissor, provedor e município de homologação autorizados e obter prova fiscal externa nesse ambiente.",
+          "implementationState": "Orquestração interna publicada",
           "ciSourceSha": null
         }
       ],
@@ -760,8 +760,8 @@
           "ci": false,
           "deployed": false,
           "accepted": false,
-          "evidence": "#551: distribuição assistida e operação de avaliação integradas em 8bea955c7a4645370e2fcf90a74171cd67b7fbb2; publicação run 40473034582/job 122089115530, conforme registro histórico da matriz. #754 integrada em 3218a395. CI e publicação 46268837171, job de homologação 141367575904. Escopo parcial: prévia de autores disponível, mas snapshot consentOnly rejeita públicos científicos (event-communication-audience.service.ts); não há crédito integral I/T/D.",
-          "next": "Concluir base legal e consentimento específico para autores, isolamento e testes de lote; comprovar publicação e recebimento autorizado.",
+          "evidence": "#551: distribuição assistida integrada em 8bea955c; #754: lote de inscrições confirmadas integrado em 3218a395 e publicado. #764 integrou consentimento e despacho controlado de autores em 5700e77e2669206384d56f62cd7c835a15121510. CI 48309621406 validou 349 testes PostgreSQL, incluindo revogação, isolamento e cotitular sem consentimento. Deploy 48311869550/job 148336770483 confirmou o SHA auditado, readiness e HTTPS. #770 integrou a preparação de lotes de autores pelo painel em 71f68312a08f8299349917f78532c975de26793c; CI 48324868124 e publicação 48326883790/job 148391367297 SUCCESS, com readiness API/PostgreSQL e HTTPS 200. Sem aceite externo de recebimento.",
+          "next": "Executar a jornada científica publicada com caixa de teste autorizada e registrar comprovante de recebimento do lote; reconciliar os marcos integrais segundo a EVO-018.",
           "implementationState": "Entrega parcial publicada"
         }
       ],
@@ -1343,7 +1343,7 @@
   },
   "integratedCriteria": 89,
   "criteriaCount": 93,
-  "methodNote": "Reconciliação de 19/11 validada novamente após a integração #680 em 20/11. G2.10 (#471) e G10.10 (#642) sustentam I/T/D. #680 melhora UX e declara que não conclui G2.11; #694 somente simulação (moneyReturned:false). Não dar novo crédito a G2.11/G2.13/G2.14/G5.8/G6.8 nem a refinamentos de critérios existentes; para G7.4 vale a reconciliação pontual comprovada após #518. Revisão do HEAD develop e evidências não equivale a homologação/Go de produção.\nReconciliação pontual após merge #518: G7.4 recebeu SOMENTE I e T por código integrado + CI PostgreSQL/ARM64. D=0/F=0 porque gate público #108 falhou após publicação e não há jornada autenticada/aceite do autor. Evidências PR #518 e workflows 44958147485 / 45086466534. 0/11 Gates encerrados; sem Go.\nReconciliação de 23/11 após merge da #708: a restrição histórica de NÃO creditar G5.8 foi superada exclusivamente para I/T. O serviço de avisos científicos e claim durável PostgreSQL de #610/#708 passaram no CI 45105953160; D/F continuam sem evidência de entrega real ou aceite. Permanecem sem crédito adicional G2.11, G2.13, G2.14, G6.8. Histórico acima mantido.\nReconciliação de 27/11: publicação histórica de G5.8 e G7.4 confirmada na tentativa 2 de 45259500761. Os dois critérios receberam D e seguem com aceite funcional pendente. O registro lastConfirmedDeployment preserva a publicação posterior de ab02d8d8.\nReconciliação G6.8 baseada na publicação da #754. Aceite humano pendente.\nCorreção da reconciliação G6.8: a #754 é entrega parcial publicada; I/T/D/F integrais permanecem falsos enquanto públicos científicos de autores não puderem ser enviados sob base legal e consentimento específicos. G6.7 mantém I/T/D e aceite pendente.\nEscopo da auditoria de 03/12: reconciliação pontual de G6.7/G6.8 e registro da publicação de 02/12, não auditoria integral do sourceSha 469c0fec. Os demais critérios e seus marcos são herdados do snapshot histórico previousSnapshot (sourceSha 99a041a128ac6d8d3cd35c908d5e6e5bf01b1204), com as evidências individuais preservadas. Os percentuais foram recalculados sobre esse conjunto de 93 critérios e 11 Gates, sem crédito integral adicional. Entregas posteriores ainda exigem reconciliação própria; a publicação permanece separada em lastConfirmedDeployment.",
+  "methodNote": "Reconciliação de 19/11 validada novamente após a integração #680 em 20/11. G2.10 (#471) e G10.10 (#642) sustentam I/T/D. #680 melhora UX e declara que não conclui G2.11; #694 somente simulação (moneyReturned:false). Não dar novo crédito a G2.11/G2.13/G2.14/G5.8/G6.8 nem a refinamentos de critérios existentes; para G7.4 vale a reconciliação pontual comprovada após #518. Revisão do HEAD develop e evidências não equivale a homologação/Go de produção.\nReconciliação pontual após merge #518: G7.4 recebeu SOMENTE I e T por código integrado + CI PostgreSQL/ARM64. D=0/F=0 porque gate público #108 falhou após publicação e não há jornada autenticada/aceite do autor. Evidências PR #518 e workflows 44958147485 / 45086466534. 0/11 Gates encerrados; sem Go.\nReconciliação de 23/11 após merge da #708: a restrição histórica de NÃO creditar G5.8 foi superada exclusivamente para I/T. O serviço de avisos científicos e claim durável PostgreSQL de #610/#708 passaram no CI 45105953160; D/F continuam sem evidência de entrega real ou aceite. Permanecem sem crédito adicional G2.11, G2.13, G2.14, G6.8. Histórico acima mantido.\nReconciliação de 27/11: publicação histórica de G5.8 e G7.4 confirmada na tentativa 2 de 45259500761. Os dois critérios receberam D e seguem com aceite funcional pendente. O registro lastConfirmedDeployment preserva a publicação posterior de ab02d8d8.\nReconciliação G6.8 baseada na publicação da #754. Aceite humano pendente.\nCorreção da reconciliação G6.8: a #754 é entrega parcial publicada; I/T/D/F integrais permanecem falsos enquanto públicos científicos de autores não puderem ser enviados sob base legal e consentimento específicos. G6.7 mantém I/T/D e aceite pendente.\nEscopo da auditoria de 03/12: reconciliação pontual de G6.7/G6.8 e registro da publicação de 02/12, não auditoria integral do sourceSha 469c0fec. Os demais critérios e seus marcos são herdados do snapshot histórico previousSnapshot (sourceSha 99a041a128ac6d8d3cd35c908d5e6e5bf01b1204), com as evidências individuais preservadas. Os percentuais foram recalculados sobre esse conjunto de 93 critérios e 11 Gates, sem crédito integral adicional. Entregas posteriores ainda exigem reconciliação própria; a publicação permanece separada em lastConfirmedDeployment.\nReconciliação pontual de 09/12: API de consentimento e despacho de autores da #764 integrada, testada e publicada. O recorte auditado ainda não permite preparar lote científico pelo painel. A evidência parcial e o receipt de deploy foram atualizados, sem novo crédito integral para G6.8.\nReconciliação pontual pós-#770 em 09/12: ligação Web integrada e publicada em 71f68312, com readiness e HTTPS 200; G6.8 permanece sem crédito integral até a prova funcional prevista. Sem mudança de pontuação ou auditoria global.",
   "lastCrossCheck": {
     "localDate": "2026-11-23",
     "developSha": "99a041a128ac6d8d3cd35c908d5e6e5bf01b1204",
@@ -1435,7 +1435,9 @@
     606,
     471,
     642,
-    688
+    688,
+    764,
+    770
   ],
   "openPullRequests": [
     {
@@ -2028,13 +2030,13 @@
     }
   ],
   "lastConfirmedDeployment": {
-    "sourceSha": "b319c587b889ff0975474406abbd2feaf48d602d",
-    "run": 47197019069,
-    "job": 144584855296,
-    "commitAtUtc": "2026-12-03T20:43:42.976Z",
-    "readinessAtUtc": "2026-12-03T20:43:44.312Z",
+    "sourceSha": "71f68312a08f8299349917f78532c975de26793c",
+    "run": 48326883790,
+    "job": 148391367297,
+    "commitAtUtc": "2026-12-09T14:53:19.792Z",
+    "readinessAtUtc": "2026-12-09T14:53:21.287Z",
     "httpsStatus": 200,
     "publicGatePassed": true,
-    "note": "Recibo do gateway de homologação com migrations concluídas, PostgreSQL e Redis saudáveis, prontidão da API e HTTPS 200. Os digests de build da API e Web coincidem com c57aa1e0. A comparação independente desses digests com as imagens ativas e o aceite por perfil continuam pendentes."
+    "note": "Publicação confirmada pelo workflow e evidência pós-merge (job 148393340287). Aceite do lote científico em caixa autorizada pendente."
   }
 }

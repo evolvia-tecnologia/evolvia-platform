@@ -79,14 +79,14 @@ const render = () => {
 const button = (tree, label) => nodes(tree).find((n) => n.type === 'button' && text(n) === label);
 const select = (tree, label) => nodes(tree).find((n) => n.type === 'select' && n.props['aria-label'] === label);
 
-async function boot() {
+async function boot(drafts = []) {
   hooks.unmount();
   api.calls.length = 0;
   let tree = render();
   hooks.run();
   const listing = api.calls.find((call) => /communication\/drafts$/.test(call.path) && !call.options?.method);
   assert.ok(listing, 'deve carregar a listagem de rascunhos');
-  listing.resolve({ eventId: 'event-a', drafts: [], sendingAvailable: false });
+  listing.resolve({ eventId: 'event-a', drafts, sendingAvailable: false });
   await tick();
   tree = render();
   hooks.run();
@@ -151,6 +151,40 @@ test('filtros da prévia sobrevivem à troca Escrever → Rascunhos → Prévia'
     tree = render();
     assert.equal(select(tree, 'Situação financeira').props.value, 'PAID');
     assert.equal(nodes(tree).find((n) => n.type === 'div' && Object.prototype.hasOwnProperty.call(n.props, 'hidden')).props.hidden, false);
+  } finally {
+    hooks.unmount();
+  }
+});
+
+test('prévia de autores prepara lote com o público e a situação conferidos', async () => {
+  const draft = { id: 'draft-a', subject: 'Aviso científico', revision: 3, updatedAt: '2026-12-09T10:00:00Z' };
+  try {
+    let tree = await boot([draft]);
+    button(tree, 'Rascunhos (1)').props.onClick();
+    tree = render();
+    nodes(tree).find(n => n.type === 'button' && text(n).startsWith('Abrir')).props.onClick();
+    api.calls.at(-1).resolve({ ...draft, body: 'Mensagem' });
+    await tick();
+    tree = render();
+    select(tree, 'Público').props.onChange({ target: { value: 'CORRESPONDING_AUTHORS' } });
+    tree = render();
+    select(tree, 'Situação do trabalho').props.onChange({ target: { value: 'ACCEPTED' } });
+    tree = render();
+    assert.equal(button(tree, 'Preparar lote').props.disabled, true);
+    button(tree, 'Conferir público').props.onClick();
+    const preview = api.calls.at(-1);
+    assert.deepEqual(JSON.parse(preview.options.body), { audience: 'CORRESPONDING_AUTHORS', submissionStatus: 'ACCEPTED', page: 1 });
+    preview.resolve({ audience: 'CORRESPONDING_AUTHORS', total: 1, items: [], page: 1, pageSize: 20 });
+    await tick();
+    tree = render();
+    assert.equal(button(tree, 'Preparar lote').props.disabled, false);
+    button(tree, 'Preparar lote').props.onClick();
+    const prepare = api.calls.at(-1);
+    assert.equal(prepare.path, '/events/event-a/communication/batches');
+    const { filters, draftId, draftRevision } = JSON.parse(prepare.options.body);
+    assert.deepEqual(filters, { audience: 'CORRESPONDING_AUTHORS', submissionStatus: 'ACCEPTED' });
+    assert.equal(draftId, draft.id);
+    assert.equal(draftRevision, draft.revision);
   } finally {
     hooks.unmount();
   }
