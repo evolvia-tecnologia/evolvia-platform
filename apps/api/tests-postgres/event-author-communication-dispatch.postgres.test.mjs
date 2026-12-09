@@ -80,7 +80,7 @@ async function montar(t, { emails }) {
     } });
     await prisma.scientificSubmissionAuthor.create({ data: {
       organizationId: org.id, eventId: event.id, submissionId: submission.id, personId: pessoa.id,
-      sortOrder: indice, isCorresponding: indice === 0, nameSnapshot: 'Autor ' + indice,
+      sortOrder: indice + 1, isCorresponding: indice === 0, nameSnapshot: 'Autor ' + indice,
     } });
     autores.push(pessoa);
   }
