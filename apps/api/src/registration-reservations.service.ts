@@ -601,12 +601,9 @@ export class RegistrationReservationsService {
           };
         }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
       } catch (error) {
-        if (error instanceof Prisma.PrismaClientKnownRequestError && (
-          error.code === 'P2034' || (error.code === 'P2010' && error.meta?.code === '40001')
-        )) {
-          // Raw SQL exposes serialization failures as P2010. Retry the entire transaction.
-          continue;
-        }
+        // Prisma reports Serializable conflicts from raw row locks as P2010 with the PostgreSQL SQLSTATE.
+        if (error instanceof Prisma.PrismaClientKnownRequestError &&
+            (error.code === 'P2034' || (error.code === 'P2010' && error.meta?.code === '40001'))) continue;
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
           // Two identical requests may both pass the initial lookup. The unique
           // constraint selects the winner; replay it instead of reporting a
@@ -719,6 +716,7 @@ export class RegistrationReservationsService {
     const emailHash = sha256(String(input.answers.email));
     for (let attempt = 0; attempt < 3; attempt += 1) {
       let notice: ConfirmedRegistrationNotice | null = null;
+      let committed = false;
       try {
         const result = await this.prisma.$transaction(async (tx) => {
           notice = null;
@@ -743,7 +741,7 @@ export class RegistrationReservationsService {
             where: { eventId_idempotencyKeyHash: { eventId: event.id, idempotencyKeyHash } },
           });
           if (existing) {
-            if (existing.payloadHash !== payloadHash) {
+            if (existing.organizationId !== event.organizationId || existing.payloadHash !== payloadHash) {
               throw new ConflictException('A chave de idempotência já foi usada com dados diferentes.');
             }
             return this.toPublicReservation(existing, isPublicTicketOffer(event.profileCode, event.eventType));
@@ -926,12 +924,31 @@ export class RegistrationReservationsService {
           }
           return this.toPublicReservation(reservation, isPublicTicketOffer(event.profileCode, event.eventType));
         }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+        committed = true;
         if (notice) await this.webhooks.notifyRegistrationConfirmed(notice);
         return result;
       } catch (error) {
+        // A post-commit transport failure must never enter the database retry path.
+        if (committed) throw error;
         notice = null;
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') continue;
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+          // The failed transaction has rolled back; only replay the winner.
+          const event = await this.prisma.event.findUnique({
+            where: { slug: slug.trim().toLowerCase() },
+            select: { id: true, organizationId: true, status: true, profileCode: true, eventType: true },
+          });
+          if (event?.organizationId && event.status === EventStatus.PUBLISHED) {
+            const winner = await this.prisma.eventRegistrationReservation.findUnique({
+              where: { eventId_idempotencyKeyHash: { eventId: event.id, idempotencyKeyHash } },
+            });
+            if (winner && winner.organizationId === event.organizationId) {
+              if (winner.payloadHash !== payloadHash) {
+                throw new ConflictException('A chave de idempotência já foi usada com dados diferentes.');
+              }
+              return this.toPublicReservation(winner, isPublicTicketOffer(event.profileCode, event.eventType));
+            }
+          }
           throw new ConflictException('Já existe uma inscrição para este documento ou a solicitação foi repetida.');
         }
         throw error;

@@ -1,4 +1,14 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { readOrPrepareFiscalDraft } from './nfse-draft-store';
+import {
+  authorizeFiscalEmission,
+  executeFiscalEmission,
+  readFiscalEmissionStatus,
+  reconcileFiscalEmission,
+} from './nfse-emission-store';
+import { prepareFiscalSandbox, readFiscalSandboxPreparation } from './nfse-sandbox-preparation';
+import { buildSandboxFiscalRegistry } from './nfse-sandbox-registry';
+import type { FiscalSetup } from './nfse-draft-policy';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { MembershipRole, Prisma } from '@prisma/client';
 import { AuthorizationService } from './authorization.service';
 import { PrismaService } from './prisma.service';
@@ -26,6 +36,70 @@ export class EventFinancialResponsibilityService {
     private readonly prisma: PrismaService,
     private readonly authorization: AuthorizationService,
   ) {}
+
+  fiscalDraft(userId: string, eventId: string, receiptId: string, command?: { setup: FiscalSetup }) {
+    return readOrPrepareFiscalDraft(this.prisma, userId, eventId, receiptId, command);
+  }
+
+  sandboxPreparation(userId: string, eventId: string, receiptId: string) {
+    return readFiscalSandboxPreparation(this.prisma, userId, eventId, receiptId);
+  }
+
+  prepareSandbox(userId: string, eventId: string, receiptId: string) {
+    return prepareFiscalSandbox(this.prisma, userId, eventId, receiptId);
+  }
+
+  sandboxEmissionStatus(userId: string, eventId: string, receiptId: string) {
+    return readFiscalEmissionStatus(this.prisma, { userId, eventId, receiptId });
+  }
+
+  async authorizeSandboxEmission(userId: string, eventId: string, receiptId: string, input: unknown) {
+    const command = this.readEmissionCommand(input);
+    await authorizeFiscalEmission(this.prisma, { userId, eventId, receiptId }, command);
+    return this.sandboxEmissionStatus(userId, eventId, receiptId);
+  }
+
+  async processSandboxEmission(userId: string, eventId: string, receiptId: string) {
+    const registry = buildSandboxFiscalRegistry(this.prisma);
+    if (registry.length === 0) {
+      throw new ServiceUnavailableException('Transporte fiscal de homologação indisponível.');
+    }
+    await executeFiscalEmission(this.prisma, { userId, eventId, receiptId }, registry);
+    return this.sandboxEmissionStatus(userId, eventId, receiptId);
+  }
+
+  async reconcileSandboxEmission(userId: string, eventId: string, receiptId: string) {
+    const registry = buildSandboxFiscalRegistry(this.prisma);
+    if (registry.length === 0) {
+      throw new ServiceUnavailableException('Conciliação fiscal de homologação indisponível.');
+    }
+    await reconcileFiscalEmission(this.prisma, { userId, eventId, receiptId }, registry);
+    return this.sandboxEmissionStatus(userId, eventId, receiptId);
+  }
+
+  private readEmissionCommand(input: unknown) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new BadRequestException('Comando de emissão fiscal inválido.');
+    }
+    const body = input as {
+      confirmation?: unknown; environment?: unknown; provider?: unknown; idempotencyKey?: unknown;
+    };
+    if (body.environment !== 'SANDBOX') {
+      throw new BadRequestException('Somente o ambiente SANDBOX está autorizado nesta rota.');
+    }
+    if (body.provider !== 'enotas' && body.provider !== 'notazz') {
+      throw new BadRequestException('Provedor fiscal inválido.');
+    }
+    if (typeof body.idempotencyKey !== 'string' || !/^[a-f0-9]{64}$/u.test(body.idempotencyKey)) {
+      throw new BadRequestException('Chave de idempotência fiscal inválida.');
+    }
+    return {
+      confirmation: body.confirmation,
+      environment: 'SANDBOX',
+      provider: body.provider,
+      idempotencyKey: body.idempotencyKey,
+    };
+  }
 
   private async eventFor(userId: string, eventId: string) {
     const event = await this.prisma.event.findUnique({

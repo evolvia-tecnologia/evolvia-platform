@@ -12,14 +12,14 @@ const all = (n, predicate, out = []) => {
 };
 const text = n => Array.isArray(n) ? n.map(text).join('') : n && typeof n === 'object' ? text(n.props?.children) : String(n ?? '');
 const flush = () => new Promise(r => setImmediate(r));
-const portal = { canManage:true, summary:{exhibitors:{},providers:{}}, companies:[], credentials:[{id:'credential-a',kind:'EXHIBITOR',companyKind:'EXHIBITOR',fullName:'Pessoa A',badgeName:'Pessoa',companyTradeName:'Empresa A',credentialedAt:null,printedAt:null}] };
+const portal = { canManage:true, summary:{exhibitors:{},providers:{}}, companies:[], credentials:[{id:'credential-a',kind:'EXHIBITOR',companyKind:'EXHIBITOR',fullName:'Pessoa A',badgeName:'Pessoa',companyTradeName:'Empresa A',companyId:'company-a',role:'Representante',credentialedAt:null,printedAt:null}] };
 async function harness(name, api = async () => portal) {
  const slots=[]; let cursor=0; const effects=[];
  const state=initial=>{const i=cursor++;if(!(i in slots))slots[i]=initial;return [slots[i],v=>slots[i]=typeof v==='function'?v(slots[i]):v];};
  const key='expo'+Math.random();
  globalThis[key]={useState:state,useRef:v=>state({current:v})[0],useId:()=> 'panel',useEffect:(fn,deps)=>{
  const i=cursor++;if(!slots[i] || deps.some((v,j)=>v!==slots[i].deps[j])) effects.push(()=>{slots[i]?.cleanup?.();slots[i]={deps,cleanup:fn()};});
- },api,getToken:()=> 'token',clearSession:()=>{}};
+ },api:async(path,opts)=>path.includes('/caex/credentials?') ? {page:Number(new URLSearchParams(path.split('?')[1]).get('page')),items:portal.credentials,hasMore:false} : api(path,opts),getToken:()=> 'token',clearSession:()=>{}};
  const modules={
  react:url('export const {useState,useRef,useId,useEffect}=globalThis['+JSON.stringify(key)+'];'),
  'react/jsx-runtime':url('export const Fragment="fragment";export const jsx=(type,props,key)=>({type,props,key});export const jsxs=jsx;'),
@@ -39,7 +39,7 @@ test('CAEX blocks mouse and keyboard tab changes during pending attendance and r
  const h=await harness('CaexDesk',async(path,opts={})=>opts.method==='POST'?new Promise((_,r)=>reject=r):portal);
  try {
   h.render({eventId:'a'});await flush();
-  const tree=openCredentials(h), tab=button(tree,'Prestadores');
+  const tree=await openCredentials(h), tab=button(tree,'Prestadores');
   const pending=button(tree,'Credenciar').props.onClick();
   tab.props.onClick();tab.props.onKeyDown({key:'Home',preventDefault(){throw Error('navigation must not run');}});
   const busyTree=h.render({eventId:'a'});
@@ -51,8 +51,9 @@ test('CAEX blocks mouse and keyboard tab changes during pending attendance and r
   assert.equal(button(h.render({eventId:'a'}),'Prestadores').props['aria-selected'],true);
  }finally{h.dispose();}
 });
-function openCredentials(h) {
+async function openCredentials(h) {
  button(h.render({eventId:'a'}),'Credenciais de expositores').props.onClick();
+ h.render({eventId:'a'});await flush();
  return h.render({eventId:'a'});
 }
 test('CAEX compact navigation can reopen and return to the event panel',async()=>{
@@ -99,7 +100,7 @@ test('confirmed attendance with failed refresh blocks stale writes and recovers 
  });
  try {
   h.render({eventId:'a'});await flush();
-  const action=button(openCredentials(h),'Credenciar');
+  const action=button(await openCredentials(h),'Credenciar');
   const first=action.props.onClick();
   await action.props.onClick();assert.deepEqual(calls,['GET','POST']);
   release();await first;
@@ -112,6 +113,7 @@ test('confirmed attendance with failed refresh blocks stale writes and recovers 
   tree=h.render({eventId:'a'});assert.match(text(tree),/Pessoa credenciada/);
   assert.match(text(tree),/operação foi confirmada/);assert.doesNotMatch(text(tree),/private@example|SQL/);
   fail=false;await button(tree,'Atualizar CAEX').props.onClick();
+  h.render({eventId:'a'});await flush();
   tree=h.render({eventId:'a'});assert.equal(button(tree,'Credenciar').props.disabled,false);
   assert.equal(button(tree,'Atualizar CAEX'),undefined);
   assert.deepEqual(calls,['GET','POST','GET','GET','GET']);
@@ -122,7 +124,7 @@ test('failed attendance preserves snapshot, hides diagnostics and permits delibe
  const h=await harness('CaexDesk',async(path,opts={})=>{calls.push(opts.method??'GET');if(opts.method==='POST'&&fail)throw Error('private@example.test SQL');return portal;});
  try {
   h.render({eventId:'a'});await flush();
-  await button(openCredentials(h),'Credenciar').props.onClick();
+  await button(await openCredentials(h),'Credenciar').props.onClick();
   let tree=h.render({eventId:'a'});assert.match(text(tree),/Pessoa A/);
   assert.match(text(tree),/Não foi possível concluir/);assert.doesNotMatch(text(tree),/private@example|SQL/);
   assert.equal(button(tree,'Credenciar').props.disabled,false);
@@ -135,7 +137,7 @@ test('attendance completing after event unmount never requests old context again
  const calls=[];let release;
  const h=await harness('CaexDesk',async(path,opts={})=>{calls.push(opts.method??'GET');if(opts.method==='POST')return new Promise(r=>release=r);return portal;});
  h.render({eventId:'a'});await flush();
- const pending=button(openCredentials(h),'Credenciar').props.onClick();
+ const pending=button(await openCredentials(h),'Credenciar').props.onClick();
  h.dispose();release();await pending;
  assert.deepEqual(calls,['GET','POST']);
 });
