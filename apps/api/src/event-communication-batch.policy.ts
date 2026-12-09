@@ -3,6 +3,25 @@ import { communicationAudienceInput } from './event-communication-audience.polic
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[47][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/iu;
 
+/**
+ * Publicos que um LOTE pode usar.
+ *
+ * Autores entram aqui JUNTO da conferencia de consentimento em
+ * `EventCommunicationAudienceService.snapshot(..., consentOnly)` e da
+ * revalidacao em `EventCommunicationDispatchService.deliver()`. Sao tres
+ * portoes em serie, e o primeiro que falhar protege:
+ *
+ *   1. este, que decide se o lote pode nascer;
+ *   2. a selecao por consentimento, que decide QUEM entra no lote;
+ *   3. a revalidacao no despacho, que reconfere no instante do envio.
+ *
+ * Abrir este sozinho deixaria o lote nascer sem base legal. Abrir este e o (2)
+ * sem o (3) deixaria todo destinatario de autor terminar em CANCELLED, em
+ * silencio, porque o despacho so sabia identificar inscricao. Os tres mudam
+ * juntos ou nenhum muda.
+ */
+const BATCH_AUDIENCES = ['CONFIRMED_REGISTRATIONS', 'CORRESPONDING_AUTHORS', 'ALL_SCIENTIFIC_AUTHORS'] as const;
+
 export function normalizeCommunicationBatch(raw: unknown) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Informe os dados do lote.');
   const row = raw as Record<string, unknown>;
@@ -15,8 +34,8 @@ export function normalizeCommunicationBatch(raw: unknown) {
     throw new Error('Informe a revisão salva do rascunho.');
   }
   const filters = communicationAudienceInput(row.filters ?? {});
-  if (filters.audience !== 'CONFIRMED_REGISTRATIONS' || filters.page !== 1) {
-    throw new Error('Este lote exige inscritos confirmados e uma audiência sem paginação.');
+  if (!BATCH_AUDIENCES.some(permitida => permitida === filters.audience) || filters.page !== 1) {
+    throw new Error('Este lote exige inscritos confirmados ou autores científicos, e uma audiência sem paginação.');
   }
   return { id: row.id.toLowerCase(), draftId: row.draftId.toLowerCase(), draftRevision: row.draftRevision, filters };
 }
