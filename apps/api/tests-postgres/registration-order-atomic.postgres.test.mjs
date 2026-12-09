@@ -111,8 +111,9 @@ test('G2.10 PostgreSQL Serializable: two concurrent 2-entry orders never oversel
 test('G2.10 PostgreSQL: raw SQLSTATE 40001 rolls back every write and retries the whole reservation', async () => {
   const ctx = await fixture('serialization-retry');
   let attempts = 0;
-  const client = {
-    $transaction: (work, options) => prisma.$transaction(async (tx) => {
+  const client = new Proxy(prisma, {
+    get(target, prop) {
+      if (prop === '$transaction') return (work, options) => target.$transaction(async (tx) => {
       assert.equal(options.isolationLevel, 'Serializable');
       attempts += 1;
       const result = await work(tx);
@@ -120,8 +121,11 @@ test('G2.10 PostgreSQL: raw SQLSTATE 40001 rolls back every write and retries th
         await tx.$executeRaw`DO $body$ BEGIN RAISE EXCEPTION 'serialization regression' USING ERRCODE = '40001'; END; $body$`;
       }
       return result;
-    }, options),
-  };
+      }, options);
+      const value = Reflect.get(target, prop, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
   const service = new RegistrationReservationsService(client, {}, {}, refunds);
   const result = await service.reserveOrder(ctx.event.slug, order(ctx, 'retry'), randomUUID());
   assert.equal(attempts, 2);
