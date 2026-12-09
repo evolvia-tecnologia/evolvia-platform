@@ -2,7 +2,7 @@ import type { RegistrationField } from './registration-forms.service';
 
 export type ReportRegistration = {
   status: string; expiresAt: Date | null; categoryId: string;
-  category: { name: string }; finalPriceCents: number;
+  category: { name: string }; basePriceCents?: number | null; finalPriceCents: number;
   registrationData: unknown; registrationFormVersion: number | null;
   checkIn: { checkedInAt: Date } | null;
   checkout: { status: string; amountCents: number; paidAt?: Date | null } | null;
@@ -69,7 +69,7 @@ function labels(field: RegistrationField, value: unknown, referenceDay: string |
 }
 export class PostEventReportAccumulator {
   readonly registered = { confirmed: 0, present: 0, absent: 0, pending: 0, expired: 0, cancelled: 0 };
-  readonly payment = { paid: 0, exempt: 0, review: 0, unverified: 0, receivedCents: 0, confirmedPriceCents: 0 };
+  readonly payment = { listPriceCents: 0, discountCents: 0, paid: 0, exempt: 0, review: 0, unverified: 0, receivedCents: 0, confirmedPriceCents: 0 };
   private readonly categories = new Map<string, Bucket>();
   private readonly paymentCategories = new Map<string, PaymentCategory>();
   private readonly days = new Map<string, number>();
@@ -90,6 +90,9 @@ export class PostEventReportAccumulator {
     this.registered.confirmed++;
     const present = Boolean(row.checkIn);
     this.registered[present ? 'present' : 'absent']++;
+    const listPriceCents = row.basePriceCents ?? row.finalPriceCents;
+    this.payment.listPriceCents += listPriceCents;
+    this.payment.discountCents += listPriceCents - row.finalPriceCents;
     this.payment.confirmedPriceCents += row.finalPriceCents;
     const paymentKey = this.paymentCategories.has(row.categoryId) || this.paymentCategories.size < 200 ? row.categoryId : '__other__';
     const paymentCategory = this.paymentCategories.get(paymentKey) ?? { label: paymentKey === '__other__' ? 'Outras categorias' : (row.category?.name ?? 'Sem categoria'), confirmed: 0, paid: 0, exempt: 0, review: 0, unverified: 0, receivedCents: 0, confirmedPriceCents: 0 };
