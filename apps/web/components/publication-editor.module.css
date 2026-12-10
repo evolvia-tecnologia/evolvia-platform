@@ -59,7 +59,7 @@
 
 .header h1 {
   margin:var(--space-4) 0 var(--space-8);
-  font-size:var(--font-size-display-md);
+  font-size:var(--font-size-title-responsive);
   line-height:var(--line-height-tight);
 }
 
@@ -108,7 +108,7 @@
 .headerStatus strong {
   display: block;
   margin:var(--space-4) 0;
-  font-size:var(--font-size-3xl);
+  font-size:var(--font-size-2xl);
 }
 
 .notice,
@@ -634,7 +634,8 @@
 :global([data-shell="panel"]) .topbar { display: none; }
 
 .page { font-family: var(--font-family-sans); font-weight: var(--font-weight-regular); line-height: var(--line-height-body); }
-.page h1 { font-size: var(--font-size-title-responsive); line-height: var(--line-height-compact); font-weight: var(--font-weight-semibold); overflow-wrap: anywhere; }
+.page h1,
+.embedded h1 { font-size: var(--font-size-title-responsive); line-height: var(--line-height-compact); font-weight: var(--font-weight-semibold); overflow-wrap: anywhere; }
 .page h2 { font-size: var(--font-size-xl); line-height: var(--line-height-compact); font-weight: var(--font-weight-semibold); overflow-wrap: anywhere; }
 .page h3 { font-size: var(--font-size-lg); line-height: var(--line-height-compact); font-weight: var(--font-weight-medium); overflow-wrap: anywhere; }
 .page :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),select,textarea) { font-family: inherit; font-size: var(--font-size-md); font-weight: var(--font-weight-regular); min-width: 0; max-width: 100%; }
