@@ -92,7 +92,8 @@ export class EventFinancialResponsibilityService {
     if (body.environment !== 'SANDBOX') {
       throw new BadRequestException('Somente o ambiente SANDBOX está autorizado nesta rota.');
     }
-    if (body.provider !== 'enotas' && body.provider !== 'notazz') {
+    // Alinhado ao transporte registrado e ao verificador: só enotas emite em SANDBOX.
+    if (body.provider !== 'enotas') {
       throw new BadRequestException('Provedor fiscal inválido.');
     }
     if (typeof body.idempotencyKey !== 'string' || !/^[a-f0-9]{64}$/u.test(body.idempotencyKey)) {

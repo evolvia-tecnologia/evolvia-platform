@@ -202,7 +202,8 @@ test('preparação sandbox persiste um único vínculo por recibo sob concorrên
     assert.equal(record.status, 'PREPARED');
   }
   process.env.EVOLVIA_NFSE_SANDBOX_PROVIDER = 'notazz';
-  assert.equal((await prepare(token)).status, 409);
+  // notazz não tem transporte SANDBOX: preparação falha fechado (503), sem trocar o provedor persistido.
+  assert.equal((await prepare(token)).status, 503);
   const persisted = await read(token);
   assert.equal(persisted.status, 200);
   assert.deepEqual(await persisted.json(), records[0]);
