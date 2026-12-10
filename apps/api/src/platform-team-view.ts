@@ -59,6 +59,7 @@ export interface ConcessaoAtual {
 
 /** Uma linha de `PlatformGrantEvent`: o histórico de mudanças de acesso. */
 export interface MudancaDeAcesso {
+  readonly id?: unknown;
   readonly targetUserId: unknown;
   readonly kind: unknown;
   readonly action: unknown;
@@ -148,8 +149,7 @@ const texto = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
  */
 function instante(valor: unknown): number | null {
   if (valor === null || valor === undefined || valor === '') return null;
-  if (typeof valor === 'number') return Number.isFinite(valor) ? valor : null;
-  const data = valor instanceof Date ? valor : new Date(String(valor));
+  const data = valor instanceof Date ? valor : new Date(typeof valor === 'number' ? valor : String(valor));
   const tempo = data.getTime();
   return Number.isNaN(tempo) ? null : tempo;
 }
@@ -245,18 +245,20 @@ export function montarVisaoDaEquipe(
 
   // A mudança mais recente por pessoa. O histórico pode vir em qualquer ordem,
   // então a comparação é por instante e não por posição na lista.
-  const ultimaPorPessoa = new Map<string, { quando: number; mudanca: UltimaMudanca }>();
+  const ultimaPorPessoa = new Map<string, { quando: number; desempate: string; mudanca: UltimaMudanca }>();
   for (const linha of historico) {
     const userId = texto(linha.targetUserId);
     if (userId === '') {
       linhasDescartadas += 1;
       continue;
     }
-    const quando = instante(linha.occurredAt) ?? 0;
+    const quando = instante(linha.occurredAt) ?? Number.NEGATIVE_INFINITY;
+    const desempate = JSON.stringify([texto(linha.id), texto(linha.kind), texto(linha.action), texto(linha.actorUserId)]);
     const atual = ultimaPorPessoa.get(userId);
-    if (atual !== undefined && atual.quando >= quando) continue;
+    if (atual && (atual.quando > quando || (atual.quando === quando && atual.desempate >= desempate))) continue;
     ultimaPorPessoa.set(userId, {
       quando,
+      desempate,
       mudanca: {
         acao: texto(linha.action),
         tipo: TIPO_DA_MUDANCA[texto(linha.kind)] ?? 'DESCONHECIDA',
@@ -320,6 +322,8 @@ function ordenarPessoas(linhas: readonly LinhaDaEquipe[]): LinhaDaEquipe[] {
     const chaveB = b.nome ?? b.email ?? b.userId;
     const comparacao = chaveA.localeCompare(chaveB, 'pt-BR', { sensitivity: 'accent' });
     if (comparacao !== 0) return comparacao;
+    const email = (a.email ?? '').localeCompare(b.email ?? '', 'pt-BR', { sensitivity: 'accent' });
+    if (email !== 0) return email;
     // Desempate pelo id: é ASCII e sempre presente, então aqui `<` basta e não
     // depende de ICU.
     return a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0;
@@ -332,10 +336,22 @@ function ordenarPessoas(linhas: readonly LinhaDaEquipe[]): LinhaDaEquipe[] {
  * Aqui `<` basta: as ações vêm de `ACOES_CONCEDIVEIS`, que é catálogo fechado e
  * só tem ASCII minúsculo. Não há acento para colar errado.
  */
+function chaveDoAlcance(alcance: Alcance): string {
+  switch (alcance.tipo) {
+    case 'ORGANIZACAO': return alcance.organizationId;
+    case 'EVENTO': return alcance.eventId;
+    case 'DESCONHECIDO': return alcance.bruto;
+    case 'GLOBAL': return '';
+  }
+}
+
 function ordenarAcessos(acessos: readonly AcessoDaPessoa[]): AcessoDaPessoa[] {
   return [...acessos].sort((a, b) => {
     if (a.situacao !== b.situacao) return a.situacao === 'VIGENTE' ? -1 : 1;
     if (a.acao !== b.acao) return a.acao < b.acao ? -1 : 1;
-    return a.alcance.tipo < b.alcance.tipo ? -1 : a.alcance.tipo > b.alcance.tipo ? 1 : 0;
+    if (a.alcance.tipo !== b.alcance.tipo) return a.alcance.tipo < b.alcance.tipo ? -1 : 1;
+    const chaveA = chaveDoAlcance(a.alcance);
+    const chaveB = chaveDoAlcance(b.alcance);
+    return chaveA < chaveB ? -1 : chaveA > chaveB ? 1 : 0;
   });
 }

@@ -356,3 +356,29 @@ test('a mesma pessoa com várias concessões vira UMA linha', () => {
   assert.equal(visao.pessoas.length, 1);
   assert.equal(visao.pessoas[0].acessos.length, 3);
 });
+
+test('instantes fora do intervalo de Date são ilegíveis na visão da equipe', () => {
+  const [linha] = montarVisaoDaEquipe(
+    [concessao({ grantedAt: Number.MAX_VALUE, expiresAt: Number.MAX_VALUE })],
+    [mudanca({ occurredAt: Number.MAX_VALUE })], [pessoa()], AGORA,
+  ).pessoas;
+  assert.equal(linha.ultimaMudanca.quando, null);
+  assert.equal(linha.acessos[0].concedidoEm, null);
+  assert.equal(linha.acessos[0].expiraEm, null);
+  assert.equal(linha.acessos[0].situacao, 'EXPIRADA');
+});
+
+test('empates de histórico, pessoa e alcance são determinísticos', () => {
+  const acessos = [
+    concessao({ scopeKind: 'EVENTO', eventId: 'evt-z' }),
+    concessao({ scopeKind: 'EVENTO', eventId: 'evt-a' }),
+    concessao({ targetUserId: 'user-2' }),
+  ];
+  const historico = [mudanca({ id: 'a' }), mudanca({ id: 'b', kind: 'REVOKED' })];
+  const pessoas = [pessoa({ name: 'Ana', email: 'z@example.test' }), pessoa({ id: 'user-2', name: 'Ana', email: 'a@example.test' })];
+  const atual = montarVisaoDaEquipe(acessos, historico, pessoas, AGORA);
+  assert.deepEqual(atual, montarVisaoDaEquipe([...acessos].reverse(), [...historico].reverse(), [...pessoas].reverse(), AGORA));
+  assert.deepEqual(atual.pessoas.map(linha => linha.userId), ['user-2', 'user-1']);
+  assert.equal(atual.pessoas[1].ultimaMudanca.tipo, 'REVOGADA');
+  assert.deepEqual(atual.pessoas[1].acessos.map(acesso => acesso.alcance.eventId), ['evt-a', 'evt-z']);
+});
