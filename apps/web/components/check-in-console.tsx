@@ -8,6 +8,8 @@ import styles from './check-in-console.module.css';
 type TicketResult = { kind: 'TICKET'; protocol: string; checkedInAt: string; alreadyCheckedIn: boolean };
 type StaffResult = { kind: 'STAFF'; displayName: string; duty: string; checkedInAt: string; repeated: boolean };
 type Result = TicketResult | StaffResult;
+type Detector = { detect(source: HTMLVideoElement): Promise<Array<{ rawValue: string }>> };
+type DetectorConstructor = new (options: { formats: string[] }) => Detector;
 
 function formatWhen(value: string) {
   const date = new Date(value);
@@ -17,13 +19,31 @@ function formatWhen(value: string) {
 
 export default function CheckInConsole({ eventId, embedded = false }: { eventId: string; embedded?: boolean }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const frameRef = useRef<number | null>(null);
   const pendingRef = useRef(false);
+  const scanningRef = useRef(false);
+  const startingCameraRef = useRef(false);
+  const mountedRef = useRef(true);
   const requestVersionRef = useRef(0);
   const [trackedEventId, setTrackedEventId] = useState(eventId);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
+  const [cameraOn, setCameraOn] = useState(false);
+  const [cameraError, setCameraError] = useState('');
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState('');
+
+  function stopCamera() {
+    scanningRef.current = false;
+    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+    frameRef.current = null;
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setCameraOn(false);
+  }
 
   if (trackedEventId !== eventId) {
     setTrackedEventId(eventId);
@@ -31,24 +51,36 @@ export default function CheckInConsole({ eventId, embedded = false }: { eventId:
     setBusy(false);
     setResult(null);
     setError('');
+    setCameraError('');
+    setCameraOn(false);
   }
 
   useEffect(() => {
+    mountedRef.current = true;
     pendingRef.current = false;
-    return () => { requestVersionRef.current += 1; };
+    return () => {
+      mountedRef.current = false;
+      requestVersionRef.current += 1;
+      scanningRef.current = false;
+      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+      frameRef.current = null;
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+      if (videoRef.current) videoRef.current.srcObject = null;
+    };
   }, [eventId]);
-  useEffect(() => { if (!busy) inputRef.current?.focus(); }, [eventId, busy]);
+  useEffect(() => { if (!busy && !cameraOn) inputRef.current?.focus(); }, [eventId, busy, cameraOn]);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!eventId || pendingRef.current) return;
+  async function register(value: string) {
+    const normalized = value.trim();
+    if (!eventId || !normalized || pendingRef.current) return;
     if (!getToken()) { window.location.assign('/login'); return; }
     pendingRef.current = true;
     const requestVersion = ++requestVersionRef.current;
     setBusy(true); setError(''); setResult(null);
     try {
       const response = await api<Result>(`/events/${encodeURIComponent(eventId)}/check-in`, {
-        method: 'POST', body: JSON.stringify({ code: code.trim() }),
+        method: 'POST', body: JSON.stringify({ code: normalized }),
       });
       if (requestVersion !== requestVersionRef.current) return;
       setResult(response); setCode('');
@@ -59,14 +91,91 @@ export default function CheckInConsole({ eventId, embedded = false }: { eventId:
       if (requestVersion === requestVersionRef.current) {
         pendingRef.current = false;
         setBusy(false);
+        if (!scanningRef.current) inputRef.current?.focus();
       }
     }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await register(code);
   }
 
   function clearCode() {
     setCode('');
     setError('');
     inputRef.current?.focus();
+  }
+
+  async function startCamera() {
+    if (startingCameraRef.current || streamRef.current || busy) return;
+    startingCameraRef.current = true;
+    setCameraError('');
+    const CameraDetector = (window as Window & { BarcodeDetector?: DetectorConstructor }).BarcodeDetector;
+    if (!CameraDetector || !navigator.mediaDevices?.getUserMedia) {
+      setCameraError('Leitura pela câmera indisponível neste navegador. Use o leitor óptico ou digite o código.');
+      startingCameraRef.current = false;
+      return;
+    }
+    try {
+      const detector = new CameraDetector({ formats: ['qr_code'] });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false, video: { facingMode: { ideal: 'environment' } },
+      });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      streamRef.current = stream;
+      setCameraOn(true);
+      const video = videoRef.current;
+      if (!video || streamRef.current !== stream) {
+        stream.getTracks().forEach((track) => track.stop());
+        if (streamRef.current === stream) stopCamera();
+        return;
+      }
+      const activeVideo: HTMLVideoElement = video;
+      activeVideo.srcObject = stream;
+      void activeVideo.play().then(() => {
+        if (streamRef.current !== stream) return;
+        scanningRef.current = true;
+        let lastScan = 0;
+        async function scan() {
+          if (!scanningRef.current) return;
+          try {
+            const now = performance.now();
+            if (activeVideo.readyState >= 2 && now - lastScan >= 250) {
+              lastScan = now;
+              const matches = await detector.detect(activeVideo);
+              if (!scanningRef.current) return;
+              const scanned = matches.find((match) => match.rawValue.trim())?.rawValue;
+              if (scanned) {
+                stopCamera();
+                void register(scanned);
+                return;
+              }
+            }
+          } catch {
+            if (!scanningRef.current) return;
+            stopCamera();
+            setCameraError('A leitura da câmera foi interrompida. Use o código manual ou tente novamente.');
+            return;
+          }
+          if (scanningRef.current) frameRef.current = requestAnimationFrame(() => { void scan(); });
+        }
+        void scan();
+      }).catch(() => {
+        if (streamRef.current !== stream) return;
+        stopCamera();
+        setCameraError('Não foi possível iniciar a câmera. Use o código manual.');
+      });
+    } catch {
+      if (!mountedRef.current) return;
+      stopCamera();
+      setCameraError('Câmera indisponível ou permissão negada. Use o leitor óptico ou digite o código.');
+    } finally {
+      startingCameraRef.current = false;
+    }
   }
 
   const repeated = result?.kind === 'STAFF' ? result.repeated : result?.alreadyCheckedIn ?? false;
@@ -100,6 +209,27 @@ export default function CheckInConsole({ eventId, embedded = false }: { eventId:
           <button type="submit" disabled={busy || !eventId}>{busy ? 'Registrando…' : 'Registrar entrada'}</button>
           <button type="button" className={styles.secondary} onClick={clearCode} disabled={busy || !code}>Limpar</button>
         </div>
+        <div className={styles.camera}>
+          <h2 className={styles.cameraTitle}>Câmera do dispositivo</h2>
+          <p>Aponte para o QR. A câmera só liga quando solicitada e para após a leitura.</p>
+          <video
+            ref={videoRef}
+            className={styles.video}
+            style={{ display: cameraOn ? 'block' : 'none' }}
+            muted
+            playsInline
+            aria-label="Imagem ao vivo da câmera para leitura do QR"
+          />
+          <button
+            type="button"
+            className={styles.secondary}
+            disabled={busy || !eventId}
+            onClick={cameraOn ? stopCamera : () => { void startCamera(); }}
+          >
+            {cameraOn ? 'Desligar câmera' : 'Ler QR pela câmera'}
+          </button>
+          {cameraError && <p className={styles.error} role="alert">{cameraError}</p>}
+        </div>
         {error && <p className={styles.error} role="alert">{error}</p>}
         {result && <section className={styles.result} data-state={repeated ? 'repeat' : 'ok'} role="status" aria-live="polite">
           <strong>{result.kind === 'STAFF' ? (repeated ? 'Nova passagem da equipe registrada' : 'Entrada da equipe registrada') : repeated ? 'Entrada já registrada' : 'Entrada registrada'}</strong>
@@ -115,6 +245,7 @@ export default function CheckInConsole({ eventId, embedded = false }: { eventId:
         <p className={styles.notice}>O protocolo da inscrição não registra a entrada. Apenas inscrições confirmadas deste evento publicado podem entrar. A equipe usa credencial própria e pode entrar mais de uma vez.</p>
         <ol>
           <li>Aponte o leitor óptico para o QR Code ou para o código de barras da etiqueta.</li>
+          <li>Se preferir, use a câmera do dispositivo para ler o QR.</li>
           <li>Confirme a entrada. O protocolo da inscrição, sozinho, não serve.</li>
           <li>Siga para a próxima pessoa. Quem não tiver a etiqueta pode ser encontrado na busca do posto.</li>
         </ol>
@@ -124,5 +255,3 @@ export default function CheckInConsole({ eventId, embedded = false }: { eventId:
     </div>
   </main>;
 }
-
-
