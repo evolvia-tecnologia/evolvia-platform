@@ -42,6 +42,7 @@ const kioskModules = {
   react: hooksUrl,
   'react/jsx-runtime': jsxUrl,
   '../lib/api': apiUrl,
+  '../lib/kiosk-copy': data(compile('../lib/kiosk-copy.ts')),
   './credential-label': labelUrl,
   './eva-screen-support': data('export default "eva";'),
   './self-service-kiosk.module.css': cssProxy,
@@ -180,7 +181,7 @@ function render() {
 }
 
 async function openSuccess(badge) {
-  globalThis.window = { setTimeout() { return 1; }, clearTimeout() {}, print() { globalThis.__kioskPrinted = (globalThis.__kioskPrinted ?? 0) + 1; } };
+  globalThis.window = { location: { search: '', href: 'http://localhost/totem', pathname: '/totem', hash: '' }, history: { replaceState() {} }, setTimeout() { return 1; }, clearTimeout() {}, print() { globalThis.__kioskPrinted = (globalThis.__kioskPrinted ?? 0) + 1; } };
   globalThis.__kioskPrinted = 0;
   render();
   hooks.run();
