@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ApiError, api, getToken } from '../lib/api';
+import EvaScreenSupport from './eva-screen-support';
 import { EventBrand, parseEventLogo } from './exhibitor-event-identity';
 import styles from './event-exhibitors.module.css';
 
@@ -21,6 +22,7 @@ type Home = {
   summary: { exhibitors: Summary; providers: Summary };
   companies: Company[];
   credentials: Credential[];
+  listLimited?: { credentials?: boolean };
 };
 type Section = 'home' | 'exhibitors' | 'exhibitor-credentials' | 'providers' | 'provider-credentials';
 
@@ -70,6 +72,11 @@ function CaexDesk({ eventId }: { eventId: string }) {
   const [home, setHome] = useState<Home | null>(null);
   const [section, setSection] = useState<Section>('home');
   const [query, setQuery] = useState('');
+  const [search, setSearch] = useState('');
+  const [credentialPage, setCredentialPage] = useState(0);
+  const [credentialRetry, setCredentialRetry] = useState(0);
+  const [credentialResult, setCredentialResult] = useState<{ key: string; items: Credential[]; hasMore: boolean; snapshot: Home } | null>(null);
+  const [credentialError, setCredentialError] = useState('');
   const [kind, setKind] = useState<'ALL' | Kind>('ALL');
   const [menuOpen, setMenuOpen] = useState(false);
   const [error, setError] = useState('');
@@ -80,6 +87,27 @@ function CaexDesk({ eventId }: { eventId: string }) {
   const actionLock = useRef(false);
   const refreshPending = useRef(false);
   const [refreshNeeded, setRefreshNeeded] = useState(false);
+
+  const audience = section === 'provider-credentials' ? 'PROVIDER' : 'EXHIBITOR';
+  const credentialKey = JSON.stringify([eventId, section, search, kind, credentialPage, credentialRetry]);
+  useEffect(() => {
+    if (!home || !section.endsWith('credentials') || !getToken()) return;
+    let active = true;
+    setCredentialResult(null); setCredentialError('');
+    const params = new URLSearchParams({ q: search, audience, kind, page: String(credentialPage) });
+    api<{ page: number; items: Credential[]; hasMore: boolean }>(`/events/${encodeURIComponent(eventId)}/exhibitor/caex/credentials?${params}`)
+      .then(data => {
+        if (data?.page !== credentialPage || !Array.isArray(data.items) || data.items.length > 100 || typeof data.hasMore !== 'boolean'
+          || data.items.some(item => !item || typeof item.id !== 'string' || typeof item.companyId !== 'string'
+            || item.companyKind !== audience || !['EXHIBITOR', 'ASSEMBLER', 'SERVICE'].includes(item.kind)
+            || (kind !== 'ALL' && item.kind !== kind)
+            || ![item.fullName, item.badgeName, item.role, item.companyTradeName].every(value => typeof value === 'string')
+            || ![item.credentialedAt, item.printedAt].every(value => value === null || typeof value === 'string'))) throw Error('invalid');
+        if (active) setCredentialResult({ key: credentialKey, items: data.items, hasMore: data.hasMore, snapshot: home });
+      })
+      .catch(() => { if (active) setCredentialError('Não foi possível consultar as credenciais. Tente novamente.'); });
+    return () => { active = false; };
+  }, [eventId, section, audience, search, kind, credentialPage, credentialRetry, home, credentialKey]);
 
   async function load() {
     const scope = scopeTicket.current;
@@ -157,14 +185,8 @@ function CaexDesk({ eventId }: { eventId: string }) {
     {getToken() && <button className={styles.secondary} type="button" disabled={busy} onClick={() => run(() => load(), '')}>Tentar novamente</button>}
   </section>;
 
-  const needle = query.trim().toLowerCase();
-  const audience = section === 'provider-credentials' ? 'PROVIDER' : 'EXHIBITOR';
-  const credentials = home.credentials.filter((item) => {
-    if (section.endsWith('credentials') && item.companyKind !== audience) return false;
-    if (kind !== 'ALL' && item.kind !== kind) return false;
-    if (!needle) return true;
-    return `${item.fullName} ${item.badgeName} ${item.companyTradeName}`.toLowerCase().includes(needle);
-  });
+  const currentCredentials = credentialResult?.key === credentialKey && credentialResult.snapshot === home ? credentialResult : null;
+  const credentials = currentCredentials?.items ?? [];
 
   return <section className={`${styles.panel} ${styles.caexShell}`} aria-busy={busy}>
     <header className={styles.caexTopbar} onKeyDown={(event) => { if (event.key === 'Escape' && menuOpen) { setMenuOpen(false); document.getElementById(`${panelId}-menu-toggle`)?.focus(); } }}>
@@ -173,12 +195,12 @@ function CaexDesk({ eventId }: { eventId: string }) {
         : 'Evolvia'}<small>Central de atendimento ao expositor</small></span>
       <button className={styles.caexMenuToggle} id={`${panelId}-menu-toggle`} type="button" aria-controls={`${panelId}-navigation`} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>Menu CAEX</button>
     <div className={`${styles.caexNavigation} ${menuOpen ? styles.caexNavigationOpen : ''}`} id={`${panelId}-navigation`} role="tablist" aria-label="CAEX">
-      {SECTIONS.map((item, index) => <button key={item.id} id={`${panelId}-${item.id}`} className={section === item.id ? styles.tabActive : styles.tab} type="button" role="tab" aria-selected={section === item.id} aria-controls={`${panelId}-panel`} tabIndex={section === item.id ? 0 : -1} disabled={busy} onClick={() => { if (!actionLock.current) { setSection(item.id); } }} onKeyDown={(event) => {
+      {SECTIONS.map((item, index) => <button key={item.id} id={`${panelId}-${item.id}`} className={section === item.id ? styles.tabActive : styles.tab} type="button" role="tab" aria-selected={section === item.id} aria-controls={`${panelId}-panel`} tabIndex={section === item.id ? 0 : -1} disabled={busy} onClick={() => { if (!actionLock.current) { setCredentialPage(0); setCredentialRetry(v => v + 1); setCredentialError(''); setSection(item.id); } }} onKeyDown={(event) => {
         if (actionLock.current) return;
         const next = event.key === 'ArrowRight' ? (index + 1) % SECTIONS.length : event.key === 'ArrowLeft' ? (index + SECTIONS.length - 1) % SECTIONS.length : event.key === 'Home' ? 0 : event.key === 'End' ? SECTIONS.length - 1 : null;
         if (next === null) return;
         event.preventDefault();
-        setSection(SECTIONS[next].id);
+        setCredentialPage(0); setCredentialRetry(v => v + 1); setCredentialError(''); setSection(SECTIONS[next].id);
         document.getElementById(`${panelId}-${SECTIONS[next].id}`)?.focus();
       }}>{item.label}</button>)}
     </div>
@@ -200,25 +222,28 @@ function CaexDesk({ eventId }: { eventId: string }) {
       </div>}
       {(section === 'exhibitors' || section === 'providers') && <CompanyDirectory key={section} eventId={eventId} audience={section === 'providers' ? 'PROVIDER' : 'EXHIBITOR'} />}
       {section.endsWith('credentials') && <div className={styles.stack}>
-        <form className={styles.filters} onSubmit={(event) => event.preventDefault()}>
-          <label className={styles.field}>Nome ou empresa<input type="search" value={query} placeholder="Nome da pessoa ou empresa" onChange={(event) => setQuery(event.target.value)} /></label>
+        <form className={styles.filters} onSubmit={(event) => { event.preventDefault(); if (!actionLock.current) { setCredentialPage(0); setCredentialError(''); setSearch(query.trim()); setCredentialRetry(v => v + 1); } }}>
+          <label className={styles.field}>Nome ou empresa<input type="search" maxLength={120} disabled={busy} value={query} placeholder="Nome da pessoa ou empresa" onChange={(event) => setQuery(event.target.value)} /></label>
           <label className={styles.field}>Tipo
-            <select value={kind} onChange={(event) => setKind(event.target.value as 'ALL' | Kind)}>
+            <select disabled={busy} value={kind} onChange={(event) => { setCredentialPage(0); setCredentialError(''); setKind(event.target.value as 'ALL' | Kind); }}>
               <option value="ALL">Todos</option>
               <option value="EXHIBITOR">Expositor</option>
               <option value="ASSEMBLER">Montador</option>
               <option value="SERVICE">Serviço</option>
             </select>
           </label>
-          <button className={styles.secondary} type="button" onClick={() => { setQuery(''); setKind('ALL'); }}>Limpar filtros</button>
+          <button className={styles.primary} type="submit" disabled={busy}>Buscar credenciais</button>
+          <button className={styles.secondary} type="button" disabled={busy} onClick={() => { setQuery(''); setSearch(''); setKind('ALL'); setCredentialPage(0); setCredentialError(''); setCredentialRetry(v => v + 1); }}>Limpar filtros</button>
         </form>
-        <p role="status">{credentials.length} {credentials.length === 1 ? 'credencial encontrada' : 'credenciais encontradas'}.</p>
+        {credentialError && <><p role="alert" className={styles.error}>{credentialError}</p><button type="button" className={styles.secondary} disabled={busy} onClick={() => { setCredentialError(''); setCredentialRetry(v => v + 1); }}>Tentar consulta novamente</button></>}
+        {!currentCredentials && !credentialError && <p role="status">Consultando credenciais…</p>}
+        {currentCredentials && <p role="status">{credentials.length} credenciais nesta página · {audience === 'PROVIDER' ? home.summary.providers.credentials : home.summary.exhibitors.credentials} cadastradas neste público, antes dos filtros.</p>}
         <div className={styles.tableWrap} tabIndex={0} role="region" aria-label="Lista com rolagem horizontal">
           <table>
             <caption>Listagem de credenciais</caption>
             <thead><tr><th>Tipo</th><th>Empresa</th><th>Nome</th><th>Crachá</th><th>Cargo</th><th>Credenciado</th><th>Impresso</th><th>Ações</th></tr></thead>
             <tbody>
-              {credentials.length === 0 && <tr><td colSpan={8}>Nenhuma credencial encontrada para estes filtros.</td></tr>}
+              {currentCredentials && credentials.length === 0 && <tr><td colSpan={8}>Nenhuma credencial encontrada para estes filtros.</td></tr>}
               {credentials.map((item) => <tr key={item.id}>
                 <td>{KIND_LABEL[item.kind]}</td>
                 <td>{item.companyTradeName}</td>
@@ -236,11 +261,17 @@ function CaexDesk({ eventId }: { eventId: string }) {
             </tbody>
           </table>
         </div>
+        <div className={styles.actions} aria-label="Páginas de credenciais">
+          <button type="button" className={styles.secondary} disabled={busy || credentialPage === 0} onClick={() => { setCredentialError(''); setCredentialPage(v => Math.max(0, v - 1)); }}>Página anterior</button>
+          <span>Página {credentialPage + 1}</span>
+          <button type="button" className={styles.secondary} disabled={busy || !currentCredentials?.hasMore} onClick={() => { setCredentialError(''); setCredentialPage(v => v + 1); }}>Próxima página</button>
+        </div>
         <p className={styles.note}>A baixa pode ser desfeita. O cadastro permanece. Para incluir ou corrigir a ficha, use a <Link href={`/eventos/${eventId}/painel/expositores`}>central do expositor</Link>.</p>
       </div>}
     </div>
     <footer className={styles.caexFooter}>Evolvia · CAEX · {home.event?.name || 'Atendimento do evento'}</footer>
     </div>
+    <EvaScreenSupport guide="caex" />
   </section>;
 }
 
