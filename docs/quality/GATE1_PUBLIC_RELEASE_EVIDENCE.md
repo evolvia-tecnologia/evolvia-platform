@@ -17,7 +17,7 @@ Execute a partir da raiz, informando todos os valores explicitamente:
 
 ```bash
 node scripts/collect-gate1-public-release-evidence.mjs \
-  --base-url https://dev.evolviatecnologia.com/ \
+  --base-url https://homologacao.evolviatecnologia.com/ \
   --sha 156ca89f82f6314bdec4bf8c737b944e8d70654d \
   --timestamp 2026-09-09T15:00:00.000Z \
   --output visual-evidence/gate1-public-release.json
