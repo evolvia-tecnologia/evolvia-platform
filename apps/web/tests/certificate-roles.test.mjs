@@ -10,7 +10,7 @@ const area = await readFile(new URL('../components/participant-area.tsx', import
 test('o organizador configura os papéis desligados, sem taxa e sem e-mail', () => {
   assert.match(page, /EventCertificateDesk/u);
   assert.match(desk, /showsCertificateNavigation/u);
-  assert.match(desk, /showsRoleCertificateNavigation\(capabilities\) && <EventRoleCertificates/u);
+  assert.match(desk, /showsRoleCertificateNavigation\(capabilities, profileCode\) && <EventRoleCertificates/u);
   assert.match(panel, /Cada papel começa desligado/u);
   assert.match(panel, /O download não é cobrado/u);
   assert.match(panel, /não há envio de e-mail/u);

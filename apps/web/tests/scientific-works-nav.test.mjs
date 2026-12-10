@@ -30,7 +30,11 @@ test('hub de trabalhos expõe Configurações e Gerenciamento sem duplicar Esta�
   assert.match(nav, /avaliacao#decisao/u);
   assert.match(nav, /submissoes#estacao/u);
   assert.match(nav, /painel\/comunicacao/u);
+  assert.match(nav, /showsCommunicationNavigation/u);
   assert.match(nav, /painel\/relatorios/u);
+  assert.match(nav, /onClick=\{\(\) => rememberHash/u);
+  assert.match(nav, /scrollIntoView\(\{ block: 'start' \}\)/u);
+  assert.doesNotMatch(nav, /behavior:\s*'smooth'/u);
   assert.match(central, /flow === 'works' && <ScientificWorksNav/u);
   assert.match(submissions, /ScientificWorksNav/u);
   assert.match(reviews, /ScientificWorksNav/u);

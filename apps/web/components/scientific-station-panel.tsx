@@ -51,12 +51,12 @@ export default function ScientificStationPanel({ eventId }: { eventId: string })
     catch { setNotice('Selecione o endereço exibido e copie.'); }
   }
 
-  if (!station && !error) return null;
   const url = station ? `${origin}${station.path}` : '';
-  return <section className={`${styles.card} ${styles.cardWide}`} id="estacao">
+  return <section className={`${styles.card} ${styles.cardWide}`} id="estacao" aria-busy={!station && !error ? true : undefined}>
     <span className={styles.eyebrow}>ESTAÇÃO CIENTÍFICA</span>
     <h2>Anais e sessão e-poster</h2>
     <p>Os trabalhos aprovados entram nesta publicação quando você libera o resumo, o e-poster ou os dois. O mesmo link pode ser aberto no totem.</p>
+    {!station && !error && <p role="status">A EVA está carregando a estação científica...</p>}
     {station && <>
       <label className={styles.field}>Link da estação científica<input readOnly value={url} /></label>
       <div className={styles.inlineForm}>

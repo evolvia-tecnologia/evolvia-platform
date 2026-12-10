@@ -160,7 +160,9 @@ test('navegação científica fica restrita ao perfil e a operação não abre o
   assert.equal(showsPaymentNavigation(['payment']), true);
   assert.equal(showsCertificateNavigation(['certificate']), true);
   assert.equal(showsRoleCertificateNavigation(['certificate']), false);
+  assert.equal(showsRoleCertificateNavigation(['certificate'], 'SCIENTIFIC_EVENT'), true);
   assert.equal(showsRoleCertificateNavigation(['certificate', 'scientific_submission']), true);
+  assert.equal(showsRoleCertificateNavigation(['certificate'], 'SOCIAL_COMMUNITY'), false);
 });
 
 test('o acesso operacional não reutiliza a navegação de configuração', async () => {

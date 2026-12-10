@@ -104,6 +104,6 @@
   .formatList li { padding: var(--space-12); }
 }
 
-#regras, #conteudo, #autoria, #areas, #formas, #cegamento, #cartas, #lista, #estacao {
-  scroll-margin-top: calc(var(--space-80) + var(--space-8));
+.page :is([id="regras"], [id="conteudo"], [id="autoria"], [id="areas"], [id="formas"], [id="cegamento"], [id="cartas"], [id="lista"], [id="estacao"]) {
+  scroll-margin-top: calc(var(--event-header-height, 72px) + var(--event-navigation-controls-height, 56px) + var(--space-8));
 }
