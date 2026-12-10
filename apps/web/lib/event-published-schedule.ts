@@ -35,10 +35,11 @@ function sameInstant(left: unknown, right: unknown): boolean {
   return parsedLeft === parsedRight;
 }
 
+/** Mesma normalização do servidor em `event-schedule-policy` (trim + colapsar espaços). */
 function canonicalText(value: unknown): string | null {
   if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  return trimmed === '' ? null : trimmed;
+  const normalized = value.trim().replace(/\s+/gu, ' ');
+  return normalized === '' ? null : normalized;
 }
 
 export function isPublishedEventStatus(status: string | null | undefined): boolean {

@@ -261,7 +261,7 @@ export default function EventWizard({ eventId }: EventWizardProps) {
     const requested = search == null ? null : new URLSearchParams(search).get('step');
     if (firstApply && search != null && !showWizardCompletion('COMPLETED', search, false)) reviewingFoundation.current = true;
     if (firstApply) stepRequestApplied.current = true;
-    const opened = openedWizardStep(currentStep, requested, stepIds);
+    const opened = openedWizardStep(currentStep, requested, stepIds, payload.answers);
     const openedIndex = stepIds.indexOf(opened);
     if (openedIndex >= 0) setStepIndex(openedIndex);
     if (overwriteDraft) {
@@ -374,7 +374,9 @@ export default function EventWizard({ eventId }: EventWizardProps) {
       applyPayload,
       setDirty,
       setSaveState,
-      isConflict: (reason) => reason instanceof ApiError && reason.status === 409,
+      isConflict: (reason) => reason instanceof ApiError
+        && reason.status === 409
+        && reason.code === 'VERSION_CONFLICT',
       recoverLatest,
       rejectionOf: (snapshot, payload) => wizardScheduleRejection(snapshot, payload.answers),
       resume: () => setSaveGeneration((value) => value + 1),
@@ -383,6 +385,8 @@ export default function EventWizard({ eventId }: EventWizardProps) {
 
   useEffect(() => {
     if (!currentEventId || !dirty || loading || completed) return;
+    // Evento publicado grava agenda só pelo comando explícito PATCH /schedule.
+    if (isPublishedEventStatus(eventStatus)) return;
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
       queueSave(steps[stepIndex].id).catch((reason) => {
@@ -392,7 +396,7 @@ export default function EventWizard({ eventId }: EventWizardProps) {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [completed, currentEventId, dirty, loading, queueSave, saveGeneration, stepIndex]);
+  }, [completed, currentEventId, dirty, eventStatus, loading, queueSave, saveGeneration, stepIndex]);
 
   function validationMessage(index: number): string {
     return wizardStepIssues(index, draftRef.current, getRequiredWizardCapabilities(draftRef.current.eventType)).join(' ');
@@ -447,6 +451,15 @@ export default function EventWizard({ eventId }: EventWizardProps) {
     }
 
     if (timerRef.current) clearTimeout(timerRef.current);
+    if (isPublishedEventStatus(eventStatusRef.current)) {
+      if (dirtyRef.current) {
+        setError('Salve as datas ou o local com o botão desta tela antes de mudar de etapa.');
+        return;
+      }
+      setStepIndex(index);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     const target = steps[index].id;
     try {
       await saveCurrentDraftBeforeExit({
@@ -487,17 +500,17 @@ export default function EventWizard({ eventId }: EventWizardProps) {
     }
   }
 
-  async function savePublishedSchedule(kind: 'dates' | 'venue') {
-    if (!currentEventId) return;
+  async function savePublishedSchedule(kind: 'dates' | 'venue'): Promise<boolean> {
+    if (!currentEventId) return false;
     const snapshot = draftRef.current;
     const motivo = scheduleMotivo.trim();
     if (!motivo) {
       setError('Informe o motivo da alteração de agenda do evento publicado.');
-      return;
+      return false;
     }
     if (!eventUpdatedAtRef.current) {
       setError('Não foi possível confirmar a versão do evento. Recarregue a página antes de salvar.');
-      return;
+      return false;
     }
     setSaveState('saving');
     setError('');
@@ -525,36 +538,53 @@ export default function EventWizard({ eventId }: EventWizardProps) {
         response,
         { requireVenue: kind === 'venue' },
       );
+      const current = draftRef.current;
+      const datesStillCurrent = current.startDate === snapshot.startDate
+        && current.endDate === snapshot.endDate
+        && current.timeZone === snapshot.timeZone;
+      const venueStillCurrent = current.venue === snapshot.venue;
+      const stillCurrent = kind === 'dates' ? datesStillCurrent : venueStillCurrent;
+
+      if (response.updatedAt) {
+        setEventUpdatedAt(response.updatedAt);
+        eventUpdatedAtRef.current = response.updatedAt;
+      }
+
       if (rejection) {
         setDirty(true);
         setSaveState('error');
-        throw new Error(rejection);
+        if (stillCurrent) throw new Error(rejection);
+        // Resposta do envio antigo: não anuncia falha do rascunho novo; o usuário salva de novo.
+        return false;
       }
-      const next = {
-        ...draftRef.current,
-        startDate: response.startDate ?? null,
-        endDate: response.endDate ?? null,
-        timeZone: response.timeZone ?? '',
-        datesPending: false,
-        venue: response.venue ?? null,
-        venuePending: false,
-      };
+
+      // Confirma só os campos enviados; preserva edição feita depois do snapshot.
+      const next = { ...current };
+      if (kind === 'dates' && datesStillCurrent) {
+        next.startDate = response.startDate ?? null;
+        next.endDate = response.endDate ?? null;
+        next.timeZone = response.timeZone ?? '';
+        next.datesPending = false;
+      }
+      if (kind === 'venue' && venueStillCurrent) {
+        next.venue = response.venue ?? null;
+        next.venuePending = false;
+      }
       setDraft(next);
       draftRef.current = next;
-      setEventUpdatedAt(response.updatedAt);
-      eventUpdatedAtRef.current = response.updatedAt;
+      if (!stillCurrent) {
+        setDirty(true);
+        setSaveState('error');
+        return false;
+      }
       setDirty(false);
       setSaveState('saved');
-      if (kind === 'dates') {
-        setDateNotice('Datas salvas no evento publicado. Inscrições, lotes, pagamentos, janelas científicas, programação, kits e confirmações não foram alterados.');
-      } else {
-        setVenueNotice('Local salvo no evento publicado. Datas, inscrições e pagamentos não foram alterados.');
-      }
+      return true;
     } catch (reason) {
       setSaveState('error');
       const unavailable = reason instanceof ApiError ? publishedScheduleUnavailableMessage(reason.status) : null;
       if (unavailable) throw new Error(unavailable);
-      if (reason instanceof ApiError && reason.status === 409) {
+      if (reason instanceof ApiError && reason.status === 409 && reason.code === 'VERSION_CONFLICT') {
         await recoverLatest();
         throw new Error('Este evento foi alterado em outra sessão. Confira os valores atuais antes de salvar.');
       }
@@ -573,7 +603,10 @@ export default function EventWizard({ eventId }: EventWizardProps) {
     setError('');
     try {
       if (isPublishedEventStatus(eventStatusRef.current)) {
-        await savePublishedSchedule('dates');
+        const confirmed = await savePublishedSchedule('dates');
+        if (confirmed) {
+          setDateNotice('Datas salvas no evento publicado. Inscrições, lotes, pagamentos, janelas científicas, programação, kits e confirmações não foram alterados.');
+        }
         return;
       }
       await saveCurrentDraftBeforeExit({
@@ -598,7 +631,10 @@ export default function EventWizard({ eventId }: EventWizardProps) {
     setError('');
     try {
       if (isPublishedEventStatus(eventStatusRef.current)) {
-        await savePublishedSchedule('venue');
+        const confirmed = await savePublishedSchedule('venue');
+        if (confirmed) {
+          setVenueNotice('Local salvo no evento publicado. Datas, inscrições e pagamentos não foram alterados.');
+        }
         return;
       }
       await saveCurrentDraftBeforeExit({
@@ -614,16 +650,24 @@ export default function EventWizard({ eventId }: EventWizardProps) {
 
   async function saveAndExit() {
     if (currentEventId) {
-      const stepId = steps[stepIndex].id;
-      try {
-        await saveCurrentDraftBeforeExit({
-          currentDraft: () => draftRef.current,
-          save: (snapshot) => queueSave(stepId, snapshot, { resumeOnStale: false }),
-        });
-      } catch (reason) {
-        setError(wizardBlockedExitMessage(reason));
-        requestAnimationFrame(() => document.getElementById('wizard-validation-error')?.focus());
-        return;
+      if (isPublishedEventStatus(eventStatusRef.current)) {
+        if (dirtyRef.current) {
+          setError('Salve as datas ou o local com o botão desta tela antes de sair.');
+          requestAnimationFrame(() => document.getElementById('wizard-validation-error')?.focus());
+          return;
+        }
+      } else {
+        const stepId = steps[stepIndex].id;
+        try {
+          await saveCurrentDraftBeforeExit({
+            currentDraft: () => draftRef.current,
+            save: (snapshot) => queueSave(stepId, snapshot, { resumeOnStale: false }),
+          });
+        } catch (reason) {
+          setError(wizardBlockedExitMessage(reason));
+          requestAnimationFrame(() => document.getElementById('wizard-validation-error')?.focus());
+          return;
+        }
       }
     }
     router.push('/painel');

@@ -50,6 +50,36 @@ test('o painel abre a etapa de datas já alcançada e recusa pular etapa pendent
   assert.equal(openedWizardStep('review', null, wizardSteps), 'review');
 });
 
+test('atalho Local abre pela resposta salva mesmo com currentStep em identity', () => {
+  const completeThroughLocation = {
+    organizationId: 'org-1',
+    eventType: 'Congresso',
+    subjectAreas: ['technology'],
+    format: 'IN_PERSON',
+    name: 'Evento QA',
+    startDate: '2026-11-09T15:00:00.000Z',
+    endDate: null,
+    timeZone: 'America/Sao_Paulo',
+    datesPending: false,
+    venue: 'Centro',
+    venuePending: false,
+    registrationMode: 'PAID',
+    capabilities: ['registration'],
+  };
+  assert.equal(
+    openedWizardStep('identity', 'location', wizardSteps, completeThroughLocation),
+    'location',
+  );
+  assert.equal(
+    openedWizardStep('identity', 'location', wizardSteps, {
+      ...completeThroughLocation,
+      name: '',
+    }),
+    'identity',
+    'rascunho incompleto na etapa de datas não salta para Local',
+  );
+});
+
 async function salvarNoFormulario(step, draft, response) {
   const state = {
     draft,

@@ -60,6 +60,14 @@ test('confirmação só aceita resposta com o mesmo instante/fuso; 404 não prom
     publishedScheduleRejection(snapshot, { ...snapshot, startDate: '2026-12-10T03:00:00.000Z' }) ?? '',
     /manteve a data anterior/,
   );
+  assert.equal(
+    publishedScheduleRejection(
+      { venue: 'Centro  novo' },
+      { venue: 'Centro novo' },
+      { requireVenue: true },
+    ),
+    null,
+  );
   assert.match(
     publishedScheduleUnavailableMessage(404) ?? '',
     /ainda não está disponível|#666/,

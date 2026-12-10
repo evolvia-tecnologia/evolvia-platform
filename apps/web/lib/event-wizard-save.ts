@@ -35,10 +35,11 @@ function sameInstant(left: unknown, right: unknown): boolean {
   return parsedLeft === parsedRight;
 }
 
-function canonicalText(value: unknown): string | null {
+/** Mesma normalização do servidor em `event-schedule-policy` (trim + colapsar espaços). */
+export function canonicalText(value: unknown): string | null {
   if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  return trimmed === '' ? null : trimmed;
+  const normalized = value.trim().replace(/\s+/gu, ' ');
+  return normalized === '' ? null : normalized;
 }
 
 /** O local só está confirmado quando o texto limpo e a pendência coincidem. */
@@ -151,10 +152,16 @@ export function queueWizardSave<T, P>(
           ? 'O servidor manteve a data anterior. A alteração desta tela não foi gravada.'
           : null;
       if (rejection) {
+        // Metadados (revisão) sem sobrescrever o rascunho. Recusa só se o snapshot
+        // ainda estiver visível; resposta obsoleta deixa o próximo salvamento seguir.
         context.applyPayload(payload, false, false);
         context.setDirty(true);
-        context.setSaveState('error');
-        throw new Error(rejection);
+        if (stillCurrent) {
+          context.setSaveState('error');
+          throw new Error(rejection);
+        }
+        if (resumeOnStale) context.resume?.();
+        return;
       }
       const isNavigating = targetStep !== context.savedStep.current;
       // Mesmo passo preserva espaços em edição; navegação recebe a versão canônica.

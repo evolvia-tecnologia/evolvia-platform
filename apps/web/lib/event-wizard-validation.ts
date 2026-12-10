@@ -47,14 +47,30 @@ export function nextWizardCompletion(previousCompleted: boolean, firstApply: boo
   return showWizardCompletion(status, search, reviewing);
 }
 
-/** Abre uma etapa já alcançada. Não pula etapa pendente nem aceita etapa desconhecida. */
-export function openedWizardStep<T extends string>(currentStep: string, requestedStep: string | null, stepIds: readonly T[]): T {
+/**
+ * Abre a etapa pedida pelo atalho do painel.
+ * `currentStep` é a última etapa salva; se as respostas já cobrem as etapas
+ * anteriores, o atalho pode ir além dela (ex.: Local depois de salvar Datas).
+ * Rascunhos incompletos continuam sem pular etapa pendente.
+ */
+export function openedWizardStep<T extends string>(
+  currentStep: string,
+  requestedStep: string | null,
+  stepIds: readonly T[],
+  answers?: WizardStepAnswers,
+  required: readonly string[] = ['registration'],
+): T {
   const indexOf = (value: string | null) => value ? stepIds.findIndex((step) => step === value) : -1;
   const currentIndex = indexOf(currentStep);
   const safeCurrent = currentIndex >= 0 ? currentIndex : 0;
   const requestedIndex = indexOf(requestedStep);
-  if (requestedIndex < 0 || requestedIndex > safeCurrent) return stepIds[safeCurrent];
-  return stepIds[requestedIndex];
+  if (requestedIndex < 0) return stepIds[safeCurrent];
+  if (requestedIndex <= safeCurrent) return stepIds[requestedIndex];
+  if (answers) {
+    const incomplete = firstIncompleteWizardStep(answers, requestedIndex - 1, required);
+    if (!incomplete) return stepIds[requestedIndex];
+  }
+  return stepIds[safeCurrent];
 }
 
 export function firstIncompleteWizardStep(answers: WizardStepAnswers, lastStep = 5, required: readonly string[] = ['registration']): { index: number; issues: string[] } | null {

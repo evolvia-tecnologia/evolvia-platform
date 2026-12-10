@@ -258,7 +258,7 @@ test('resposta 200 com o local anterior não anuncia Local salvo', async () => {
 });
 
 test('local equivalente depois da limpeza pode anunciar sucesso', async () => {
-  const typed = { ...schedule, venue: 'Centro novo ', venuePending: false };
+  const typed = { ...schedule, venue: 'Centro  novo ', venuePending: false };
   const { state, save } = harness(typed, async () => ({
     session: { revision: 4 },
     answers: { ...schedule, venue: 'Centro novo', venuePending: false },
@@ -267,7 +267,43 @@ test('local equivalente depois da limpeza pode anunciar sucesso', async () => {
   await save('location');
   assert.equal(state.dirty, false);
   assert.equal(state.saveState, 'saved');
-  assert.equal(state.draftRef.current.venue, 'Centro novo ');
+  assert.equal(state.draftRef.current.venue, 'Centro  novo ');
+});
+
+test('recusa do envio antigo não bloqueia a edição nova durante o PATCH', async () => {
+  let releaseFirst;
+  let releaseSecond;
+  const firstGate = new Promise((done) => { releaseFirst = done; });
+  const secondGate = new Promise((done) => { releaseSecond = done; });
+  const typed = { ...schedule, venue: 'Centro novo', venuePending: false };
+  const edited = { ...schedule, venue: 'Centro definitivo', venuePending: false };
+  const { state, save } = harness(typed, async (number) => {
+    if (number === 1) {
+      await firstGate;
+      return { session: { revision: 4 }, answers: { ...typed, venue: 'Auditório' } };
+    }
+    await secondGate;
+    return { session: { revision: 5 }, answers: edited };
+  }, { rejectionOf: confirmSchedule });
+  state.savedStepRef.current = 'location';
+  let notice = '';
+  const saving = saveCurrentDraftBeforeExit({
+    currentDraft: () => state.draftRef.current,
+    save: (snapshot) => save('location', snapshot, { resumeOnStale: false }),
+  }).then(() => { notice = 'Local salvo'; });
+  await flush();
+  state.draftRef.current = edited;
+  releaseFirst();
+  await flush();
+  assert.equal(notice, '');
+  assert.equal(state.dirty, true);
+  assert.equal(state.draftRef.current.venue, 'Centro definitivo');
+  assert.equal(state.requests[1].answers.venue, 'Centro definitivo');
+  releaseSecond();
+  await saving;
+  assert.equal(notice, 'Local salvo');
+  assert.equal(state.dirty, false);
+  assert.equal(state.saveState, 'saved');
 });
 
 test('edição do local durante o PATCH só avisa depois da confirmação nova', async () => {
@@ -393,14 +429,16 @@ test('Salvar e sair com data recusada permanece na tela e mostra o motivo', asyn
   assert.match(exit, /saveCurrentDraftBeforeExit\(/);
   assert.match(exit, /setError\(wizardBlockedExitMessage\(reason\)\)/);
   assert.match(exit, /resumeOnStale:\s*false/);
+  assert.match(exit, /isPublishedEventStatus\(eventStatusRef\.current\)/);
   const dates = source.slice(source.indexOf('async function saveDates'), source.indexOf('async function saveVenue'));
-  assert.ok(dates.indexOf('saveCurrentDraftBeforeExit') < dates.indexOf("setDateNotice('Datas salvas"));
+  assert.ok(dates.indexOf('saveCurrentDraftBeforeExit') < dates.indexOf("setDateNotice('Datas salvas."));
   assert.match(dates, /resumeOnStale:\s*false/);
   const venue = source.slice(source.indexOf('async function saveVenue'), source.indexOf('async function saveAndExit'));
-  assert.ok(venue.indexOf('saveCurrentDraftBeforeExit') < venue.indexOf("setVenueNotice('Local salvo"));
+  assert.ok(venue.indexOf('saveCurrentDraftBeforeExit') < venue.indexOf("setVenueNotice('Local salvo."));
   assert.match(venue, /resumeOnStale:\s*false/);
   const goTo = source.slice(source.indexOf('async function goTo'), source.indexOf('async function finish'));
-  assert.ok(goTo.indexOf('saveCurrentDraftBeforeExit') < goTo.indexOf('setStepIndex(index)'));
+  assert.match(goTo, /isPublishedEventStatus\(eventStatusRef\.current\)/);
+  assert.match(goTo, /saveCurrentDraftBeforeExit/);
   assert.match(goTo, /resumeOnStale:\s*false/);
   assert.match(exit, /return;/);
   assert.ok(exit.indexOf('setError(wizardBlockedExitMessage(reason))') < exit.indexOf("router.push('/painel')"));
@@ -425,8 +463,11 @@ test('Alterar datas: rascunho usa Wizard; publicado usa PATCH /schedule com moti
   assert.match(wizard, /isPublishedEventStatus\(eventStatusRef\.current\)/u);
   assert.match(wizard, /Informe o motivo da alteração de agenda do evento publicado/u);
   assert.match(wizard, /publishedScheduleUnavailableMessage/u);
+  assert.match(wizard, /code === 'VERSION_CONFLICT'/u);
+  assert.match(wizard, /isPublishedEventStatus\(eventStatus\)\) return;/u);
   assert.match(schedule, /expectedUpdatedAt/u);
   assert.match(schedule, /motivo/u);
+  assert.match(schedule, /trim\(\)\.replace\(/u);
   assert.match(policy, /FOUNDATION_MUTABLE_STATUSES[\s\S]*DRAFT[\s\S]*SETUP/u);
   assert.match(policy, /INVALID_EVENT_STATE/u);
 });
