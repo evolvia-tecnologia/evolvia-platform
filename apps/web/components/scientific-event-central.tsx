@@ -84,7 +84,7 @@ const copy: Record<ScientificFlow, { eyebrow: string; title: string; lead: strin
     lead: 'Um único módulo: configure regras, formas, autoria, cartas e critérios; gerencie lista, distribuição, avaliação, decisões e a estação. O autor envia o resumo na área dele. Programação científica continua em outra porta.',
     evaTitle: 'Simples por fora, completo por dentro',
     evaBody: 'Use a navegação abaixo para Configurações ou Gerenciamento. Cada atalho abre a tela já existente, sem duplicar dados. Comunicação e relatórios do painel ficam sinalizados quando não são exclusivos deste fluxo.',
-    sectionTitle: 'Decisões do fluxo e atalhos',
+    sectionTitle: 'Configuração, submissão, avaliação e decisão',
     sectionBody: 'Registre a recomendação de cada etapa ou abra a configuração correspondente.',
   },
   program: {
