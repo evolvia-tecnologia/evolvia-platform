@@ -11,6 +11,7 @@ test('financeiro aponta para a jornada NFS-e Sandbox sem emitir nota na própria
   assert.match(finance, /\/painel\/nfse-sandbox/u);
   assert.match(finance, /NFS-e Sandbox/u);
   assert.match(finance, /emissão fiscal de produção permanece desligada/iu);
+  assert.match(finance, /sandboxFiscalTransportAvailable/u);
 });
 
 test('página do painel carrega organização e monta o organizador', () => {
