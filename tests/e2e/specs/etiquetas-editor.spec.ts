@@ -35,11 +35,12 @@ test.describe('Editor de etiquetas por categoria @autenticado', () => {
 
     await page.getByRole('button', { name: /salvar modelo da categoria/iu }).click();
 
+    await expect(page.getByRole('status').filter({ hasText: /modelo de etiqueta salvo/iu })).toBeVisible();
+
     // Persistencia real: so o servidor confirma. Recarregar prova a gravacao.
     await page.reload();
-    await abrirEtiquetas(page);
-    const recarregado = await page.locator('ol li').allInnerTexts();
-    expect(recarregado[0], 'a ordem salva precisa sobreviver ao recarregamento').toBe(depois[0]);
+    await expect(page.getByRole('heading', { name: /configura(ç|c)(ã|a)o de etiquetas/iu })).toBeVisible();
+    await expect(itens.first(), 'a ordem salva precisa sobreviver ao recarregamento').toHaveText(depois[0]);
   });
 
   test('restaurar padrao devolve o modelo inicial', async ({ page }) => {
@@ -135,7 +136,7 @@ test.describe('Editor de etiquetas por categoria @autenticado', () => {
     await expect(page.getByRole('status').filter({ hasText: /modelo de etiqueta salvo/iu })).toBeVisible();
 
     await page.reload();
-    await abrirEtiquetas(page);
+    await expect(page.getByRole('heading', { name: /configura(ç|c)(ã|a)o de etiquetas/iu })).toBeVisible();
     const recarregado = page.locator('ol li').first();
     await expect(recarregado.getByLabel(/alinhamento de/iu)).toHaveValue('center');
     await expect(recarregado.getByRole('checkbox', { name: /negrito/iu })).toBeChecked();

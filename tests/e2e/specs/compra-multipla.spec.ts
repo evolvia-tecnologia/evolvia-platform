@@ -49,8 +49,10 @@ test.describe('Compra multipla @publico', () => {
 
     // disabled={entries.length >= 10}: oito cliques levam de 2 a 10.
     const adicionar = page.getByRole('button', { name: 'Adicionar participante' });
-    for (let i = 2; i < 10; i += 1) await adicionar.click();
-    await expect(fichaDoParticipante(page, 10)).toBeVisible();
+    for (let indice = 3; indice <= 10; indice += 1) {
+      await adicionar.click();
+      await expect(fichaDoParticipante(page, indice)).toBeVisible();
+    }
     await expect(adicionar, 'o limite de 10 participantes precisa travar o botao').toBeDisabled();
     await expect(remover, 'com 10 fichas, remover precisa estar liberado').toBeEnabled();
   });
