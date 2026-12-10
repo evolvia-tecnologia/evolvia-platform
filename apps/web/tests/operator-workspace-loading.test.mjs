@@ -32,25 +32,55 @@ test('painel aguarda capacidades e mantém o menu fechado se a consulta falhar',
     let index = 0;
     const modules = {
       react: {
+        createContext: (value) => ({
+          Provider: (props) => props.children,
+          $_value: value,
+        }),
+        useContext: (ctx) => ctx?.$_value ?? { capabilities: [] },
         useRef: () => ({ current: null }), useEffect: () => {},
         useState: initial => {
           const value = typeof initial === 'function' ? initial() : initial;
           return [index++ === 4 && state !== undefined ? state : value, () => {}];
         },
       },
-      'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
+      'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }), Fragment: Symbol.for('fragment') },
+      'next/link': (props) => ({ type: 'a', props }),
       'next/navigation': { useRouter: () => ({}), usePathname: () => '/painel' },
+      '../lib/api': { api: async () => ({}), ApiError: class ApiError extends Error {}, getToken: () => 'qa' },
       '../lib/event-flow': {
-        initialWorkspaceView: eventId => ({ eventId }), acceptWorkspacePayload: view => view,
-        visibleWorkspacePayload: () => payload, workspaceShell: () => 'ready',
+        acceptWorkspacePayload: view => view,
+        buildEventFlow: () => [],
+        eventDateReviewHref: () => '#',
+        eventFormatReviewHref: () => '#',
+        eventLocationReviewHref: () => '#',
+        initialWorkspaceView: eventId => ({ eventId }),
+        rejectWorkspaceLoad: view => view,
+        replaceWorkspaceEvent: view => view,
+        showsCertificateNavigation: () => false,
+        showsCommunicationNavigation: () => false,
+        showsEntertainmentNavigation: () => false,
+        showsExhibitorNavigation: () => false,
+        showsPaymentNavigation: () => false,
+        showsScientificNavigation: () => false,
+        showsScientificProgramNavigation: () => false,
+        showsScientificWorksNavigation: () => false,
+        showsTransmissionNavigation: () => false,
+        visibleWorkspacePayload: () => payload,
+        workspaceShell: () => 'ready',
       },
+      '../lib/event-status-labels': { eventStatusLabel: (status) => status },
+      '../lib/operator-journey': { identidadeDoEvento: () => ({}) },
       // O componente pergunta pelo portao positivo. Espelhar o conjunto aqui e
       // aceitavel porque `isPapelOrganizador` tem teste proprio, sobre a lib de
       // verdade, em operator-workspace-nav.test.mjs — OWNER/ADMIN/MANAGER
       // verdadeiros, OPERATOR e VIEWER falsos.
       '../lib/operator-workspace-nav': {
         isPapelOrganizador: role => ['OWNER', 'ADMIN', 'MANAGER'].includes(role),
+        linksDoOperadorRestrito: () => [],
+        secaoPermitidaAoOperador: () => true,
       },
+      './event-admin-dashboard.module.css': {},
+      './accessibility-panel': () => null,
     };
     const exports = {};
     runInNewContext(compiled, { exports, require: name => modules[name] ?? {} });
