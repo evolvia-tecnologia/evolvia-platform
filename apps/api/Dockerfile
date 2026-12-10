@@ -36,5 +36,7 @@ COPY scripts/verify-sandbox-refund.mjs ./scripts/verify-sandbox-refund.mjs
 RUN node --input-type=module -e "import { verifySandboxRefund } from './scripts/verify-sandbox-refund.mjs'; if (typeof verifySandboxRefund !== 'function') process.exit(1)"
 COPY scripts/verify-sandbox-nfse.mjs ./scripts/verify-sandbox-nfse.mjs
 RUN node --input-type=module -e "import { verifySandboxNfse } from './scripts/verify-sandbox-nfse.mjs'; if (typeof verifySandboxNfse !== 'function') process.exit(1)"
+COPY scripts/verify-sandbox-evidence.mjs ./scripts/verify-sandbox-evidence.mjs
+RUN node --input-type=module -e "import { inspectSandboxEvidenceConfig } from './scripts/verify-sandbox-evidence.mjs'; if (typeof inspectSandboxEvidenceConfig !== 'function') process.exit(1)"
 EXPOSE 4000
 CMD ["node", "dist/main.js"]

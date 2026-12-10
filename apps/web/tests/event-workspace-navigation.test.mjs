@@ -72,7 +72,7 @@ test('menu renderizado segue preparação, científico, operação e integraçõ
   const links=navigation(true,'check-in',[],'HYBRID');
   assert.deepEqual(links.map(link=>link.props.href),[
     '/eventos/demo/painel','/eventos/demo/configuracao?review=foundation','/eventos/demo/painel/divulgacao','/eventos/demo/painel/comunicacao',
-    '/eventos/demo/painel/inscricoes/categorias-lotes','/eventos/demo/painel/inscricoes/ficha','/eventos/demo/painel/inscricoes/beneficios','/eventos/demo/painel/financeiro',
+    '/eventos/demo/painel/inscricoes/categorias-lotes','/eventos/demo/painel/inscricoes/ficha','/eventos/demo/painel/inscricoes/beneficios','/eventos/demo/painel/financeiro','/eventos/demo/painel/reembolsos','/eventos/demo/painel/nfse-sandbox',
     '/eventos/demo/cientifico/trabalhos','/eventos/demo/cientifico/submissoes#estacao','/eventos/demo/cientifico/grade','/eventos/demo/painel/inscricoes','/eventos/demo/painel/check-in','/eventos/demo/painel/permissoes','/eventos/demo/painel/transmissao','/eventos/demo/painel/certificados','/eventos/demo/painel/relatorios','/eventos/demo/painel/integracoes',
   ]);
   assert.match(text(links), /Trabalhos científicosSubmissão, avaliação e decisão/u);

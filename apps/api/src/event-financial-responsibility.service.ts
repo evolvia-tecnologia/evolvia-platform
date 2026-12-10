@@ -143,7 +143,10 @@ export class EventFinancialResponsibilityService {
       },
       ready: Boolean(configuration && seller && configuration.organizationId === event.organizationId
         && configuration.sellerLegalProfileRevision === seller.revision),
+      // Emissão fiscal de produção permanece desligada neste contrato.
       documentIssuanceAvailable: false,
+      // Disponibilidade do transporte SANDBOX no servidor (sem revelar segredos).
+      sandboxFiscalTransportAvailable: buildSandboxFiscalRegistry(this.prisma).length > 0,
     };
   }
 

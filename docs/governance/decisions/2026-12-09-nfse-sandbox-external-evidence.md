@@ -37,10 +37,12 @@ Sem essas variáveis o registro de transporte fica vazio e as rotas de processam
 No contêiner da API do candidato, com os mesmos parâmetros compose/projeto do ambiente isolado:
 
 ```bash
-docker compose exec -T api node scripts/verify-sandbox-nfse.mjs "$EVENT_ID" "$RECEIPT_ID"
+docker compose exec -T api node scripts/verify-sandbox-evidence.mjs --check-config nfse
+docker compose exec -T api node scripts/verify-sandbox-evidence.mjs nfse "$EVENT_ID" "$RECEIPT_ID"
 ```
 
-Esperado: JSON `environment=SANDBOX`, `status=ISSUED`, `evidenceHash`.
+O despachante também cobre `refund` (Pix) e `inbox` (JMAP). `--check-config` falha fechado sem chamar provedor.
+Esperado na prova NFS-e: JSON `environment=SANDBOX`, `status=ISSUED`, `evidenceHash`.
 Só compartilhar resultado sanitizado, SHA e data. Sem evidência externa não fechar D/F da matriz.
 
 ## Aceite e rollback

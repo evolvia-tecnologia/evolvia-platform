@@ -26,6 +26,7 @@ type Response = {
   };
   ready: boolean;
   documentIssuanceAvailable: false;
+  sandboxFiscalTransportAvailable?: boolean;
 };
 
 const financialEva = [
@@ -142,6 +143,9 @@ export default function EventFinancialPage() {
       <Link href={`/eventos/${id}/painel/reembolsos`}>Configurar reembolso e analisar pedidos</Link>
       <h2>NFS-e Sandbox</h2>
       <p>A emissão fiscal de produção permanece desligada. Em homologação, use o painel Sandbox para prévia, autorização, processamento e conciliação de recibos pagos.</p>
+      <p role="status">{data.sandboxFiscalTransportAvailable
+        ? 'Transporte Sandbox disponível neste servidor. A emissão real continua desligada.'
+        : 'Transporte Sandbox indisponível neste servidor (fail-closed). A lista de recibos permanece acessível; processamento responde indisponível até as credenciais autorizadas.'}</p>
       <Link href={`/eventos/${id}/painel/nfse-sandbox`}>Abrir jornada NFS-e Sandbox</Link>
     </section>}
   </main>
