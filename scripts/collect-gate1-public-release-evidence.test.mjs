@@ -16,7 +16,7 @@ import {
 } from "./collect-gate1-public-release-evidence.mjs";
 
 const baseConfig = Object.freeze({
-  baseUrl: "https://dev.evolviatecnologia.com/",
+  baseUrl: "https://homologacao.evolviatecnologia.com/",
   sha: "156ca89f82f6314bdec4bf8c737b944e8d70654d",
   timestamp: "2026-09-09T15:00:00.000Z",
   timeoutMs: 10_000,
@@ -35,7 +35,7 @@ test("plano compõe os validadores canônicos sem duplicar regras", () => {
   assert.equal(new Set(plan.map(({ script }) => script)).size, VALIDATORS.length);
   assert.ok(plan.every(({ env }) => env.EVOLVIA_WEB_URL === baseConfig.baseUrl));
   assert.ok(plan.every(({ env }) => env.GITHUB_SHA === baseConfig.sha));
-  assert.ok(plan.every(({ expectedOrigin }) => expectedOrigin === "https://dev.evolviatecnologia.com"));
+  assert.ok(plan.every(({ expectedOrigin }) => expectedOrigin === "https://homologacao.evolviatecnologia.com"));
 });
 
 test("manifesto determinístico separa automação, humano e administração", async () => {
@@ -86,12 +86,12 @@ test("executor retorna no prazo mesmo quando o processo ignora SIGTERM", async (
       script: fixture,
       env: {},
       timeoutMs: 300,
-      expectedOrigin: "https://dev.evolviatecnologia.com",
+      expectedOrigin: "https://homologacao.evolviatecnologia.com",
     });
     assert.deepEqual(result, {
       code: null,
       timedOut: true,
-      origin: "https://dev.evolviatecnologia.com",
+      origin: "https://homologacao.evolviatecnologia.com",
     });
     assert.ok(Date.now() - startedAt < 1_000, "o executor não retornou imediatamente após o timeout");
   } finally {
