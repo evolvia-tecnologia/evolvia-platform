@@ -28,32 +28,30 @@ export class RegistrationCouponBatchService {
       if (error instanceof CouponBatchPolicyError) throw new BadRequestException(error.message);
       throw error;
     }
-    const existing = await this.prisma.eventRegistrationBenefit.findMany({
-      where: { eventId: event.id, organizationId: event.organizationId },
-      select: { code: true, sortOrder: true },
-    });
-    if (existing.length + batch.quantity > BENEFIT_CAP) {
-      throw new BadRequestException('Este evento já chegou ao limite de cupons, convites e cortesias.');
-    }
-    const taken = new Set(existing.map((item) => item.code));
+    const validFrom = new Date();
     let codes: string[];
     try {
-      codes = couponBatchCodes(batch.quantity, taken, () => newCouponCode((index) => randomBytes(1)[0] ?? 0));
-    } catch (error) {
-      if (error instanceof CouponBatchPolicyError) throw new BadRequestException(error.message);
-      throw error;
-    }
-    const sortFrom = existing.reduce((max, item) => Math.max(max, item.sortOrder), -1) + 1;
-    const validFrom = new Date();
-    try {
-      await this.prisma.$transaction(async (tx) => {
+      codes = await this.prisma.$transaction(async (tx) => {
         const catalog = await tx.eventRegistrationBenefitCatalog.upsert({
           where: { eventId_organizationId: { eventId: event.id, organizationId: event.organizationId } },
           create: { eventId: event.id, organizationId: event.organizationId, revision: 1 },
           update: { revision: { increment: 1 } },
         });
+        const existing = await tx.eventRegistrationBenefit.findMany({
+          where: { eventId: event.id, organizationId: event.organizationId },
+          select: { code: true, sortOrder: true },
+        });
+        if (existing.length + batch.quantity > BENEFIT_CAP) {
+          throw new BadRequestException('Este evento já chegou ao limite de cupons, convites e cortesias.');
+        }
+        const taken = new Set(existing.map((item) => item.code));
+        const newCodes = couponBatchCodes(batch.quantity, taken, () => {
+          const bytes = randomBytes(9);
+          return newCouponCode((index) => bytes[index] ?? 0);
+        });
+        const sortFrom = existing.reduce((max, item) => Math.max(max, item.sortOrder ?? 0), -1) + 1;
         await tx.eventRegistrationBenefit.createMany({
-          data: codes.map((code, index) => ({
+          data: newCodes.map((code, index) => ({
             organizationId: event.organizationId,
             eventId: event.id,
             catalogId: catalog.id,
@@ -83,9 +81,11 @@ export class RegistrationCouponBatchService {
             } as Prisma.InputJsonObject,
           },
         });
-      });
+        return newCodes;
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      if (error instanceof CouponBatchPolicyError) throw new BadRequestException(error.message);
+      if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2002' || error.code === 'P2034')) {
         throw new ConflictException('Não foi possível reservar códigos únicos. Tente de novo.');
       }
       throw error;

@@ -16,6 +16,7 @@ const REQUIRED_CODES = [
   'evolvia_public_api',
   'evolvia_webhooks',
   'website_presence',
+  'custom_domain',
   'hubspot',
   'rd_station_crm',
   'ploomes',
@@ -55,6 +56,7 @@ const REQUIRED_NAMES = [
   'API pública da Evolvia',
   'Webhooks da Evolvia',
   'Presença em sites',
+  'Domínio próprio',
   'HubSpot',
   'RD Station CRM',
   'Ploomes',
@@ -112,7 +114,9 @@ function makeService({ event = null, membership = null } = {}) {
       },
     },
   };
-  return new EventIntegrationsService(prisma, new AuthorizationService(prisma));
+  return new EventIntegrationsService(prisma, new AuthorizationService(prisma), {
+    configurationStatus: () => ({ state: 'NOT_CONFIGURED', environment: 'sandbox', message: 'Configuração incompleta.' }),
+  });
 }
 
 test('catálogo contém todos os fornecedores obrigatórios uma única vez', () => {
@@ -243,7 +247,7 @@ test('organizador autorizado recebe o catálogo escopado ao evento', async () =>
     && INTEGRATION_RECIPE_DIRECTIONS.includes(entry.direction)
   ))));
   assert.match(payload.guidance.summary, /somente leitura/u);
-  assert.equal(payload.items.reduce((total, item) => total + item.recipes.length, 0), 38);
+  assert.equal(payload.items.reduce((total, item) => total + item.recipes.length, 0), 39);
 });
 
 test('evento inexistente, evento sem organização e IDOR devolvem 404 indistinguível', async () => {
@@ -325,3 +329,4 @@ test('membership ausente ou inativa não distingue o motivo do acesso indevido',
     );
   }
 });
+

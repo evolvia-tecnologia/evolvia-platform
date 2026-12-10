@@ -6,11 +6,19 @@ import { useEffect, useState } from 'react';
 import { ApiError, api, getToken } from '../lib/api';
 import {
   acceptWorkspacePayload,
+  eventDateReviewHref,
+  eventLocationReviewHref,
   initialWorkspaceView,
   rejectWorkspaceLoad,
   replaceWorkspaceEvent,
+  showsCertificateNavigation,
+  showsEntertainmentNavigation,
+  showsPaymentNavigation,
   visibleWorkspacePayload,
 } from '../lib/event-flow';
+import { eventDateImpactNote, eventScheduleSummary } from '../lib/event-schedule';
+import { eventStatusLabel } from '../lib/event-status-labels';
+import EvaScreenSupport from './eva-screen-support';
 import EventSubjectAreas from './event-subject-areas';
 import PublicationEditor from './publication-editor';
 import IntegrationsHub from './integrations-hub';
@@ -43,6 +51,7 @@ type EventAdminPayload = {
     format?: EventFormat;
     startDate?: string | null;
     endDate?: string | null;
+    timeZone?: string | null;
     datesPending?: boolean;
     venue?: string | null;
     venuePending?: boolean;
@@ -50,17 +59,6 @@ type EventAdminPayload = {
     capabilities?: string[];
     subjectAreas?: string[];
   };
-};
-
-const statusLabels: Record<string, string> = {
-  DRAFT: 'Rascunho',
-  SETUP: 'Em configuração',
-  HOMOLOGATION: 'Em homologação',
-  READY_TO_PUBLISH: 'Pronto para publicar',
-  PUBLISHED: 'Publicado',
-  SUSPENDED: 'Suspenso',
-  FINISHED: 'Finalizado',
-  CANCELLED: 'Cancelado',
 };
 
 const eventJourney = [
@@ -218,7 +216,11 @@ export default function EventAdminDashboard({ eventId, section }: { eventId: str
 
   const capabilities = payload.answers.capabilities ?? [];
   const isScientific = payload.event.profileCode === 'SCIENTIFIC_EVENT' || capabilities.includes('scientific_submission');
-  const eventStatus = statusLabels[payload.event.status] ?? payload.event.status;
+  const isShow = showsEntertainmentNavigation(payload.event.profileCode, payload.answers.eventType);
+  const hasPayment = showsPaymentNavigation(capabilities);
+  const hasCertificate = showsCertificateNavigation(capabilities);
+  const eventStatus = eventStatusLabel(payload.event.status);
+  const schedule = eventScheduleSummary(payload.answers);
 
   return <EventWorkspace eventId={safeEventId} section={section} payload={payload}>
 
@@ -238,6 +240,26 @@ export default function EventAdminDashboard({ eventId, section }: { eventId: str
             <article><span>Recursos ativos</span><strong>{capabilities.length}</strong><small>Funções escolhidas para o evento</small></article>
           </section>
 
+          <section className={styles.schedule} aria-labelledby="event-dates-title">
+            <div>
+              <p className={styles.eyebrow}>DADOS E PRAZOS DO EVENTO</p>
+              <h2 id="event-dates-title">Alterar datas / Prorrogar evento</h2>
+            </div>
+            <dl className={styles.scheduleFacts}>
+              <div><dt>Início</dt><dd>{schedule.start}</dd></div>
+              <div><dt>Término</dt><dd>{schedule.end}</dd></div>
+              <div><dt>Fuso</dt><dd>{schedule.timeZone}</dd></div>
+              <div><dt>Local</dt><dd>{schedule.venue}</dd></div>
+            </dl>
+            <p>{eventDateImpactNote(payload.event.profileCode, payload.answers.eventType)}</p>
+            <div className={styles.actionLinks}>
+              <Link className={styles.primaryButton} href={eventDateReviewHref(eventId)}>Alterar datas / Prorrogar evento</Link>
+              <Link className={styles.secondaryButton} href={eventLocationReviewHref(eventId)}>Local e endereço</Link>
+              <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel/divulgacao`}>Página e imagens</Link>
+              <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel/inscricoes/categorias-lotes`}>Categorias e lotes</Link>
+            </div>
+          </section>
+
           <section className={styles.dashboardSection} aria-labelledby="quick-actions-title">
             <div className={styles.sectionHeading}>
               <div>
@@ -255,6 +277,12 @@ export default function EventAdminDashboard({ eventId, section }: { eventId: str
               </article>
               <RegistrationFormDashboardAccess eventId={eventId} />
               <article className={styles.card}>
+                <p className={styles.eyebrow}>RESULTADOS</p>
+                <h3>Relatórios do evento</h3>
+                <p>Consulte inscrições, credenciamento, pagamentos e os resultados dos recursos habilitados.</p>
+                <Link className={styles.primaryButton} href={`/eventos/${eventId}/painel/relatorios`}>Abrir relatórios</Link>
+              </article>
+              <article className={styles.card}>
                 <p className={styles.eyebrow}>REUTILIZAR</p>
                 <h3>Usar como base</h3>
                 <p>Crie outro rascunho com novas datas, sem copiar participantes, cobranças ou arquivos.</p>
@@ -267,7 +295,7 @@ export default function EventAdminDashboard({ eventId, section }: { eventId: str
                 <div className={styles.actionLinks}>
                   <Link className={styles.primaryButton} href={`/eventos/${eventId}/painel/check-in`}>Abrir posto</Link>
                   <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel/inscricoes`}>Ver inscrições</Link>
-                  <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel/show`}>Acessos e catracas</Link>
+                  {isShow && <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel/show`}>Acessos e catracas</Link>}
                 </div>
               </article>
             </div>
@@ -277,7 +305,10 @@ export default function EventAdminDashboard({ eventId, section }: { eventId: str
             <p className={styles.eyebrow}>EXPOSITOR E SERVIÇOS</p>
             <h2 id="exhibitor-dashboard-title">Expositor e serviços</h2>
             <p>Gerencie empresas, prestadores, cotas de credenciais, formulários e pedidos deste evento.</p>
-            <Link className={styles.primaryButton} href={`/eventos/${eventId}/painel/expositores`}>Abrir central do expositor</Link>
+            <div className={styles.actionLinks}>
+              <Link className={styles.primaryButton} href={`/eventos/${eventId}/painel/expositores`}>Abrir central do expositor</Link>
+              <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel/caex`}>Abrir CAEX</Link>
+            </div>
           </section>}
 
           <section className={styles.card} aria-labelledby="event-evaluation-title">
@@ -286,11 +317,16 @@ export default function EventAdminDashboard({ eventId, section }: { eventId: str
             <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel/avaliacao`}>Configurar avaliação</Link>
           </section>
 
-          <section className={styles.card} aria-labelledby="financial-responsibility-title">
+          {hasPayment && <section className={styles.card} aria-labelledby="financial-responsibility-title">
             <h2 id="financial-responsibility-title">Responsável financeiro</h2>
             <p>Confirme quem responde pela organização neste evento. A confirmação não emite nota fiscal.</p>
             <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel/financeiro`}>Revisar responsável</Link>
-          </section>
+          </section>}
+          {hasCertificate && <section className={styles.card} aria-labelledby="certificate-dashboard-title">
+            <h2 id="certificate-dashboard-title">Certificados</h2>
+            <p>Prepare o certificado de participação. Modelos por papel seguem a programação e a submissão científica ativas.</p>
+            <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel/certificados`}>Abrir certificados</Link>
+          </section>}
 
           <section className={styles.evaCard} aria-labelledby="eva-overview-title">
             <div className={styles.evaMark} aria-hidden="true">EVA</div>
@@ -349,14 +385,16 @@ export default function EventAdminDashboard({ eventId, section }: { eventId: str
 
             <p className={styles.journeyNote}>A disponibilidade de cada recurso depende da configuração do evento. A publicação e a abertura de inscrições exigem etapas próprias de validação.</p>
           </details>
+          <EvaScreenSupport guide="overview" />
         </> : section === 'publication'
           ? <>
             <EventSubjectAreas eventId={eventId} initial={payload.answers.subjectAreas ?? []} />
-            <PublicationEditor eventId={eventId} embedded supportsScientificSources={isScientific} />
+            <PublicationEditor eventId={eventId} embedded supportsScientificSources={isScientific} running={payload.answers.eventType === 'Corrida'} />
           </>
           : <IntegrationsHub eventId={eventId} />}
   </EventWorkspace>;
 }
+
 
 
 

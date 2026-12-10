@@ -2,11 +2,12 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { api, getToken } from '../lib/api';
 import { localDateTimeInputValue } from '../lib/event-time-zone';
 import ScientificDecisionLetters from './scientific-decision-letters';
 import ScientificStationPanel from './scientific-station-panel';
+import ScientificWorksNav, { useScientificHashScroll } from './scientific-works-nav';
 import styles from './scientific-submissions.module.css';
 
 type ReviewMode = 'OPEN' | 'SINGLE_BLIND' | 'DOUBLE_BLIND';
@@ -14,7 +15,10 @@ type CounterUnit = 'CHARACTERS' | 'WORDS';
 type EvaluationStyle = 'ANALYTIC' | 'SYNTHETIC';
 type PresentationFormat = { code: string; label: string; submissionEnabled: boolean; evaluationEnabled: boolean };
 type SubmissionStatus = 'DRAFT' | 'INCOMPLETE' | 'SUBMITTED' | 'UNDER_REVIEW' | 'ACCEPTED' | 'REJECTED' | 'ACCEPTED_WITH_CHANGES';
-type Modality = { id: string; name: string; description: string | null; active: boolean };
+type SummaryBlock = { code: string; label: string; min: number; max: number };
+type SummaryBlockDraft = SummaryBlock & { editorKey: string };
+type ModalityWindow = { opensAt: string | null; closesAt: string | null; blocks: SummaryBlock[] };
+type Modality = { id: string; code?: string; name: string; description: string | null; active: boolean; window?: ModalityWindow };
 type Submission = {
   id: string;
   title: string;
@@ -73,6 +77,14 @@ type Payload = {
   modalities: Modality[];
   taxonomy: { id: string; name: string; parentId: string | null; level: 'AREA' | 'SUBAREA' }[];
   submissions: Submission[];
+  decisionDeliveries?: {
+    id: string;
+    kind: 'ACCEPTANCE' | 'REJECTION';
+    action: 'VIEWED' | 'DOWNLOADED';
+    createdAt: string;
+    documentHash: string;
+    submission: { title: string };
+  }[];
   summary: { total: number; drafts: number; submitted: number };
   actorBoundary: { management: 'ORGANIZER'; authorActionsAvailableHere: false; message: string };
   nextAction: string;
@@ -93,6 +105,106 @@ const reviewModeLabel: Record<ReviewMode, string> = {
   SINGLE_BLIND: 'Revisão cega simples',
   DOUBLE_BLIND: 'Revisão duplo-cega',
 };
+
+function FormatWindowEditor({
+  eventId, modalityId, window, abstractMax, abstractUnit, disabled, onSaved, onError, onSaving,
+}: {
+  eventId: string;
+  modalityId: string;
+  window: ModalityWindow;
+  abstractMax: number;
+  abstractUnit: CounterUnit;
+  disabled: boolean;
+  onSaved: (result: Payload) => void;
+  onError: (message: string) => void;
+  onSaving: (value: string) => void;
+}) {
+  const [opensAt, setOpensAt] = useState(localDateTimeInputValue(window.opensAt));
+  const [closesAt, setClosesAt] = useState(localDateTimeInputValue(window.closesAt));
+  const draftSequence = useRef(0);
+  const toDraft = (block: SummaryBlock): SummaryBlockDraft => ({ ...block, editorKey: `saved:${block.code}` });
+  const [blocks, setBlocks] = useState<SummaryBlockDraft[]>(window.blocks.map(toDraft));
+  const [localError, setLocalError] = useState('');
+  const savedSignature = `${window.opensAt ?? ''}|${window.closesAt ?? ''}|${window.blocks.map((block) => `${block.code}:${block.label}:${block.min}:${block.max}`).join(';')}`;
+
+  useEffect(() => {
+    setOpensAt(localDateTimeInputValue(window.opensAt));
+    setClosesAt(localDateTimeInputValue(window.closesAt));
+    setBlocks(window.blocks.map(toDraft));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedSignature]);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (disabled) return;
+    if ((opensAt && Number.isNaN(Date.parse(opensAt))) || (closesAt && Number.isNaN(Date.parse(closesAt)))) {
+      setLocalError('Informe a abertura e o encerramento com data e hora completas.');
+      return;
+    }
+    const hasInvalidLimits = blocks.some((block) => !Number.isInteger(block.min) || !Number.isInteger(block.max)
+      || block.min < 0 || block.max < block.min || block.max > 20000);
+    if (hasInvalidLimits) {
+      setLocalError('Revise o mínimo e o máximo de cada bloco antes de salvar.');
+      return;
+    }
+    const unitCharacterBudget = abstractUnit === 'WORDS' ? 8 : 1;
+    const composedMaximum = blocks.reduce(
+      (total, block) => total + block.label.trim().length + 1 + (block.max * unitCharacterBudget),
+      0,
+    ) + Math.max(0, blocks.length - 1) * 2;
+    if (composedMaximum > 20000) {
+      setLocalError('A soma dos limites e títulos dos blocos excede o limite seguro de 20000 caracteres.');
+      return;
+    }
+    onSaving('window');
+    onError('');
+    setLocalError('');
+    try {
+      const result = await api<Payload>(`/scientific-events/${eventId}/submissions/modalities/${modalityId}/window`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          opensAt: opensAt ? new Date(opensAt).toISOString() : null,
+          closesAt: closesAt ? new Date(closesAt).toISOString() : null,
+          blocks: blocks.map((block) => ({
+            label: block.label,
+            min: Number(block.min),
+            max: Number(block.max),
+            ...(block.code ? { code: block.code } : {}),
+          })),
+        }),
+      });
+      onSaved(result);
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : 'Não foi possível salvar o prazo desta modalidade.';
+      setLocalError(message);
+      onError(message);
+    } finally {
+      onSaving('');
+    }
+  }
+
+  return <form className={styles.windowBox} onSubmit={(event) => void save(event)}>
+    <p>Prazo da modalidade. O horário de abertura e o de encerramento entram no prazo.</p>
+    <div className={styles.twoCols}>
+      <label className={styles.field}>Abre em<input type="datetime-local" step="1" value={opensAt} disabled={disabled} onChange={(event) => setOpensAt(event.target.value)} /></label>
+      <label className={styles.field}>Encerra em<input type="datetime-local" step="1" value={closesAt} disabled={disabled} onChange={(event) => setClosesAt(event.target.value)} /></label>
+    </div>
+    <fieldset>
+      <legend>Blocos do resumo</legend>
+      {blocks.map((block, index) => <div key={block.editorKey}>
+        <label className={styles.field}>Nome do bloco<input required minLength={2} maxLength={80} value={block.label} disabled={disabled} onChange={(event) => setBlocks(blocks.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value } : item))} /></label>
+        <div className={styles.twoCols}>
+          <label className={styles.field}>Mínimo<input required type="number" min={0} max={20000} value={block.min} disabled={disabled} onChange={(event) => setBlocks(blocks.map((item, itemIndex) => itemIndex === index ? { ...item, min: Number(event.target.value) } : item))} /></label>
+          <label className={styles.field}>Máximo<input required type="number" min={0} max={20000} value={block.max} disabled={disabled} onChange={(event) => setBlocks(blocks.map((item, itemIndex) => itemIndex === index ? { ...item, max: Number(event.target.value) } : item))} /></label>
+        </div>
+        <button type="button" className={styles.secondary} disabled={disabled} onClick={() => setBlocks(blocks.filter((_, itemIndex) => itemIndex !== index))}>Remover bloco</button>
+      </div>)}
+      <button type="button" className={styles.secondary} disabled={disabled || blocks.length >= 4} onClick={() => setBlocks([...blocks, { code: '', label: '', min: 0, max: abstractMax, editorKey: `new:${draftSequence.current++}` }])}>Adicionar bloco</button>
+    </fieldset>
+    {localError && <p role="alert">{localError}</p>}
+    <button className={styles.primary} disabled={disabled}>Salvar prazo e blocos</button>
+  </form>;
+}
 
 export default function ScientificSubmissions({ eventId }: { eventId: string }) {
   const router = useRouter();
@@ -173,6 +285,8 @@ export default function ScientificSubmissions({ eventId }: { eventId: string }) 
     return source.config.presentationFormats.map((item) => ({ ...item, submissionEnabled: false }));
   }
 
+  useScientificHashScroll(!loading && Boolean(payload));
+
   if (loading) return <main className={styles.page}><div className={styles.loading}>A EVA está preparando as configurações do processo de submissão...</div></main>;
   if (!payload) return <main className={styles.page}><div className={styles.error}>{error || 'Configuração de submissões indisponível.'}</div></main>;
 
@@ -187,6 +301,7 @@ export default function ScientificSubmissions({ eventId }: { eventId: string }) 
         <Link href={`/eventos/${eventId}/cientifico/trabalhos`}>Voltar aos trabalhos</Link>
         <Link href={`/eventos/${eventId}/painel`}>Voltar ao painel</Link>
       </nav>
+      <ScientificWorksNav eventId={eventId} />
       <div className={styles.hero}>
         <div>
           <span className={styles.eyebrow}>GATE A6 · CONFIGURAÇÃO DE TRABALHOS CIENTÍFICOS</span>
@@ -222,9 +337,9 @@ export default function ScientificSubmissions({ eventId }: { eventId: string }) 
       </section>
 
       <section className={styles.grid}>
-        <article className={styles.card}>
+        <article id="regras" className={`${styles.card} ${styles.anchor}`}>
           <span className={styles.step}>1 · COMO FUNCIONA?</span><h2>Regras do processo</h2><p>Defina o que será obrigatório quando o autor preencher o trabalho em sua própria área.</p>
-          <div className={styles.ruleList} role="radiogroup" aria-label="Área científica">
+          <div id="areas" className={`${styles.ruleList} ${styles.anchor}`} role="radiogroup" aria-label="Área científica">
             <label><input type="radio" name="area-mode" checked={!payload.config.requireArea} disabled={Boolean(saving)} onChange={() => saveConfig({ requireArea: false, requireSubarea: false })} /> Não pedir área</label>
             <label><input type="radio" name="area-mode" checked={payload.config.requireArea && !payload.config.requireSubarea} disabled={Boolean(saving)} onChange={() => saveConfig({ requireArea: true, requireSubarea: false })} /> Apenas área</label>
             <label><input type="radio" name="area-mode" checked={payload.config.requireArea && payload.config.requireSubarea} disabled={Boolean(saving)} onChange={() => saveConfig({ requireArea: true, requireSubarea: true })} /> Área e subárea</label>
@@ -240,10 +355,10 @@ export default function ScientificSubmissions({ eventId }: { eventId: string }) 
             <button className={styles.primary} disabled={Boolean(saving)}>{saving === 'taxonomy' ? 'Salvando…' : 'Inserir'}</button>
           </form>}
           {payload.config.requireArea && <div className={styles.chips}>{payload.taxonomy.filter((item) => item.level === 'AREA').map((area) => <span key={area.id}>{area.name}{payload.config.requireSubarea ? payload.taxonomy.filter((item) => item.level === 'SUBAREA' && item.parentId === area.id).map((item) => ` · ${item.name}`).join('') : ''}</span>)}</div>}
-          <label className={styles.field}>Modelo de avaliação<select value={payload.config.reviewMode} disabled={Boolean(saving)} onChange={(e) => saveConfig({ reviewMode: e.target.value as ReviewMode })}><option value="OPEN">Revisão aberta</option><option value="SINGLE_BLIND">Revisão cega simples</option><option value="DOUBLE_BLIND">Revisão duplo-cega</option></select><small>Atual: {reviewModeLabel[payload.config.reviewMode]}</small></label>
+          <label id="cegamento" className={`${styles.field} ${styles.anchor}`}>Modelo de avaliação<select value={payload.config.reviewMode} disabled={Boolean(saving)} onChange={(e) => saveConfig({ reviewMode: e.target.value as ReviewMode })}><option value="OPEN">Revisão aberta</option><option value="SINGLE_BLIND">Revisão cega simples</option><option value="DOUBLE_BLIND">Revisão duplo-cega</option></select><small>Atual: {reviewModeLabel[payload.config.reviewMode]}</small></label>
         </article>
 
-        <article className={styles.card}>
+        <article id="conteudo" className={`${styles.card} ${styles.anchor}`}>
           <span className={styles.step}>2 · CONTEÚDO DO TRABALHO</span><h2>Título e resumo</h2><p>A quantidade do título é em caracteres. A quantidade do resumo pode ser em caracteres ou em palavras.</p>
           <label className={styles.field}>Quantidade máxima de caracteres do título<input key={`title-${payload.config.titleMaxLength}`} type="number" min={50} max={1000} defaultValue={payload.config.titleMaxLength} disabled={Boolean(saving)} onBlur={(e) => saveConfig({ titleMaxLength: Number(e.target.value) })} /><small>Padrão Evolvia: 250 caracteres.</small></label>
           <label className={styles.field}>Quantidade do resumo<select value={payload.config.abstractCounterUnit} disabled={Boolean(saving)} onChange={(e) => saveConfig({ abstractCounterUnit: e.target.value as CounterUnit })}><option value="CHARACTERS">Caracteres</option><option value="WORDS">Palavras</option></select></label>
@@ -257,9 +372,11 @@ export default function ScientificSubmissions({ eventId }: { eventId: string }) 
           </div>
         </article>
 
-        <article className={styles.card}>
-          <span className={styles.step}>2 · O QUE SERÁ ACEITO?</span><h2>Modalidades de submissão</h2><p>Escolha o que o autor pode selecionar no envio: oral, tema livre, pôster, pôster digital ou outra modalidade deste evento.</p>
-          <ul className={styles.formatList}>{visibleFormats(payload).map((item) => <li key={item.code}>
+        <article id="formas" className={`${styles.card} ${styles.anchor}`}>
+          <span className={styles.step}>2 · O QUE SERÁ ACEITO?</span><h2>Formas de apresentação e prazos</h2><p>Modalidades de submissão: escolha o que o autor pode selecionar no envio — oral, tema livre, pôster, pôster digital ou outra modalidade deste evento. Forma de apresentação não é a mesma coisa que tipo de trabalho; aqui você também define prazos e blocos de cada opção.</p>
+          <ul className={styles.formatList}>{visibleFormats(payload).map((item) => {
+            const modality = payload.modalities.find((entry) => entry.code === item.code);
+            return <li key={item.code}>
             <strong>{item.label}</strong>
             <label><input type="checkbox" checked={item.submissionEnabled} disabled={Boolean(saving)} onChange={(event) => {
               const next = visibleFormats(payload).map((format) => format.code === item.code ? { ...format, submissionEnabled: event.target.checked } : format);
@@ -269,7 +386,20 @@ export default function ScientificSubmissions({ eventId }: { eventId: string }) 
               const next = visibleFormats(payload).map((format) => format.code === item.code ? { ...format, evaluationEnabled: event.target.checked } : format);
               void saveConfig({ presentationFormats: next, requirePresentationSuggestion: next.some((format) => format.submissionEnabled) });
             }} /> Entra na avaliação</label>
-          </li>)}</ul>
+            {modality ? <FormatWindowEditor
+              key={modality.id}
+              eventId={eventId}
+              modalityId={modality.id}
+              window={modality.window ?? { opensAt: null, closesAt: null, blocks: [] }}
+              abstractMax={payload.config.abstractMax}
+              abstractUnit={payload.config.abstractCounterUnit}
+              disabled={Boolean(saving)}
+              onSaved={(result) => { setPayload(result); setNotice('Prazo e blocos da modalidade atualizados.'); }}
+              onError={setError}
+              onSaving={setSaving}
+            /> : <p>Ative e salve a submissão desta modalidade para definir o prazo e os blocos.</p>}
+          </li>;
+          })}</ul>
           <form className={styles.inlineForm} onSubmit={(event) => {
             event.preventDefault();
             const label = presentationLabel.trim();
@@ -283,7 +413,7 @@ export default function ScientificSubmissions({ eventId }: { eventId: string }) 
           </form>
         </article>
 
-        <article className={styles.card}>
+        <article id="autoria" className={`${styles.card} ${styles.anchor}`}>
           <span className={styles.step}>3 · LIMITES DO AUTOR</span><h2>Autoria</h2><p>Defina limites que serão validados no portal do autor. O organizador não preenche os autores aqui.</p>
           <div className={styles.twoCols}>
             <label className={styles.field}>Mínimo de autores<input key={`min-${payload.config.minAuthors}`} type="number" min={1} max={100} defaultValue={payload.config.minAuthors} disabled={Boolean(saving) || !payload.config.collectAdditionalAuthors} onBlur={(e) => saveConfig({ minAuthors: Number(e.target.value) })} /><small>1 aceita somente quem envia a inscrição.</small></label>
@@ -333,8 +463,8 @@ export default function ScientificSubmissions({ eventId }: { eventId: string }) 
           }} /></label>
         </article>
 
-        <article className={styles.card}>
-          <span className={styles.step}>6 · COMO A BANCA DECIDE</span><h2>Avaliadores e nota</h2><p>A nota com peso continua nos critérios da avaliação. Aqui você define quantas pessoas leem o trabalho e quem fecha a situação.</p>
+        <article id="cartas" className={`${styles.card} ${styles.anchor}`}>
+          <span className={styles.step}>6 · COMO A BANCA DECIDE</span><h2>Avaliadores, nota e modelos de cartas</h2><p>A nota com peso continua nos critérios da avaliação. Aqui você define quantas pessoas leem o trabalho, quem fecha a situação e os modelos de carta. Envio e entrega da carta ao autor não acontecem nesta tela.</p>
           <label className={styles.field}>Avaliadores por trabalho <small>Vazio não limita</small><input key={`reviewers-${payload.config.reviewersPerSubmission ?? 'none'}`} type="number" min={1} max={10} defaultValue={payload.config.reviewersPerSubmission ?? ''} disabled={Boolean(saving)} onBlur={(e) => saveConfig({ reviewersPerSubmission: e.target.value ? Number(e.target.value) : null })} /></label>
           <label className={styles.field}>Forma da nota<select value={payload.config.evaluationStyle} disabled={Boolean(saving)} onChange={(e) => saveConfig({ evaluationStyle: e.target.value as EvaluationStyle })}><option value="ANALYTIC">Critérios com peso</option><option value="SYNTHETIC">Nota única de 0 a 10</option></select></label>
           <div className={styles.ruleList}>
@@ -347,11 +477,22 @@ export default function ScientificSubmissions({ eventId }: { eventId: string }) 
             disabled={Boolean(saving)}
             onSave={saveConfig}
           />
+          <h3>Entregas na área do autor</h3>
+          <p>A entrega acontece na área do autor. Não enviamos e-mail.</p>
+          <ul className={styles.submissionList}>
+            {(payload.decisionDeliveries ?? []).length === 0 && <li>Nenhuma carta foi aberta ou baixada ainda.</li>}
+            {(payload.decisionDeliveries ?? []).map((delivery) => <li key={delivery.id}>
+              <strong>{delivery.submission.title}</strong>
+              <span> · {delivery.kind === 'REJECTION' ? 'Recusa' : 'Aceite'} · {delivery.action === 'DOWNLOADED' ? 'Baixada na área do autor' : 'Vista na área do autor'} · </span>
+              <time dateTime={delivery.createdAt}>{new Date(delivery.createdAt).toLocaleString('pt-BR')}</time>
+              <span> · Documento {delivery.documentHash.slice(0, 8)}</span>
+            </li>)}
+          </ul>
         </article>
 
         <ScientificStationPanel eventId={eventId} />
 
-        <article className={`${styles.card} ${styles.cardWide}`}>
+        <article id="lista" className={`${styles.card} ${styles.cardWide} ${styles.anchor}`}>
           <span className={styles.step}>4 · ACOMPANHAMENTO</span><h2>Trabalhos do evento</h2><p>Esta lista é administrativa e somente de acompanhamento. Edição de conteúdo, autoria, arquivo, correção e submissão acontecem na área do autor.</p>
           <div className={styles.submissionList}>
             {!payload.submissions.length && <div className={styles.empty}>Nenhum trabalho recebido ainda.</div>}
@@ -364,5 +505,6 @@ export default function ScientificSubmissions({ eventId }: { eventId: string }) 
     </section>
   </main>;
 }
+
 
 

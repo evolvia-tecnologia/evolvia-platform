@@ -1,3 +1,15 @@
+import { ScientificReviewDistributionController } from './scientific-review-distribution.controller';
+import { ScientificReviewDistributionService } from './scientific-review-distribution.service';
+import { EventCommunicationAudienceController } from './event-communication-audience.controller';
+import { EventCommunicationAudienceService } from './event-communication-audience.service';
+import { EventAuthorCommunicationConsentController } from './event-author-communication-consent.controller';
+import { EventAuthorCommunicationConsentService } from './event-author-communication-consent.service';
+import { EventCommunicationController } from './event-communication.controller';
+import { EventCommunicationService } from './event-communication.service';
+import { EventCommunicationReceiptController } from './event-communication-receipt.controller';
+import { EventCommunicationDispatchService } from './event-communication-dispatch.service';
+import { EventCommunicationBatchService } from './event-communication-batch.service';
+import { EventCommunicationBatchController } from './event-communication-batch.controller';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { JWT_SIGN_OPTIONS, jwtSecret } from './access-shield';
@@ -7,12 +19,33 @@ import { AuthService } from './auth.service';
 import { EmailVerificationService } from './email-verification.service';
 import { CheckInController } from './check-in.controller';
 import { CheckInService } from './check-in.service';
+import { ActivityCourtesyController } from './activity-courtesy.controller';
+import { ActivityCourtesyService } from './activity-courtesy.service';
+import { ActivityEnrollmentLimitController } from './activity-enrollment-limit.controller';
+import { ActivityEnrollmentLimitService } from './activity-enrollment-limit.service';
+import { ActivityPreferenceController } from './activity-preference.controller';
+import { ActivityPreferenceService } from './activity-preference.service';
 import { EventDeskController } from './event-desk.controller';
 import { EventEvaluationOrganizerController, EventEvaluationParticipantController } from './event-evaluation.controller';
 import { EventEvaluationService } from './event-evaluation.service';
+import { ExhibitorCompanyController } from './exhibitor-company.controller';
+import { ExhibitorCompanyService } from './exhibitor-company.service';
 import { ExhibitorController } from './exhibitor.controller';
+import { ExhibitorIdentityController } from './exhibitor-identity.controller';
+import { ExhibitorIdentityService } from './exhibitor-identity.service';
 import { ExhibitorService } from './exhibitor.service';
 import { EventDeskService } from './event-desk.service';
+import { PlatformMasterController } from './platform-master.controller';
+import { PlatformMasterGuard, PlatformSessionGuard } from './platform-master.guard';
+import { PlatformMasterRepository } from './platform-master.repository';
+import { PlatformMasterService } from './platform-master.service';
+import { PlatformWebAuthnService } from './platform-webauthn';
+import { OperatorCapabilityController } from './operator-capability.controller';
+import { OperatorCapabilityGuard } from './operator-capability.guard';
+import { OperatorCapabilityRepository } from './operator-capability.repository';
+import { OperatorCapabilityService } from './operator-capability.service';
+import { CredentialPrintConfirmationController } from './credential-print-confirmation.controller';
+import { CredentialPrintConfirmationService } from './credential-print-confirmation.service';
 import { SelfCheckInController } from './self-check-in.controller';
 import { ShowOperationsController } from './show-operations.controller';
 import { ShowOperationsService } from './show-operations.service';
@@ -35,6 +68,7 @@ import { EventPublicationService } from './event-publication/event-publication.s
 import { EventIntegrationsController, EventIntegrationsService } from './event-integrations.controller';
 import { IntegrationFoundationController, IntegrationFoundationPublicController } from './integration-foundation.controller';
 import { IntegrationFoundationService } from './integration-foundation.service';
+import { RegistrationConfirmationMailService } from './registration-confirmation-mail.service';
 import { EventWizardController } from './event-wizard.controller';
 import { EventWizardService } from './event-wizard.service';
 import { EventReuseController } from './event-reuse.controller';
@@ -57,22 +91,34 @@ import { RegistrationCouponBatchController } from './registration-coupon-batch.c
 import { RegistrationCouponBatchService } from './registration-coupon-batch.service';
 import { RegistrationReservationsController } from './registration-reservations.controller';
 import { RegistrationReservationsService } from './registration-reservations.service';
+import { RegistrationOrderCheckoutIntentService } from './registration-order-checkout-intent.service';
+import { RegistrationOrderCheckoutService } from './registration-order-checkout.service';
 import { RegistrationCategoryProofService } from './registration-category-proof.service';
 import { LocalRegistrationCategoryProofStorage, RegistrationCategoryProofStorage } from './registration-category-proof.storage';
 import { RegistrationOperationsController } from './registration-operations.controller';
 import { RegistrationOperationsService } from './registration-operations.service';
 import { RegistrationWaitlistController } from './registration-waitlist.controller';
+import {
+  RegistrationRefundAccountController,
+  RegistrationRefundOrganizerController,
+  RegistrationRefundParticipantController,
+  RegistrationRefundPublicController,
+} from './registration-refund.controller';
+import { RegistrationRefundService } from './registration-refund.service';
 import { RegistrationWaitlistService } from './registration-waitlist.service';
 import { AsaasCheckoutGateway } from './asaas-checkout.gateway';
-import { PublicAsaasCheckoutController, AsaasCheckoutWebhookController } from './asaas-checkout.controller';
+import { PublicAsaasCheckoutController, PublicRegistrationOrderCheckoutController, AsaasCheckoutWebhookController } from './asaas-checkout.controller';
 import { AsaasCheckoutService } from './asaas-checkout.service';
 import { ParticipantDashboardController } from './participant-dashboard.controller';
 import { ParticipantDashboardService } from './participant-dashboard.service';
 import { ParticipantAreaController } from './participant-area.controller';
 import { ParticipantAgendaService } from './participant-agenda.service';
+import { ActivityWaitlistOrganizerController, ActivityWaitlistParticipantController } from './activity-waitlist.controller';
+import { ActivityWaitlistService } from './activity-waitlist.service';
 import { ParticipantAreaService } from './participant-area.service';
 import { ScientificAuthorController } from './scientific-author.controller';
 import { ScientificAuthorService } from './scientific-author.service';
+import { ScientificAuthorNoticeMailService } from './scientific-author-notice-mail.service';
 import { ScientificEventCentralController } from './scientific-event-central.controller';
 import { ScientificEventCentralService } from './scientific-event-central.service';
 import { ScientificGuestsController, ScientificInvitationController } from './scientific-guests.controller';
@@ -92,6 +138,8 @@ import { ScientificStationOrganizerController, ScientificStationPublicController
 import { ScientificStationService } from './scientific-station.service';
 import { ScientificSubmissionsController } from './scientific-submissions.controller';
 import { ScientificSubmissionsService } from './scientific-submissions.service';
+import { CertificateRoleController } from './certificate-role.controller';
+import { CertificateRoleService } from './certificate-role.service';
 import { PresenceCertificateController } from './presence-certificate.controller';
 import { PresenceCertificatePublicController } from './presence-certificate-public.controller';
 import { PresenceCertificateService } from './presence-certificate.service';
@@ -107,6 +155,7 @@ import { TransmissionService } from './transmission.service';
     }),
   ],
   controllers: [
+    ScientificReviewDistributionController,
     HealthController,
     AuthController,
     OrganizationsController,
@@ -126,14 +175,34 @@ import { TransmissionService } from './transmission.service';
     RegistrationReservationsController,
     RegistrationOperationsController,
     RegistrationWaitlistController,
+    RegistrationRefundPublicController,
+    RegistrationRefundParticipantController,
+    RegistrationRefundAccountController,
+    RegistrationRefundOrganizerController,
     PublicAsaasCheckoutController,
+    PublicRegistrationOrderCheckoutController,
     AsaasCheckoutWebhookController,
     ParticipantAreaController,
+    ActivityWaitlistParticipantController,
+    ActivityWaitlistOrganizerController,
     ParticipantDashboardController,
     CheckInController,
     SelfCheckInController,
+    ActivityCourtesyController,
+    ActivityEnrollmentLimitController,
+    ActivityPreferenceController,
     EventDeskController,
+    PlatformMasterController,
+    OperatorCapabilityController,
+    CredentialPrintConfirmationController,
     ExhibitorController,
+    ExhibitorCompanyController,
+    ExhibitorIdentityController,
+    EventCommunicationAudienceController,
+    EventAuthorCommunicationConsentController,
+    EventCommunicationController,
+    EventCommunicationBatchController,
+    EventCommunicationReceiptController,
     EventEvaluationOrganizerController,
     EventEvaluationParticipantController,
     ShowOperationsController,
@@ -154,8 +223,10 @@ import { TransmissionService } from './transmission.service';
     TransmissionController,
     PresenceCertificateController,
     PresenceCertificatePublicController,
+    CertificateRoleController,
   ],
   providers: [
+    ScientificReviewDistributionService,
     PrismaService,
     AuthService,
     EmailVerificationService,
@@ -168,6 +239,7 @@ import { TransmissionService } from './transmission.service';
     EventMutationPolicy,
     EventWizardService,
     EventIntegrationsService,
+    RegistrationConfirmationMailService,
     IntegrationFoundationService,
     EventPublicationRepository,
     { provide: EventPublicationMediaStorage, useClass: LocalEventPublicationMediaStorage },
@@ -183,22 +255,50 @@ import { TransmissionService } from './transmission.service';
     RegistrationBenefitsService,
     RegistrationCouponBatchService,
     RegistrationReservationsService,
+    RegistrationOrderCheckoutIntentService,
+    RegistrationOrderCheckoutService,
     RegistrationCategoryProofService,
     { provide: RegistrationCategoryProofStorage, useClass: LocalRegistrationCategoryProofStorage },
     RegistrationOperationsService,
     RegistrationWaitlistService,
+    RegistrationRefundService,
     AsaasCheckoutGateway,
     AsaasCheckoutService,
     ParticipantAreaService,
     ParticipantAgendaService,
+    ActivityWaitlistService,
     ParticipantDashboardService,
     CheckInService,
+    ActivityCourtesyService,
+    ActivityEnrollmentLimitService,
+    ActivityPreferenceService,
     EventDeskService,
+    PlatformMasterRepository,
+    PlatformMasterService,
+    PlatformWebAuthnService,
+    PlatformSessionGuard,
+    PlatformMasterGuard,
+    OperatorCapabilityRepository,
+    OperatorCapabilityGuard,
+    OperatorCapabilityService,
+    CredentialPrintConfirmationService,
     ExhibitorService,
+    ExhibitorIdentityService,
+    {
+      provide: ExhibitorCompanyService,
+      useFactory: (prisma: PrismaService) => new ExhibitorCompanyService(prisma),
+      inject: [PrismaService],
+    },
+    EventCommunicationAudienceService,
+    EventAuthorCommunicationConsentService,
+    EventCommunicationService,
+    EventCommunicationBatchService,
+    EventCommunicationDispatchService,
     EventEvaluationService,
     ShowOperationsService,
     TurnstileService,
     ScientificAuthorService,
+    ScientificAuthorNoticeMailService,
     ScientificEventCentralService,
     ScientificStructureService,
     ScientificGuestsService,
@@ -211,6 +311,7 @@ import { TransmissionService } from './transmission.service';
     { provide: ScientificFileStorage, useClass: LocalScientificFileStorage },
     TransmissionService,
     PresenceCertificateService,
+    CertificateRoleService,
   ],
 })
 export class AppModule implements NestModule {
@@ -218,6 +319,9 @@ export class AppModule implements NestModule {
     consumer.apply(RequestContextMiddleware).forRoutes('*');
   }
 }
+
+
+
 
 
 

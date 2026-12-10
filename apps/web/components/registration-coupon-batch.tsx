@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { ApiError, api } from '../lib/api';
 import styles from './registration-coupon-batch.module.css';
 
@@ -13,16 +13,19 @@ function defaultUntil(): string {
 }
 
 export default function RegistrationCouponBatch({ eventId }: { eventId: string }) {
-  const initialUntil = useMemo(defaultUntil, []);
   const [sponsor, setSponsor] = useState('');
   const [quantity, setQuantity] = useState('10');
   const [discountPercent, setDiscountPercent] = useState('20');
   const [maxUses, setMaxUses] = useState('1');
-  const [validUntil, setValidUntil] = useState(initialUntil);
+  const [validUntil, setValidUntil] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [batch, setBatch] = useState<Batch | null>(null);
+
+  useEffect(() => {
+    setValidUntil((value) => value || defaultUntil());
+  }, []);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -73,13 +76,13 @@ export default function RegistrationCouponBatch({ eventId }: { eventId: string }
         <input value={sponsor} minLength={2} maxLength={60} required autoComplete="organization" onChange={(event) => setSponsor(event.target.value)} />
       </label>
       <label>Quantidade
-        <input value={quantity} inputMode="numeric" min={2} max={40} required onChange={(event) => setQuantity(event.target.value)} />
+        <input type="number" value={quantity} inputMode="numeric" min={2} max={40} required onChange={(event) => setQuantity(event.target.value)} />
       </label>
       <label>Desconto (%)
-        <input value={discountPercent} inputMode="numeric" min={1} max={100} required onChange={(event) => setDiscountPercent(event.target.value)} />
+        <input type="number" value={discountPercent} inputMode="numeric" min={1} max={100} required onChange={(event) => setDiscountPercent(event.target.value)} />
       </label>
       <label>Usos de cada código
-        <input value={maxUses} inputMode="numeric" min={1} max={20} required onChange={(event) => setMaxUses(event.target.value)} />
+        <input type="number" value={maxUses} inputMode="numeric" min={1} max={20} required onChange={(event) => setMaxUses(event.target.value)} />
       </label>
       <label>Válidos até
         <input type="datetime-local" value={validUntil} required onChange={(event) => setValidUntil(event.target.value)} />

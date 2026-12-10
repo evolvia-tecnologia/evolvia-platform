@@ -37,6 +37,10 @@ const APPROVER_ROLES = new Set<MembershipRole>([
 const EDITABLE_EVENT_STATUSES = new Set<EventStatus>([
   EventStatus.DRAFT,
   EventStatus.SETUP,
+  EventStatus.PUBLISHED,
+  EventStatus.SUSPENDED,
+  EventStatus.FINISHED,
+  EventStatus.CANCELLED,
 ]);
 
 const PREVIEWABLE_EVENT_STATUSES = new Set<EventStatus>([
@@ -54,12 +58,12 @@ const PREVIEWABLE_EVENT_STATUSES = new Set<EventStatus>([
  *
  * Regras importantes:
  * - VIEWER e OPERATOR não recebem mutação editorial por inferência de papel;
- * - somente DRAFT e SETUP são editáveis neste Gate;
+ * - organizadores autorizados editam a Divulgação antes, durante e após o evento;
  * - HOMOLOGATION congela o conteúdo para revisão e READY_TO_PUBLISH congela o
  *   conteúdo aprovado; correções exigem regressão explícita de estado pelo fluxo
  *   administrativo, evitando alteração silenciosa depois do Gate;
- * - eventos publicados, suspensos, finalizados ou cancelados não podem ter o
- *   conteúdo editorial alterado por este Lote 2;
+ * - editar conteúdo não muda o estado, não republica evento cancelado e não
+ *   modifica registros financeiros, inscrições ou documentos já emitidos;
  * - preview é leitura derivada e pode ser preparado em estados não editáveis,
  *   mas nunca em evento cancelado;
  * - autorização de tenant/evento continua obrigatória antes desta policy;
