@@ -13,6 +13,7 @@ import {
   formatEstimatedAudience,
   isPublicEventProfile,
   PUBLIC_EVENT_PROFILES,
+  publicEventProfileLabel,
   type PublicEventProfileCode,
 } from '../../lib/public-event-profile';
 import {
@@ -86,6 +87,53 @@ function isInProgress(event: PublicEventItem, now: Date): boolean {
   const start = new Date(event.startDate);
   const end = new Date(event.endDate);
   return !Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime()) && start <= now && end >= now;
+}
+
+
+function formatLabel(format: PublicEventItem['format'] | ''): string {
+  if (format === 'ONLINE') return 'Online';
+  if (format === 'HYBRID') return 'Híbrido';
+  if (format === 'IN_PERSON') return 'Presencial';
+  return '';
+}
+
+function periodLabel(period: DiscoveryPeriod): string {
+  if (period === 'PAST') return 'Eventos realizados';
+  if (period === 'ALL') return 'Todos os publicados';
+  return 'Próximos e em andamento';
+}
+
+function resultsHeading(total: number): string {
+  return total === 1 ? '1 evento encontrado' : `${total} eventos encontrados`;
+}
+
+function describeActiveFilters(input: {
+  q: string;
+  format: PublicEventItem['format'] | '';
+  profile: PublicEventProfileCode | '';
+  area: string;
+  region: string;
+  period: DiscoveryPeriod;
+  from: string;
+}): string {
+  const parts: string[] = [];
+  if (input.q) parts.push(`nome «${input.q}»`);
+  if (input.format) parts.push(`formato ${formatLabel(input.format)}`);
+  if (input.profile) parts.push(`perfil ${publicEventProfileLabel(input.profile)}`);
+  if (input.area) {
+    const area = PUBLIC_SUBJECT_AREAS.find((item) => item.id === input.area);
+    if (area) parts.push(`área ${area.label}`);
+  }
+  if (input.region) {
+    const region = PUBLIC_REGIONS.find((item) => item.id === input.region);
+    if (region) parts.push(`região ${region.label}`);
+  }
+  if (input.from) {
+    const fromLabel = formatEventDate(`${input.from}T00:00:00.000Z`, 'UTC', { dateStyle: 'medium' });
+    parts.push(fromLabel ? `a partir de ${fromLabel}` : `a partir de ${input.from}`);
+  }
+  parts.push(`período ${periodLabel(input.period)}`);
+  return parts.join(', ');
 }
 
 function queryString(input: { q: string; format: string; profile: string; area: string; region: string; period: DiscoveryPeriod; from: string; page: number }): string {
@@ -176,6 +224,15 @@ async function CatalogResults({
   const { from, until } = resolveDiscoveryWindow(period, requestedFrom, today);
   const result = await discoverEvents({ q, format, profile, area, region, from, until, page });
   const now = new Date();
+  const activeFiltersSummary = describeActiveFilters({
+    q,
+    format: format as PublicEventItem['format'] | '',
+    profile: profile as PublicEventProfileCode | '',
+    area,
+    region,
+    period,
+    from: requestedFrom,
+  });
 
   const previousHref = result.page > 1
     ? `/eventos${queryString({ q, format, profile, area, region, period, from: requestedFrom, page: result.page - 1 })}`
@@ -185,12 +242,12 @@ async function CatalogResults({
     : null;
 
   return (
-    <section className={styles.results} aria-labelledby="results-title">
+    <section className={styles.results} aria-labelledby="results-title" aria-describedby="discovery-active-filters results-period">
       <div className={styles.resultsHeading}>
         <div>
           <p className={styles.eyebrow}>CATÁLOGO PÚBLICO</p>
-          <h2 id="results-title">{result.total === 1 ? '1 evento encontrado' : `${result.total} eventos encontrados`}</h2>
-          <p className={styles.periodSummary}>{requestedFrom && period === 'PAST'
+          <h2 id="results-title" tabIndex={-1}>{resultsHeading(result.total)}</h2>
+          <p id="results-period" className={styles.periodSummary}>{requestedFrom && period === 'PAST'
             ? `Eventos já realizados a partir de ${formatEventDate(requestedFrom + 'T00:00:00.000Z', 'UTC', { dateStyle: 'medium' })}`
             : requestedFrom
               ? `Em andamento ou após ${formatEventDate(requestedFrom + 'T00:00:00.000Z', 'UTC', { dateStyle: 'medium' })}`
@@ -200,7 +257,6 @@ async function CatalogResults({
                   ? 'Próximos eventos, eventos em andamento e publicados sem data de término'
                   : 'Todos os eventos publicados, dos mais recentes aos anteriores'}</p>
         </div>
-        {result.totalPages > 1 && <p>Página {result.page} de {result.totalPages}</p>}
       </div>
 
       {result.items.length === 0 ? <div className={styles.empty} role="status">
@@ -210,14 +266,15 @@ async function CatalogResults({
           : hasActiveFilters
           ? 'Os filtros atuais de nome, formato, perfil, área, região ou período não encontraram eventos publicados. Ajuste a busca ou limpe os filtros para ver o catálogo.'
           : 'Ainda não há eventos publicados neste catálogo.'}</p>
-        {hasActiveFilters && <Link className={styles.clearLink} href="/eventos">Limpar filtros</Link>}
+        {hasActiveFilters && <Link className={styles.clearLink} href="/eventos" aria-label="Limpar filtros e ver o catálogo publicado">Limpar filtros</Link>}
       </div> : <div className={styles.grid}>
         {result.items.map((event) => <PublicEventCard key={event.slug} event={event} schedule={formatPublicEventSchedule(event.startDate, event.endDate, event.timeZone)} audienceText={formatEstimatedAudience(event.estimatedAudience)} inProgress={isInProgress(event, now)} />)}
       </div>}
 
       {(previousHref || nextHref) && <nav className={styles.pagination} aria-label="Paginação dos eventos">
         {previousHref ? <Link href={previousHref}>← Página anterior</Link> : <span />}
-        {nextHref && <Link href={nextHref}>Próxima página →</Link>}
+        <p className={styles.pageStatus} aria-current="page">Página {result.page} de {result.totalPages}</p>
+        {nextHref ? <Link href={nextHref}>Próxima página →</Link> : <span />}
       </nav>}
       </section>
   );
@@ -235,6 +292,10 @@ export default async function EventsPage({ searchParams }: { searchParams: Searc
   const page = positivePage(one(params.page));
   const today = formatCalendarDateKey(new Date(), DISCOVERY_CALENDAR_TIME_ZONE) ?? new Date().toISOString().slice(0, 10);
   const hasActiveFilters = Boolean(q || format || profile || area || region || requestedFrom || period !== 'ALL');
+  const activeFiltersSummary = describeActiveFilters({ q, format, profile, area, region, period, from: requestedFrom });
+  const filterStatus = hasActiveFilters
+    ? `Filtros ativos: ${activeFiltersSummary}.`
+    : `Período atual: ${periodLabel(period)}.`;
 
   return <>
     <a className="skip-link" href="#main-content">Pular para o conteúdo principal</a>
@@ -244,12 +305,14 @@ export default async function EventsPage({ searchParams }: { searchParams: Searc
     <section className={styles.hero} aria-labelledby="events-title">
       <p className={styles.eyebrow}>DESCUBRA EXPERIÊNCIAS REAIS</p>
       <h1 id="events-title">Eventos publicados na Evolvia</h1>
-      <p>A lista começa por todos os eventos publicados, inclusive os que ainda não têm data de término. Filtre por área, região, formato e período quando quiser afunilar.</p>
+      <p id="discovery-search-help">A lista começa por todos os eventos publicados, inclusive os que ainda não têm data de término. Filtre por área, região, formato e período quando quiser afunilar.</p>
       <div className={styles.collections}>
         <PublicEventCollections current={`/eventos${queryString({ q: '', format, profile, area: '', region: '', period, from: '', page: 1 })}`} />
       </div>
 
-      <form className={styles.filters} method="get" action="/eventos" role="search" key={[q, format, profile, area, region, period, requestedFrom].join('|')}>
+      <p id="discovery-active-filters" className={styles.filterStatus} role="status">{filterStatus}</p>
+
+      <form className={styles.filters} method="get" action="/eventos" role="search" aria-label="Buscar eventos publicados" aria-describedby="discovery-search-help discovery-active-filters" key={[q, format, profile, area, region, period, requestedFrom].join('|')}>
         {requestedFrom ? <input type="hidden" name="from" value={requestedFrom} /> : null}
         <label className={styles.field} htmlFor="discovery-q">
           <span>Nome, tipo ou local</span>
@@ -299,7 +362,7 @@ export default async function EventsPage({ searchParams }: { searchParams: Searc
         </div>
         <div className={styles.regionRow}>
           <p className={styles.regionNote} id="region-note">A sugestão de região calcula o estado neste navegador. A coordenada não é enviada.</p>
-          {hasActiveFilters && <Link className={styles.clearInline} href="/eventos">Limpar filtros</Link>}
+          {hasActiveFilters && <Link className={styles.clearInline} href="/eventos" aria-label="Limpar filtros e ver o catálogo publicado">Limpar filtros</Link>}
         </div>
       </form>
     </section>
