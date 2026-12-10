@@ -219,6 +219,7 @@ test('getOptions oculta lotes com categoria esgotada e preserva fila habilitada'
     ] },
   };
   const prisma = {
+    eventCapability: { findUnique: async () => null },
     event: { findUnique: async ({ where }) => {
       assert.equal(where.slug, 'congresso-qa');
       return event;
