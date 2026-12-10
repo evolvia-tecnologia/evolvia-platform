@@ -14,6 +14,7 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  ValidateIf,
   Max,
   MaxLength,
   Min,
@@ -109,6 +110,9 @@ export class CreateEventDto {
 
   @IsEnum(RegistrationModeDto)
   registrationMode!: RegistrationModeDto;
+
+  @IsOptional()
+  subjectAreas?: unknown;
 }
 
 export class StartEventWizardDto {
@@ -318,6 +322,12 @@ export class CreateScientificGuestDto {
   linkedinUrl?: string;
 
   @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @MaxLength(300)
+  portraitUrl?: string | null;
+
+  @IsOptional()
   @IsString()
   @MaxLength(1200)
   internalNotes?: string;
@@ -367,6 +377,12 @@ export class UpdateScientificGuestDto {
   @IsString()
   @MaxLength(300)
   linkedinUrl?: string;
+
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @MaxLength(300)
+  portraitUrl?: string | null;
 
   @IsOptional()
   @IsString()
@@ -586,6 +602,14 @@ export class UpdateScientificProgramActivityDto {
   @IsString()
   @MaxLength(1200)
   operationalNotes?: string;
+}
+
+export class LinkScientificProgramWorkDto {
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @MinLength(10)
+  @MaxLength(64)
+  submissionId!: string | null;
 }
 
 export class AddScientificProgramParticipantDto {

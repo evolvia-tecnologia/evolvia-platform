@@ -1,0 +1,12 @@
+# Opt-in: somente projeto isolado de homologação autorizado.
+# Não carregar automaticamente em produção. Valores vazios desabilitam o fluxo.
+# Sem API_KEY/EMPRESA_ID a preparação e a autorização respondem 503 (fail-closed).
+services:
+  api:
+    environment:
+      EVOLVIA_NFSE_SANDBOX_PROVIDER: ${EVOLVIA_NFSE_SANDBOX_PROVIDER:-}
+      EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: ${EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID:-}
+      EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: ${EVOLVIA_NFSE_SANDBOX_MUNICIPALITY:-}
+      EVOLVIA_NFSE_SANDBOX_API_KEY: ${EVOLVIA_NFSE_SANDBOX_API_KEY:-}
+      EVOLVIA_NFSE_SANDBOX_EMPRESA_ID: ${EVOLVIA_NFSE_SANDBOX_EMPRESA_ID:-}
+      EVOLVIA_NFSE_SANDBOX_API_URL: ${EVOLVIA_NFSE_SANDBOX_API_URL:-}
