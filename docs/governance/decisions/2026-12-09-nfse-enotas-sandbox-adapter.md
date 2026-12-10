@@ -24,3 +24,5 @@ docker compose exec -T api node scripts/verify-sandbox-nfse.mjs "$EVENT_ID" "$RE
 ```
 
 Esperado: JSON `environment=SANDBOX`, `status=ISSUED`, `evidenceHash`. Sem secrets/config o script falha fechado.
+
+Painel do organizador (OWNER): `/eventos/:id/painel/nfse-sandbox`, com lista mínima `GET .../financial-responsibility/receipts` e a mesma sequência HTTP acima. Roteiro da prova externa: `2026-12-09-nfse-sandbox-external-evidence.md`.

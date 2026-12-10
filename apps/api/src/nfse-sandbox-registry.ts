@@ -71,17 +71,38 @@ export function readSandboxFiscalCredentials() {
   return { provider, organizationId, municipality, apiKey, empresaId, apiUrl };
 }
 
-/** Registro explícito do servidor. Vazio quando a homologação fiscal não está armada. */
-export function buildSandboxFiscalRegistry(db: Db): readonly FiscalTransport[] {
+/**
+ * True somente quando o transporte SANDBOX enotas poderia ser registrado.
+ * Usado por preparação/autorização para falhar fechado antes de persistir
+ * AUTHORIZED sem API_KEY/EMPRESA_ID (estado sem caminho de envio).
+ */
+export function isSandboxFiscalTransportArmed(): boolean {
   const config = readSandboxFiscalCredentials();
   if (config.provider !== 'enotas' || !config.organizationId || !config.municipality
       || !config.apiKey || !config.empresaId) {
-    return [];
+    return false;
   }
   try {
-    return [createEnotasSandboxTransport({
+    createEnotasSandboxTransport({
       apiKey: config.apiKey,
       empresaId: config.empresaId,
+      apiUrl: config.apiUrl,
+      loadInvoice: async () => null,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Registro explícito do servidor. Vazio quando a homologação fiscal não está armada. */
+export function buildSandboxFiscalRegistry(db: Db): readonly FiscalTransport[] {
+  if (!isSandboxFiscalTransportArmed()) return [];
+  const config = readSandboxFiscalCredentials();
+  try {
+    return [createEnotasSandboxTransport({
+      apiKey: config.apiKey!,
+      empresaId: config.empresaId!,
       apiUrl: config.apiUrl,
       loadInvoice: (idempotencyKey) => loadEnotasSandboxInvoice(db, idempotencyKey),
     })];

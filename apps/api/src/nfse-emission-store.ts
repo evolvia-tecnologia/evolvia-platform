@@ -3,6 +3,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { authorizeEmission, decideRetry, decideTransition, emissionWindow, expiredClaim, type EmissionEvent, type EmissionState } from './nfse-emission-engine';
 import { translateInquiry, translateTransportAnswer, type FiscalTransport } from './nfse-emission-transport';
 import { lockEligibleFiscalDraft } from './nfse-sandbox-preparation';
+import { isSandboxFiscalTransportArmed, readSandboxFiscalCredentials } from './nfse-sandbox-registry';
 
 type Db = Pick<PrismaClient, '$transaction'>;
 type Scope = { userId: string; eventId: string; receiptId: string };
@@ -15,10 +16,13 @@ async function clock(tx: Prisma.TransactionClient): Promise<Date> {
 }
 async function prepared(tx: Prisma.TransactionClient, scope: Scope) {
   const draft = await lockEligibleFiscalDraft(tx, scope.userId, scope.eventId, scope.receiptId);
+  const credentials = readSandboxFiscalCredentials();
+  // Mesmo critério do transporte HTTP: credenciais incompletas ou inválidas → 503.
   if (!draft.sandboxPreparedAt || !draft.sandboxProvider ||
-      process.env.EVOLVIA_NFSE_SANDBOX_PROVIDER !== draft.sandboxProvider ||
-      process.env.EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID !== draft.organizationId ||
-      process.env.EVOLVIA_NFSE_SANDBOX_MUNICIPALITY !== draft.municipalityIbgeCode) {
+      !isSandboxFiscalTransportArmed() ||
+      credentials.provider !== draft.sandboxProvider ||
+      credentials.organizationId !== draft.organizationId ||
+      credentials.municipality !== draft.municipalityIbgeCode) {
     throw new ServiceUnavailableException('Emissão fiscal de homologação desabilitada.');
   }
   return draft;
