@@ -17,7 +17,13 @@ Credenciais fora do Git, no gerenciador de segredos do ambiente de homologação
 - `EVOLVIA_NFSE_SANDBOX_EMPRESA_ID`
 - opcional: `EVOLVIA_NFSE_SANDBOX_API_URL` (`https://api.notagateway.com.br` ou host legado `https://api.enotasgw.com.br`)
 
-Sem essas variáveis o registro de transporte fica vazio e as rotas de processamento/conciliação respondem 503 (fail-closed). Produção nunca é registrada.
+Sem essas variáveis o registro de transporte fica vazio e as rotas de **preparação**, **autorização**, processamento e conciliação respondem 503 (fail-closed). Assim não se persiste `AUTHORIZED` sem caminho de envio. Produção nunca é registrada.
+
+Compose opt-in (sem secrets no Git), no mesmo padrão do Pix:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.nfse-sandbox.yml config --quiet
+```
 
 ## Jornada no painel
 
@@ -25,8 +31,8 @@ Sem essas variáveis o registro de transporte fica vazio e as rotas de processam
 2. OWNER ativo abre `/eventos/:id/painel/nfse-sandbox` (atalho em Responsável financeiro).
 3. Selecionar recibo pago elegível. Se ainda não houver prévia: informar município IBGE, código de serviço e identificador do tomador; o emissor é a organização do evento.
 4. Seguir as etapas sem repetir em timeout/estado ambíguo:
-   - criar prévia (`PUT .../nfse-draft`)
-   - preparar Sandbox (`PUT .../nfse-sandbox/preparation`)
+   - criar prévia (`PUT .../nfse-draft`) — permitida sem transporte
+   - preparar Sandbox (`PUT .../nfse-sandbox/preparation`) — exige transporte armado
    - autorizar (`POST .../emission/authorization` com `confirmation=EMITIR_NFSE`, `environment=SANDBOX`, `provider=enotas`)
    - processar (`POST .../emission/processing`)
    - se `UNKNOWN`/`SENDING`/recuperação: conciliar (`POST .../emission/reconciliation`)

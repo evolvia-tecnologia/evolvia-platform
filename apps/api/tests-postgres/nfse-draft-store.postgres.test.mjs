@@ -174,8 +174,13 @@ test('preparação sandbox persiste um único vínculo por recibo sob concorrên
   const { db, token, outsider, org, owner, receipt, url, setup, send } = await fiscalFixture(t);
   const endpoint = url.replace(/nfse-draft$/, 'nfse-sandbox/preparation');
   const prepare = auth => fetch(endpoint, { method: 'PUT', headers: { authorization: 'Bearer ' + auth } });
-  const config = { EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas', EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
-    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode };
+  const config = {
+    EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas',
+    EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
+    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode,
+    EVOLVIA_NFSE_SANDBOX_API_KEY: 'encoded-api-key-fixture-123456',
+    EVOLVIA_NFSE_SANDBOX_EMPRESA_ID: 'empresa-sandbox-01',
+  };
   for (const [key, value] of Object.entries(config)) {
     const original = process.env[key];
     process.env[key] = value;
@@ -229,12 +234,36 @@ test('preparação sandbox persiste um único vínculo por recibo sob concorrên
   assert.equal(logs[0].metadata, null);
 });
 
+test('preparação sandbox falha fechado sem API_KEY/EMPRESA_ID mesmo com org/município', async t => {
+  const { org, token, receipt, url, setup, send } = await fiscalFixture(t);
+  const endpoint = url.replace(/nfse-draft$/, 'nfse-sandbox/preparation');
+  const config = {
+    EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas',
+    EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
+    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode,
+  };
+  for (const [key, value] of Object.entries(config)) {
+    const original = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (original === undefined) delete process.env[key]; else process.env[key] = original; });
+  }
+  for (const key of ['EVOLVIA_NFSE_SANDBOX_API_KEY', 'EVOLVIA_NFSE_SANDBOX_EMPRESA_ID']) {
+    const original = process.env[key];
+    delete process.env[key];
+    t.after(() => { if (original === undefined) delete process.env[key]; else process.env[key] = original; });
+  }
+  assert.equal((await send(token, setup)).status, 200);
+  assert.equal((await fetch(endpoint, { method: 'PUT', headers: { authorization: 'Bearer ' + token } })).status, 503);
+});
+
 test('valor alterado no recibo e checkout invalida o rascunho antes de preparar no sandbox', async t => {
   const { db, org, token, receipt, checkout, send, setup, url } = await fiscalFixture(t);
   const config = {
     EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas',
     EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
     EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode,
+    EVOLVIA_NFSE_SANDBOX_API_KEY: 'encoded-api-key-fixture-123456',
+    EVOLVIA_NFSE_SANDBOX_EMPRESA_ID: 'empresa-sandbox-01',
   };
   for (const [key, value] of Object.entries(config)) {
     const previous = process.env[key];
@@ -258,8 +287,13 @@ test('valor alterado no recibo e checkout invalida o rascunho antes de preparar 
 test('emissão fiscal interna: autorização única, claim concorrente e lease expirado nunca reenviam', async t => {
   const { db, org, owner, outsider, receipt, setup, token, send, url } = await fiscalFixture(t);
   const { authorizeFiscalEmission, claimFiscalEmission, expireFiscalEmissionClaim } = await import('../dist/nfse-emission-store.js');
-  const config = { EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas', EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
-    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode };
+  const config = {
+    EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas',
+    EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
+    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode,
+    EVOLVIA_NFSE_SANDBOX_API_KEY: 'encoded-api-key-fixture-123456',
+    EVOLVIA_NFSE_SANDBOX_EMPRESA_ID: 'empresa-sandbox-01',
+  };
   for (const [key, value] of Object.entries(config)) {
     const previous = process.env[key]; process.env[key] = value;
     t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
@@ -298,8 +332,13 @@ test('emissão fiscal interna: autorização única, claim concorrente e lease e
 test('orquestração fiscal interna mantém claim durável, concilia por chave e bloqueia reenvio', async t => {
   const { db, org, owner, outsider, receipt, setup, token, send, url } = await fiscalFixture(t);
   const { authorizeFiscalEmission, executeFiscalEmission, reconcileFiscalEmission } = await import('../dist/nfse-emission-store.js');
-  const config = { EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas', EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
-    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode };
+  const config = {
+    EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas',
+    EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
+    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode,
+    EVOLVIA_NFSE_SANDBOX_API_KEY: 'encoded-api-key-fixture-123456',
+    EVOLVIA_NFSE_SANDBOX_EMPRESA_ID: 'empresa-sandbox-01',
+  };
   for (const [key, value] of Object.entries(config)) {
     const previous = process.env[key]; process.env[key] = value;
     t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
@@ -354,8 +393,13 @@ test('resposta tardia e falha de consulta concorrente não sobrescrevem concilia
   const { db, org, owner, receipt, setup, token, send, url } = await fiscalFixture(t);
   const { authorizeFiscalEmission, executeFiscalEmission, expireFiscalEmissionClaim, reconcileFiscalEmission } =
     await import('../dist/nfse-emission-store.js');
-  const config = { EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas', EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
-    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode };
+  const config = {
+    EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas',
+    EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
+    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode,
+    EVOLVIA_NFSE_SANDBOX_API_KEY: 'encoded-api-key-fixture-123456',
+    EVOLVIA_NFSE_SANDBOX_EMPRESA_ID: 'empresa-sandbox-01',
+  };
   for (const [key, value] of Object.entries(config)) {
     const previous = process.env[key]; process.env[key] = value;
     t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
@@ -400,8 +444,13 @@ test('resposta tardia e falha de consulta concorrente não sobrescrevem concilia
 test('consulta HTTP de estado fiscal é somente leitura, minimizada e restrita ao OWNER ativo', async t => {
   const { db, org, owner, outsider, receipt, setup, token, send, url } = await fiscalFixture(t);
   const { authorizeFiscalEmission, claimFiscalEmission } = await import('../dist/nfse-emission-store.js');
-  const config = { EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas', EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
-    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode };
+  const config = {
+    EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas',
+    EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
+    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode,
+    EVOLVIA_NFSE_SANDBOX_API_KEY: 'encoded-api-key-fixture-123456',
+    EVOLVIA_NFSE_SANDBOX_EMPRESA_ID: 'empresa-sandbox-01',
+  };
   for (const [key, value] of Object.entries(config)) {
     const previous = process.env[key]; process.env[key] = value;
     t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });

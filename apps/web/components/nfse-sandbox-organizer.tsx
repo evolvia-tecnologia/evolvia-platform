@@ -340,7 +340,16 @@ function Panel({ eventId, organizationId }: { eventId: string; organizationId: s
           <p className={styles.note}>O emissor é a organização do evento ({organizationId}).</p>
         </>}
         <div className={styles.actions}>
-          <button type="submit" disabled={busy || selected.documentIssuanceAvailable || status?.state === 'ISSUED'}>
+          <button
+            type="submit"
+            disabled={
+              busy
+              || selected.documentIssuanceAvailable
+              || status?.state === 'ISSUED'
+              // Sem transporte armado só a prévia é permitida; demais etapas falham fechado no servidor.
+              || (Boolean(selected.draftReady) && page !== null && !page.transportAvailable)
+            }
+          >
             {busy ? 'Executando…' : nextAction(selected, status)}
           </button>
         </div>

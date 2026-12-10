@@ -2,6 +2,7 @@ import { ConflictException, NotFoundException, ServiceUnavailableException } fro
 import { Prisma, type PrismaClient } from '@prisma/client';
 
 import { FiscalInvoicePolicyError, prepareFiscalInvoiceDraft, type FiscalSetup } from './nfse-draft-policy';
+import { isSandboxFiscalTransportArmed, readSandboxFiscalCredentials } from './nfse-sandbox-registry';
 
 type PreparationRow = FiscalSetup & {
   organizationId: string; reservationId: string; amountCents: number; idempotencyKey: string;
@@ -31,13 +32,16 @@ function sandboxPreparation(db: FiscalDatabase, userId: string, eventId: string,
       if (!row.sandboxProvider || !row.sandboxPreparedAt) throw new NotFoundException('Preparação fiscal indisponível.');
       return preparationView({ provider: row.sandboxProvider, preparedAt: row.sandboxPreparedAt, idempotencyKey: row.idempotencyKey });
     }
-    const provider = process.env.EVOLVIA_NFSE_SANDBOX_PROVIDER;
-    // Somente enotas tem transporte SANDBOX; notazz fica na prévia/catálogo, sem preparar emissão.
-    if (provider !== 'enotas' ||
-        process.env.EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID !== row.organizationId ||
-        process.env.EVOLVIA_NFSE_SANDBOX_MUNICIPALITY !== row.municipalityIbgeCode) {
+    const credentials = readSandboxFiscalCredentials();
+    // Fail-closed alinhado ao registro de transporte: sem API_KEY/EMPRESA_ID válidos
+    // não preparar (evita AUTHORIZED sem caminho de envio). Só enotas emite em SANDBOX.
+    if (!isSandboxFiscalTransportArmed() ||
+        credentials.provider !== 'enotas' ||
+        credentials.organizationId !== row.organizationId ||
+        credentials.municipality !== row.municipalityIbgeCode) {
       throw new ServiceUnavailableException('Preparação fiscal de homologação desabilitada.');
     }
+    const provider = 'enotas';
     if (row.sandboxProvider && row.sandboxProvider !== provider) {
       throw new ConflictException('O recibo já foi preparado com outro provedor.');
     }
