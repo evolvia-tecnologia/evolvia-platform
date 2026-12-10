@@ -288,6 +288,9 @@ test('pedido repetido ou concorrente permanece único e a aprovação não devol
       expiresAt: new Date(Date.now() + 3_600_000),
     },
   });
+  await prisma.event.update({ where: { id: event.id }, data: { status: 'SUSPENDED' } });
+  await rejects(refunds.publicPolicy(event.slug), 404);
+  assert.equal((await refunds.accountView(people.buyer.id, event.slug)).protocol, row.protocol);
   const seen = await refunds.participantView(event.slug, `Bearer ${token}`);
   assert.equal(seen.protocol, row.protocol);
   assert.equal(seen.paid, true);
@@ -412,4 +415,668 @@ test('compra sem regra ou com pendência congelada não ganha elegibilidade depo
     409,
     /Na compra, a data de início ainda não estava definida/u,
   );
+});
+
+test('preparação individual reserva centavos uma vez e preserva pagamento e inscrição', async () => {
+  const event = await insertEvent(organizationId);
+  const { lot, category } = await catalog(event);
+  const row = await reservation(event, lot, category, { status: 'CONFIRMED', priceCents: 1200, identityHash: digest(), emailHash: digest() });
+  const paid = await checkout(row, 'PAID');
+  const request = await prisma.registrationRefundRequest.create({ data: {
+    organizationId, eventId: event.id, reservationId: row.id, reason, status: 'APPROVED',
+  } });
+  const prepare = (amountCents, userId = people.owner.id, eventId = event.id) =>
+    refunds.prepare(userId, eventId, request.id, { amountCents });
+  await rejects(prepare(900, people.operator.id), 404);
+  await rejects(prepare(900, people.outsider.id), 404);
+  await rejects(prepare(900, people.owner.id, 'evento-inexistente'), 404);
+  await rejects(prepare(1.5), 400);
+  await rejects(prepare(1201), 409);
+  await prisma.registrationRefundRequest.update({where:{ id:request.id },data:{status:'REQUESTED'}});
+  await rejects(prepare(900), 409);
+  await prisma.registrationRefundRequest.update({where:{ id:request.id },data:{status:'APPROVED'}});
+  const [first, replay] = await Promise.all([prepare(900), prepare(900)]);
+  assert.deepEqual(first, replay);
+  assert.deepEqual(first, { id: request.id, amountCents: 900, moneyReturned: false, processingStatus: 'AWAITING_PAYMENT_REFERENCE' });
+  await rejects(prepare(901), 409);
+  const saved = await prisma.registrationRefundRequest.findUniqueOrThrow({where:{id:request.id}});
+  assert.equal(saved.preparedCheckoutId, paid.id);
+  assert.equal(saved.preparedOrderCheckoutId, null);
+  assert.equal(saved.preparedAmountCents, 900);
+  const listed = await refunds.listRequests(people.owner.id, event.id);
+  assert.equal(listed.items.find(item => item.id === request.id)?.preparedAmountCents, 900);
+  assert.equal(await prisma.auditLog.count({where:{entityId:request.id,action:'refund.prepared'}}),1);
+  assert.equal((await prisma.eventRegistrationCheckout.findUniqueOrThrow({where:{id:paid.id}})).status,'PAID');
+  assert.equal((await prisma.eventRegistrationReservation.findUniqueOrThrow({where:{id:row.id}})).status,'CONFIRMED');
+});
+
+test('pedidos simultâneos de uma compra múltipla compartilham o saldo do checkout', async () => {
+  const event = await insertEvent(organizationId);
+  const { lot, category } = await catalog(event);
+  const scope = { organizationId, eventId: event.id };
+  const order = await prisma.eventRegistrationOrder.create({ data: {
+    ...scope, idempotencyKeyHash: digest(), payloadHash: digest(), subtotalCents: 2000,
+  } });
+  const group = await prisma.eventRegistrationOrderCheckout.create({ data: {
+    ...scope, orderId:order.id, idempotencyKeyHash:digest(), requestHash:digest(),
+    status:'PAID', paidAt:new Date(), expiresAt:new Date(), amountCents:1500,
+  } });
+  const requests = [];
+  for (const position of [0, 1]) {
+    const row = await reservation(event, lot, category, { status:'CONFIRMED', priceCents:1000, identityHash:digest(), emailHash:digest() });
+    await prisma.eventRegistrationOrderEntry.create({ data: {
+      ...scope, orderId:order.id, position, categoryId:category.id, lotId:lot.id,
+      identityHash:row.identityHash, emailHash:row.emailHash, reservationId:row.id, basePriceCents:1000, finalPriceCents:1000,
+    } });
+    requests.push(await prisma.registrationRefundRequest.create({ data: { ...scope, reservationId:row.id, reason, status:'APPROVED' } }));
+  }
+  const results = await Promise.allSettled(requests.map(req => refunds.prepare(people.owner.id,event.id,req.id,{amountCents:1000})));
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  const index = results.findIndex(r=>r.status==='rejected');
+  assert.match(results[index].reason.message,/saldo disponível/u);
+  await refunds.prepare(people.owner.id,event.id,requests[index].id,{amountCents:500});
+  const allocated = await prisma.registrationRefundRequest.aggregate({ where:{ ...scope, preparedOrderCheckoutId:group.id },_sum:{preparedAmountCents:true} });
+  assert.equal(allocated._sum.preparedAmountCents,1500);
+});
+
+test('a referência de sandbox fica no pedido preparado uma vez, com autorização e auditoria', async t => {
+  const event = await insertEvent(organizationId);
+  const { lot, category } = await catalog(event);
+  const row = await reservation(event, lot, category, { status: 'CONFIRMED', priceCents: 1200, identityHash: digest(), emailHash: digest() });
+  const paid = await checkout(row, 'PAID');
+  const providerCheckoutId = 'checkout_' + digest();
+  await prisma.eventRegistrationCheckout.update({ where: { id: paid.id }, data: { providerCheckoutId } });
+  const request = await prisma.registrationRefundRequest.create({ data: {
+    organizationId, eventId: event.id, reservationId: row.id, reason, status: 'APPROVED',
+  } });
+  const resolve = (actor = people.owner.id) => refunds.resolveSandboxPayment(actor, event.id, request.id);
+  const orgKey = 'ASAAS_REFUND_SANDBOX_ORGANIZATION_ID';
+  const tokenKey = 'ASAAS_REFUND_SANDBOX_TOKEN';
+  const prior = [process.env[orgKey], process.env[tokenKey]];
+  t.after(() => [orgKey, tokenKey].forEach((key, i) => {
+    if (prior[i] === undefined) delete process.env[key]; else process.env[key] = prior[i];
+  }));
+  process.env[orgKey] = 'outra-organizacao';
+  process.env[tokenKey] = 'fixture';
+  const paymentId = 'pay_' + digest();
+  const transport = t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(url.origin, 'https://api-sandbox.asaas.com');
+    assert.equal(url.searchParams.get('checkoutSession'), providerCheckoutId);
+    return Response.json({ totalCount: 1, hasMore: false, data: [{ id: paymentId, checkoutSession: providerCheckoutId }] });
+  });
+  await rejects(resolve(), 409);
+  await refunds.prepare(people.owner.id, event.id, request.id, { amountCents: 900 });
+  await rejects(resolve(people.operator.id), 404);
+  await rejects(resolve(), 503);
+  assert.equal(transport.mock.callCount(), 0);
+  process.env[orgKey] = organizationId;
+  process.env[tokenKey] = '   ';
+  await rejects(resolve(), 503);
+  assert.equal(transport.mock.callCount(), 0);
+  process.env[tokenKey] = 'fixture';
+  transport.mock.mockImplementationOnce(async () => new Response('detalhe reservado', { status: 503 }));
+  await assert.rejects(resolve(), error => {
+    assert.equal(error.getStatus(), 503);
+    assert.equal(error.cause, 'HTTP_503');
+    assert.doesNotMatch(JSON.stringify(error.getResponse()), /HTTP_503|detalhe reservado/u);
+    return true;
+  });
+  const member = await prisma.organizationMembership.findFirstOrThrow({where:{organizationId,userId:people.owner.id}});
+  transport.mock.mockImplementationOnce(async url => {
+    await prisma.organizationMembership.update({where:{id:member.id},data:{role:'VIEWER'}});
+    return Response.json({totalCount:1, hasMore:false, data:[{id:paymentId,checkoutSession:providerCheckoutId}]});
+  });
+  try {
+    await rejects(resolve(),409);
+    assert.equal((await prisma.registrationRefundRequest.findUniqueOrThrow({where:{id:request.id}})).sandboxPaymentId,null);
+  } finally {
+    await prisma.organizationMembership.update({where:{id:member.id},data:{role:'OWNER'}});
+  }
+  const results = await Promise.all([resolve(), resolve()]);
+  assert.deepEqual(results[0], { id: request.id, processingStatus: 'SANDBOX_PAYMENT_IDENTIFIED', moneyReturned: false });
+  assert.deepEqual(results[0], results[1]);
+  const count = transport.mock.callCount();
+  assert.deepEqual(await resolve(), results[0]);
+  assert.equal(transport.mock.callCount(), count);
+  assert.equal((await prisma.registrationRefundRequest.findUniqueOrThrow({where:{id:request.id}})).sandboxPaymentId, paymentId);
+  assert.equal(await prisma.auditLog.count({where:{entityId:request.id,action:'refund.sandbox_payment_identified'}}),1);
+  assert.equal((await refunds.prepare(people.owner.id,event.id,request.id,{amountCents:900})).processingStatus,'SANDBOX_PAYMENT_IDENTIFIED');
+});
+
+test('estorno simulado integral e parcial concilia uma vez por pedido em evento suspenso', async t => {
+  const event = await insertEvent(organizationId);
+  const { lot, category } = await catalog(event);
+  const key = 'EVOLVIA_REFUND_SIMULATION_ORGANIZATION_ID';
+  const sandbox = 'ASAAS_REFUND_SANDBOX_ORGANIZATION_ID';
+  const token = 'ASAAS_REFUND_SANDBOX_TOKEN';
+  const previous = [key, sandbox, token].map(name => [name, process.env[name]]);
+  t.after(() => {
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  });
+  process.env[sandbox] = organizationId;
+  process.env[token] = 'simulado';
+  for (const amountCents of [1200, 750]) {
+    const row = await reservation(event, lot, category, { status: 'CONFIRMED', priceCents: 1200, identityHash: digest(), emailHash: digest() });
+    const paid = await checkout(row, 'PAID');
+    const request = await prisma.registrationRefundRequest.create({ data: {
+      organizationId, eventId: event.id, reservationId: row.id, status: 'APPROVED', reason,
+    } });
+    const reconciledAt = new Date('2026-11-19T19:15:00Z');
+    const command = (action, actor = people.owner.id, now = reconciledAt) => refunds.mockRefund(actor,event.id,request.id,action,now);
+    delete process.env[key];
+    await rejects(command('ISSUE'),404);
+    process.env[key] = organizationId;
+    await rejects(command('ISSUE'),409);
+    await refunds.prepare(people.owner.id,event.id,request.id,{amountCents});
+    await rejects(command('ISSUE'),409);
+    const paymentId = 'pay_' + digest();
+    await prisma.registrationRefundRequest.update({where:{id:request.id},data:{sandboxPaymentId:paymentId}});
+    await prisma.event.update({where:{id:event.id},data:{status:'SUSPENDED'}});
+    await rejects(command('ISSUE',people.operator.id),404);
+    await rejects(command('ISSUE',people.outsider.id),404);
+    await rejects(command('RECONCILE'),409);
+    process.env[sandbox] = otherOrganizationId;
+    await rejects(command('ISSUE'),404);
+    process.env[sandbox] = organizationId;
+    assert.equal(await prisma.mockRefundReceipt.count({where:{requestId:request.id}}),0);
+    const sends = await Promise.all(Array.from({length:8},()=>command('ISSUE')));
+    assert.deepEqual(sends[0],{id:request.id, amountCents, simulated:true, moneyReturned:false, mockRefundStatus:'ISSUED'});
+    assert.ok(sends.every(x=>x.mockRefundStatus==='ISSUED'));
+    await prisma.mockRefundReceipt.update({where:{requestId:request.id},data:{amountCents:1}});
+    await rejects(command('RECONCILE'),409);
+    assert.equal((await prisma.mockRefundReceipt.findUniqueOrThrow({where:{requestId:request.id}})).reconciledAt,null);
+    await prisma.mockRefundReceipt.update({where:{requestId:request.id},data:{amountCents}});
+    process.env[token] = ' ';
+    await rejects(command('RECONCILE'),404);
+    assert.equal((await prisma.mockRefundReceipt.findUniqueOrThrow({where:{requestId:request.id}})).reconciledAt,null);
+    process.env[token] = 'simulado';
+    const confirmations = await Promise.all(Array.from({length:8},()=>command('RECONCILE')));
+    assert.ok(confirmations.every(x=>x.moneyReturned===false && x.mockRefundStatus==='RECONCILED'));
+    assert.deepEqual(await command('ISSUE'),confirmations[0]);
+    await command('RECONCILE', people.owner.id, new Date('2026-11-20T19:15:00Z'));
+    const stored = await prisma.mockRefundReceipt.findUniqueOrThrow({where:{requestId:request.id}});
+    assert.equal(stored.reconciledAt.toISOString(), reconciledAt.toISOString());
+    for(const action of ['refund.mock_issued','refund.mock_reconciled']) {
+      assert.equal(await prisma.auditLog.count({where:{entityId:request.id,action}}),1);
+    }
+    assert.equal((await refunds.listRequests(people.owner.id,event.id)).items.find(x=>x.id===request.id).mockRefundStatus,'RECONCILED');
+    assert.equal((await prisma.eventRegistrationCheckout.findUniqueOrThrow({where:{id:paid.id}})).status,'PAID');
+  }
+});
+
+test('capacidade de simulação da página exige OWNER ativo e ambas as configurações da organização', async t => {
+  const event = await insertEvent(organizationId);
+  const other = await insertEvent(otherOrganizationId);
+  const simulation = 'EVOLVIA_REFUND_SIMULATION_ORGANIZATION_ID';
+  const sandbox = 'ASAAS_REFUND_SANDBOX_ORGANIZATION_ID';
+  const token = 'ASAAS_REFUND_SANDBOX_TOKEN';
+  const execution = 'ASAAS_REFUND_SANDBOX_EXECUTION_ORGANIZATION_ID';
+  const saved = [simulation, sandbox, token, execution].map(key => [key, process.env[key]]);
+  t.after(() => {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  });
+  process.env[simulation] = organizationId;
+  process.env[sandbox] = organizationId;
+  process.env[token] = 'token-sintetico';
+  const list = () => refunds.listRequests(people.owner.id, event.id, { status: 'APPROVED' });
+  delete process.env[execution];
+  assert.deepEqual(await list(), { items: [], nextCursor: null, canSimulateRefund: true, canProcessSandboxRefund: false });
+  process.env[execution] = organizationId;
+  assert.equal((await list()).canProcessSandboxRefund, true);
+  process.env[execution] = otherOrganizationId;
+  assert.equal((await list()).canProcessSandboxRefund, false);
+  process.env[execution] = organizationId;
+  assert.equal((await refunds.listRequests(people.outsider.id, other.id)).canProcessSandboxRefund, false);
+  assert.equal((await refunds.listRequests(people.outsider.id, other.id)).canSimulateRefund, false);
+  await rejects(refunds.listRequests(people.outsider.id, event.id), 404);
+  for (const role of ['ADMIN','MANAGER','OWNER']) {
+    const member = await user('cap-' + role);
+    await prisma.organizationMembership.create({data:{organizationId,userId:member.id,role,status:role==='OWNER'?'SUSPENDED':'ACTIVE'}});
+    if (role === 'OWNER') await rejects(refunds.listRequests(member.id, event.id),404);
+    else {
+      const page = await refunds.listRequests(member.id,event.id);
+      assert.equal(page.canSimulateRefund, false);
+      assert.equal(page.canProcessSandboxRefund, false);
+    }
+  }
+  for (const key of [simulation,sandbox,token]) {
+    const original=process.env[key];
+    process.env[key]=key===token?'   ':otherOrganizationId;
+    assert.equal((await list()).canSimulateRefund,false);
+    delete process.env[key];
+    assert.equal((await list()).canSimulateRefund,false);
+    process.env[key]=original;
+  }
+});
+
+test('cancelar uma inscrição paga preserva a preparação do reembolso aprovado', async () => {
+  const event = await insertEvent(organizationId);
+  const { lot, category } = await catalog(event);
+  const row = await reservation(event, lot, category, {
+    status: 'CONFIRMED', priceCents: 1200, identityHash: digest(), emailHash: digest(),
+  });
+  const paid = await checkout(row, 'PAID');
+  const request = await prisma.registrationRefundRequest.create({ data: {
+    organizationId, eventId: event.id, reservationId: row.id, reason, status: 'APPROVED',
+  } });
+  await prisma.eventRegistrationReservation.update({ where: { id: row.id }, data: { status: 'CANCELLED' } });
+  const prepare = () => refunds.prepare(people.owner.id, event.id, request.id, { amountCents: 1200 });
+  await prisma.eventRegistrationCheckout.update({ where: { id: paid.id }, data: { paidAt: null } });
+  await rejects(prepare(), 409);
+  await prisma.eventRegistrationCheckout.update({ where: { id: paid.id }, data: { paidAt: paid.paidAt } });
+  const first = await prepare();
+  assert.equal(first.moneyReturned, false);
+  assert.deepEqual(await prepare(), first);
+  assert.equal(await prisma.auditLog.count({ where: { entityId: request.id, action: 'refund.prepared' } }), 1);
+  const saved = await prisma.eventRegistrationReservation.findUniqueOrThrow({ where: { id: row.id } });
+  assert.equal(saved.status, 'CANCELLED');
+});
+
+async function verifyRefundRecovery(t, amountCents, refundEvent) {
+  const event = await insertEvent(organizationId);
+  const { lot, category } = await catalog(event);
+  const row = await reservation(event, lot, category, { status: 'CONFIRMED', priceCents: 1200, identityHash: digest(), emailHash: digest() });
+  const checkoutRow = await checkout(row, 'PAID');
+  const checkoutId = 'checkout_' + digest();
+  const paymentId = 'pay_' + digest();
+  await prisma.eventRegistrationCheckout.update({ where: { id: checkoutRow.id }, data: { providerCheckoutId: checkoutId } });
+  const req = await prisma.registrationRefundRequest.create({ data: {
+    organizationId, eventId: event.id, reservationId: row.id, reason, status: 'APPROVED',
+  } });
+  await refunds.prepare(people.owner.id, event.id, req.id, { amountCents });
+  await prisma.registrationRefundRequest.update({ where: { id: req.id }, data: { sandboxPaymentId: paymentId } });
+  const config = { ASAAS_REFUND_SANDBOX_ORGANIZATION_ID: organizationId,
+    ASAAS_REFUND_SANDBOX_EXECUTION_ORGANIZATION_ID: organizationId, ASAAS_REFUND_SANDBOX_WEBHOOK_TOKEN: 'webhook-fixture', ASAAS_REFUND_SANDBOX_TOKEN: 'fixture' };
+  for (const [key, value] of Object.entries(config)) {
+    const prior = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (prior === undefined) delete process.env[key]; else process.env[key] = prior; });
+  }
+  let posts = 0;
+  let history = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url.origin, 'https://api-sandbox.asaas.com');
+    if (init.method === 'GET') {
+      assert.equal(url.pathname, '/v3/payments/' + paymentId);
+      return Response.json({ id: paymentId, checkoutSession: checkoutId, billingType: 'PIX', value: 12,
+        status: 'RECEIVED', refunds: history });
+    }
+    assert.equal(url.pathname, '/v3/payments/' + paymentId + '/refund');
+    posts++;
+    const body = JSON.parse(init.body);
+    assert.deepEqual(body, { value: amountCents / 100, description: 'Evolvia/' + req.id });
+    history = [{ ...body, status: 'PENDING' }];
+    throw new Error('timeout após recebimento');
+  });
+  const run = service => service.processSandboxRefund(people.owner.id, event.id, req.id);
+  await rejects(refunds.processSandboxRefund(people.outsider.id, event.id, req.id), 404);
+  const results = await Promise.all([run(refunds), run(refunds)]);
+  assert.ok(results.every(result => result.processingStatus === 'PROCESSING'));
+  const listed = async () => (await refunds.listRequests(people.owner.id, event.id)).items.find(row => row.id === req.id);
+  assert.equal((await listed()).sandboxProcessingStatus, 'PROCESSING');
+  assert.equal((await listed()).canRetrySandboxRefund, false);
+  assert.equal(posts, 1);
+  const restarted = new RegistrationRefundService(prisma, new AuthorizationService(prisma));
+  const notification = { event: refundEvent, payment: { id: paymentId, status: 'REFUNDED' } };
+  const notify = (header = 'webhook-fixture') => restarted.reconcileSandboxWebhook(header, notification);
+  const { NestFactory } = await import('@nestjs/core');
+  const { Module } = await import('@nestjs/common');
+  const { RegistrationRefundPublicController } = await import('../dist/registration-refund.controller.js');
+  const { request: httpRequest } = await import('node:http');
+  class WebhookTestModule {}
+  Module({ controllers: [RegistrationRefundPublicController], providers: [
+    { provide: RegistrationRefundService, useValue: restarted },
+  ] })(WebhookTestModule);
+  const app = await NestFactory.create(WebhookTestModule, { logger: false });
+  await app.listen(0, '127.0.0.1');
+  t.after(() => app.close());
+  const webhookUrl = new URL('/public/integrations/asaas/sandbox/refunds/webhook', await app.getUrl());
+  const postWebhook = header => new Promise((resolve, reject) => {
+    const call = httpRequest(webhookUrl, { method: 'POST', headers: {
+      'content-type': 'application/json', 'asaas-access-token': header,
+    } }, response => {
+      response.resume();
+      response.on('end', () => resolve(response.statusCode));
+    });
+    call.on('error', reject);
+    call.end(JSON.stringify(notification));
+  });
+  assert.equal(await postWebhook('invalid'), 401);
+  await notify();
+  const localStatus = async () => (await prisma.$queryRaw`SELECT status FROM "SandboxRefundOperation" WHERE "requestId" = ${req.id}`)[0].status;
+  assert.equal(await localStatus(), 'PROCESSING');
+  history[0].status = 'DONE';
+  process.env.ASAAS_REFUND_SANDBOX_ORGANIZATION_ID = 'org-other';
+  process.env.ASAAS_REFUND_SANDBOX_EXECUTION_ORGANIZATION_ID = 'org-other';
+  await notify();
+  assert.equal(await localStatus(), 'PROCESSING');
+  process.env.ASAAS_REFUND_SANDBOX_ORGANIZATION_ID = organizationId;
+  process.env.ASAAS_REFUND_SANDBOX_EXECUTION_ORGANIZATION_ID = organizationId;
+  assert.deepEqual(await Promise.all([postWebhook('webhook-fixture'), postWebhook('webhook-fixture')]), [200, 200]);
+  assert.equal(await localStatus(), 'RECONCILED');
+  assert.equal((await listed()).sandboxProcessingStatus, 'RECONCILED');
+  assert.equal((await listed()).canRetrySandboxRefund, false);
+  notification.event = 'PAYMENT_REFUND_IN_PROGRESS';
+  history[0].status = 'PENDING';
+  assert.equal(await postWebhook('webhook-fixture'), 200);
+  assert.equal(await localStatus(), 'RECONCILED');
+  for (let i = 0; i < 2; i++) {
+    const result = await run(restarted);
+    assert.equal(result.processingStatus, 'RECONCILED');
+    assert.equal(result.sandboxRefundConfirmed, true);
+    assert.equal(result.moneyReturned, false);
+  }
+  assert.equal(posts, 1);
+  const [record] = await prisma.$queryRaw`SELECT * FROM "SandboxRefundOperation" WHERE "requestId" = ${req.id}`;
+  assert.equal(record.amountCents, amountCents);
+  assert.equal(record.attempts, 1);
+  assert.ok(record.reconciledAt);
+  const { verifySandboxRefund } = await import('../scripts/verify-sandbox-refund.mjs');
+  await assert.rejects(verifySandboxRefund(prisma, event.id, req.id), /pendente/);
+  await assert.rejects(verifySandboxRefund(prisma, 'outro-evento', req.id), /indisponível/);
+  history[0].status = 'DONE';
+  const proof = await verifySandboxRefund(prisma, event.id, req.id);
+  assert.match(proof.evidenceHash, /^[a-f0-9]{64}$/);
+  assert.deepEqual(proof, { environment: 'SANDBOX', status: 'RECONCILED', amountCents, evidenceHash: proof.evidenceHash });
+  assert.deepEqual(await verifySandboxRefund(prisma, event.id, req.id), proof);
+  assert.equal(posts, 1);
+  // Rebuild the local projection using the persisted provider history.
+  await prisma.$executeRaw`DELETE FROM "SandboxRefundOperation" WHERE "requestId" = ${req.id}`;
+  for (const invalid of [(amountCents + 0.1) / 100, (amountCents / 100).toFixed(2), (amountCents + 1) / 100, null]) {
+    history[0].value = invalid;
+    await rejects(run(restarted), 409);
+  }
+  history[0].value = amountCents / 100;
+  const recovered = await Promise.all([run(restarted), run(refunds)]);
+  assert.ok(recovered.every(result => result.sandboxRefundConfirmed));
+  assert.equal(posts, 1);
+  const [restored] = await prisma.$queryRaw`SELECT * FROM "SandboxRefundOperation" WHERE "requestId" = ${req.id}`;
+  assert.equal(restored.attempts, 0);
+  assert.ok(restored.reconciledAt);
+}
+
+test('sandbox Pix preserva uma tentativa após timeout, concorrência e reinício', t =>
+  verifyRefundRecovery(t, 750, 'PAYMENT_PARTIALLY_REFUNDED'));
+
+test('estorno integral de Pix concilia uma vez e resiste a webhook atrasado', t =>
+  verifyRefundRecovery(t, 1200, 'PAYMENT_REFUNDED'));
+
+test('uma notificação de Pix concilia dois participantes a partir da mesma consulta', async t => {
+  const event = await insertEvent(organizationId);
+  const { lot, category } = await catalog(event);
+  const scope = { organizationId, eventId: event.id };
+  const order = await prisma.eventRegistrationOrder.create({ data: {
+    ...scope, idempotencyKeyHash: digest(), payloadHash: digest(), subtotalCents: 2000,
+  } });
+  const group = await prisma.eventRegistrationOrderCheckout.create({ data: {
+    ...scope, orderId:order.id, idempotencyKeyHash:digest(), requestHash:digest(),
+    providerCheckoutId: 'checkout_' + digest(), status:'PAID', paidAt:new Date(), expiresAt:new Date(), amountCents:1500,
+  } });
+  const requests = [];
+  for (const position of [0, 1]) {
+    const row = await reservation(event, lot, category, { status:'CONFIRMED', priceCents:1000, identityHash:digest(), emailHash:digest() });
+    await prisma.eventRegistrationOrderEntry.create({ data: {
+      ...scope, orderId:order.id, position, categoryId:category.id, lotId:lot.id,
+      identityHash:row.identityHash, emailHash:row.emailHash, reservationId:row.id, basePriceCents:1000, finalPriceCents:1000,
+    } });
+    requests.push(await prisma.registrationRefundRequest.create({ data: { ...scope, reservationId:row.id, reason, status:'APPROVED' } }));
+  }
+  const paymentId = 'pay_' + digest();
+  const config = { ASAAS_REFUND_SANDBOX_ORGANIZATION_ID: organizationId,
+    ASAAS_REFUND_SANDBOX_EXECUTION_ORGANIZATION_ID: organizationId,
+    ASAAS_REFUND_SANDBOX_WEBHOOK_TOKEN: 'fixture-hook', ASAAS_REFUND_SANDBOX_TOKEN: 'fixture-api' };
+  for (const [key, value] of Object.entries(config)) {
+    const prior = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (prior === undefined) delete process.env[key]; else process.env[key] = prior; });
+  }
+  for (const req of requests) {
+    await refunds.prepare(people.owner.id, event.id, req.id, { amountCents: 750 });
+    await prisma.registrationRefundRequest.update({ where: { id: req.id }, data: { sandboxPaymentId: paymentId } });
+    await prisma.$executeRaw`INSERT INTO "SandboxRefundOperation" ("requestId","organizationId","eventId","paymentId","amountCents")
+      VALUES (${req.id},${organizationId},${event.id},${paymentId},750)`;
+  }
+  let reads = 0;
+  let denied = false;
+  let mismatch = true;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(init.method, 'GET');
+    assert.equal(url.pathname, '/v3/payments/' + paymentId);
+    reads++;
+    return Response.json({ id: paymentId, billingType: 'PIX', checkoutSession: group.providerCheckoutId, value: 15,
+      refunds: requests.map((req, i) => ({ description: 'Evolvia/' + req.id, value: i && mismatch ? 8 : 7.5, status: i ? (denied ? 'CANCELLED' : 'PENDING') : 'DONE' })) });
+  });
+  await rejects(refunds.reconcileSandboxWebhook('fixture-hook', { event: 'PAYMENT_PARTIALLY_REFUNDED', payment: { id: paymentId } }), 409);
+  mismatch = false;
+  assert.equal(reads, 1);
+  const rows = await prisma.$queryRaw`SELECT "requestId", status FROM "SandboxRefundOperation" WHERE "paymentId" = ${paymentId}`;
+  assert.deepEqual(Object.fromEntries(rows.map(row => [row.requestId, row.status])), {
+    [requests[0].id]: 'RECONCILED', [requests[1].id]: 'PROCESSING',
+  });
+  // O Asaas envia PAYMENT_REFUND_DENIED ao cancelar estorno Pix. O evento
+  // autenticado deve consultar o histórico, sem confiar no status do payload.
+  denied = true;
+  const denial = { event: 'PAYMENT_REFUND_DENIED', payment: { id: paymentId, status: 'REFUNDED' } };
+  await refunds.reconcileSandboxWebhook('fixture-hook', denial);
+  assert.equal(reads, 2, 'negação precisa consultar o Asaas antes de atualizar estados');
+  const deniedRows = await prisma.$queryRaw`SELECT "requestId", status FROM "SandboxRefundOperation" WHERE "paymentId" = ${paymentId}`;
+  assert.deepEqual(Object.fromEntries(deniedRows.map(row => [row.requestId, row.status])), {
+    [requests[0].id]: 'RECONCILED', [requests[1].id]: 'FAILED',
+  });
+  await refunds.reconcileSandboxWebhook('fixture-hook', denial);
+  assert.equal(reads, 3);
+  const replay = await prisma.$queryRaw`SELECT "requestId", status FROM "SandboxRefundOperation" WHERE "paymentId" = ${paymentId}`;
+  assert.deepEqual(Object.fromEntries(replay.map(row => [row.requestId, row.status])), {
+    [requests[0].id]: 'RECONCILED', [requests[1].id]: 'FAILED',
+  });
+});
+
+test('sem callback, duas conexões retomam uma confirmação tardia sem reenviar o Pix', async t => {
+  const { id: organizationId } = await prisma.organization.create({ data: {
+    name: 'Recuperação', slug: 'recuperacao-' + digest(), createdById: people.owner.id,
+  } });
+  await prisma.organizationMembership.create({ data: { organizationId, userId: people.owner.id, role: 'OWNER' } });
+  const event = await insertEvent(organizationId);
+  const { lot, category } = await catalog(event);
+  const row = await reservation(event, lot, category, { status: 'CONFIRMED', priceCents: 1200, identityHash: digest(), emailHash: digest() });
+  const checkoutRow = await checkout(row, 'PAID');
+  const checkoutId = 'checkout_' + digest();
+  const paymentId = 'pay_' + digest();
+  await prisma.eventRegistrationCheckout.update({ where: { id: checkoutRow.id }, data: { providerCheckoutId: checkoutId } });
+  const req = await prisma.registrationRefundRequest.create({ data: {
+    organizationId, eventId: event.id, reservationId: row.id, reason, status: 'APPROVED',
+  } });
+  await refunds.prepare(people.owner.id, event.id, req.id, { amountCents: 750 });
+  await prisma.registrationRefundRequest.update({ where: { id: req.id }, data: { sandboxPaymentId: paymentId } });
+  const config = { ASAAS_REFUND_SANDBOX_ORGANIZATION_ID: organizationId,
+    ASAAS_REFUND_SANDBOX_EXECUTION_ORGANIZATION_ID: organizationId, ASAAS_REFUND_SANDBOX_WEBHOOK_TOKEN: 'webhook-fixture', ASAAS_REFUND_SANDBOX_TOKEN: 'fixture' };
+  for (const [key, value] of Object.entries(config)) {
+    const prior = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (prior === undefined) delete process.env[key]; else process.env[key] = prior; });
+  }
+  const independent = new PrismaClient();
+  t.after(() => independent.$disconnect());
+  const replacement = new RegistrationRefundService(independent, new AuthorizationService(independent));
+  let posts = 0;
+  let reads = 0;
+  let confirmed = false;
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    if (init.method === 'POST') {
+      posts++;
+      throw new Error('timeout depois do aceite');
+    }
+    reads++;
+    return Response.json({ id: paymentId, checkoutSession: checkoutId, billingType: 'PIX', value: 12,
+      status: 'RECEIVED', refunds: confirmed ? [{ description: 'Evolvia/' + req.id, value: 7.5, status: 'DONE' }] : [] });
+  });
+  assert.equal((await refunds.processSandboxRefund(people.owner.id, event.id, req.id)).processingStatus, 'PROCESSING');
+  confirmed = true;
+  await Promise.all([refunds.recoverSandboxRefund(), replacement.recoverSandboxRefund()]);
+  await replacement.recoverSandboxRefund();
+  assert.equal(posts, 1);
+  assert.equal(reads, 2);
+  const [stored] = await independent.$queryRaw`SELECT status, attempts FROM "SandboxRefundOperation" WHERE "requestId" = ${req.id}`;
+  assert.deepEqual(stored, { status: 'RECONCILED', attempts: 1 });
+});
+
+test('sandbox Pix permite uma única reiteração explícita após HTTP 400 definitivo, sem duplicar POST concorrente', async t => {
+  const event = await insertEvent(organizationId);
+  const { lot, category } = await catalog(event);
+  const row = await reservation(event, lot, category, {
+    status: 'CONFIRMED', priceCents: 1200, identityHash: digest(), emailHash: digest(),
+  });
+  const checkoutRow = await checkout(row, 'PAID');
+  const checkoutId = 'checkout_' + digest();
+  const paymentId = 'pay_' + digest();
+  await prisma.eventRegistrationCheckout.update({ where: { id: checkoutRow.id }, data: { providerCheckoutId: checkoutId } });
+  const req = await prisma.registrationRefundRequest.create({ data: {
+    organizationId, eventId: event.id, reservationId: row.id, reason, status: 'APPROVED',
+  } });
+  await refunds.prepare(people.owner.id, event.id, req.id, { amountCents: 750 });
+  await prisma.registrationRefundRequest.update({ where: { id: req.id }, data: { sandboxPaymentId: paymentId } });
+  const config = { ASAAS_REFUND_SANDBOX_ORGANIZATION_ID: organizationId,
+    ASAAS_REFUND_SANDBOX_EXECUTION_ORGANIZATION_ID: organizationId, ASAAS_REFUND_SANDBOX_TOKEN: 'fixture' };
+  for (const [key, value] of Object.entries(config)) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
+  let posts = 0;
+  let history = [];
+  let reads = 0;
+  const firstReading = Promise.withResolvers();
+  const bothReading = Promise.withResolvers();
+  const releaseSecond = Promise.withResolvers();
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url.origin, 'https://api-sandbox.asaas.com');
+    if (init.method === 'GET') {
+      const sequence = ++reads;
+      if (sequence === 1) {
+        firstReading.resolve();
+        await bothReading.promise;
+      }
+      if (sequence === 2) {
+        bothReading.resolve();
+        await releaseSecond.promise;
+      }
+      assert.equal(url.pathname, '/v3/payments/' + paymentId);
+      return Response.json({ id: paymentId, checkoutSession: checkoutId,
+        billingType: 'PIX', value: 12, status: 'RECEIVED', refunds: history });
+    }
+    assert.equal(url.pathname, '/v3/payments/' + paymentId + '/refund');
+    posts++;
+    assert.deepEqual(JSON.parse(init.body), { value: 7.5, description: 'Evolvia/' + req.id });
+    if (posts === 1) return new Response('saldo insuficiente - não expor', { status: 400 });
+    return new Response(null, { status: 503 });
+  });
+  const execute = () => refunds.processSandboxRefund(people.owner.id, event.id, req.id);
+  const initial = execute();
+  await firstReading.promise;
+  const duplicate = execute();
+  const first = await initial;
+  releaseSecond.resolve();
+  assert.equal((await duplicate).processingStatus, 'FAILED');
+  assert.equal(posts, 1);
+  assert.equal(first.processingStatus, 'FAILED');
+  assert.equal(first.moneyReturned, false);
+  const failed = await prisma.sandboxRefundOperation.findUniqueOrThrow({ where: { requestId: req.id } });
+  assert.equal(failed.attempts, 1);
+  const listed = async () => (await refunds.listRequests(people.owner.id, event.id)).items.find(row => row.id === req.id);
+  assert.equal((await listed()).sandboxProcessingStatus, 'FAILED');
+  assert.equal((await listed()).canCheckSandboxRetry, true);
+  assert.equal((await listed()).canRetrySandboxRefund, false);
+  const eligibility = () => refunds.sandboxRetryEligibility(people.owner.id, event.id, req.id);
+  await rejects(refunds.sandboxRetryEligibility(people.outsider.id, event.id, req.id), 404);
+  history = [{ description: 'Evolvia/' + req.id, value: 7.5, status: 'CANCELLED' }];
+  assert.deepEqual(await eligibility(), { requestId: req.id, environment: 'SANDBOX', eligible: false });
+  assert.equal((await listed()).canRetrySandboxRefund, false);
+  assert.equal(posts, 1, 'consulta de elegibilidade jamais envia POST');
+  history = [];
+  assert.deepEqual(await eligibility(), { requestId: req.id, environment: 'SANDBOX', eligible: true });
+  assert.equal(posts, 1);
+  // Two owners call simultaneously: only one may claim the second and final POST.
+  const second = await Promise.all([execute(), execute()]);
+  assert.ok(second.every(r => r.processingStatus === 'PROCESSING' && r.moneyReturned === false));
+  assert.equal(posts, 2);
+  assert.equal((await listed()).sandboxProcessingStatus, 'PROCESSING');
+  assert.equal((await listed()).canRetrySandboxRefund, false);
+  assert.equal((await prisma.sandboxRefundOperation.findUniqueOrThrow({ where: { requestId: req.id } })).attempts, 2);
+  await execute();
+  assert.equal(posts, 2);
+  history = [{ description: 'Evolvia/' + req.id, value: 7.5, status: 'DONE' }];
+  const reconciled = await execute();
+  assert.equal(reconciled.processingStatus, 'RECONCILED');
+  const readsAtConfirmation = reads;
+  assert.deepEqual(await execute(), reconciled);
+  assert.equal(reads, readsAtConfirmation);
+  const audits = await prisma.auditLog.findMany({ where: { organizationId, eventId: event.id, entityId: req.id,
+    action: { in: ['refund.sandbox_claimed', 'refund.sandbox_status'] } } });
+  assert.ok(audits.every(log => log.actorUserId === people.owner.id));
+  assert.deepEqual(audits.filter(log => log.action === 'refund.sandbox_claimed').map(log => log.metadata.attempt).sort(), [1, 2]);
+  assert.deepEqual(audits.filter(log => log.action === 'refund.sandbox_status').map(log => log.metadata.status).sort(), ['FAILED', 'RECONCILED']);
+  assert.equal(reconciled.moneyReturned, false);
+  assert.equal(posts, 2);
+});
+
+test('sandbox Pix bloqueia terceira tentativa mesmo com dois erros 400 definitivos', async t => {
+  const event = await insertEvent(organizationId);
+  const { lot, category } = await catalog(event);
+  const row = await reservation(event, lot, category, {
+    status: 'CONFIRMED', priceCents: 1200, identityHash: digest(), emailHash: digest(),
+  });
+  const checkoutRow = await checkout(row, 'PAID');
+  const checkoutId = 'checkout_' + digest();
+  const paymentId = 'pay_' + digest();
+  await prisma.eventRegistrationCheckout.update({ where: { id: checkoutRow.id }, data: { providerCheckoutId: checkoutId } });
+  const req = await prisma.registrationRefundRequest.create({ data: {
+    organizationId, eventId: event.id, reservationId: row.id, reason, status: 'APPROVED',
+  } });
+  await refunds.prepare(people.owner.id, event.id, req.id, { amountCents: 750 });
+  await prisma.registrationRefundRequest.update({ where: { id: req.id }, data: { sandboxPaymentId: paymentId } });
+  const config = { ASAAS_REFUND_SANDBOX_ORGANIZATION_ID: organizationId,
+    ASAAS_REFUND_SANDBOX_EXECUTION_ORGANIZATION_ID: organizationId, ASAAS_REFUND_SANDBOX_TOKEN: 'fixture' };
+  for (const [key, value] of Object.entries(config)) {
+    const previous = process.env[key]; process.env[key] = value;
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
+  let posts = 0;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (init.method === 'GET') {
+      return Response.json({ id: paymentId, checkoutSession: checkoutId,
+        billingType: 'PIX', value: 12, status: 'RECEIVED', refunds: [] });
+    }
+    posts++;
+    return new Response('sem saldo de teste', { status: 400 });
+  });
+  const execute = () => refunds.processSandboxRefund(people.owner.id, event.id, req.id);
+  assert.equal((await execute()).processingStatus, 'FAILED');
+  assert.equal((await execute()).processingStatus, 'FAILED');
+  assert.equal((await execute()).processingStatus, 'FAILED');
+  assert.equal(posts, 2);
+  const op = await prisma.sandboxRefundOperation.findUniqueOrThrow({ where: { requestId: req.id } });
+  assert.equal(op.status, 'FAILED');
+  assert.equal(op.attempts, 2);
+});
+
+test('CLI de conciliação não expõe argumentos ou credenciais em falhas', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const cli = fileURLToPath(new URL('../scripts/verify-sandbox-refund.mjs', import.meta.url));
+  const env = { ...process.env, ASAAS_REFUND_SANDBOX_TOKEN: 'sensitive-fixture',
+    ASAAS_REFUND_SANDBOX_ORGANIZATION_ID: 'fixture', ASAAS_REFUND_SANDBOX_EXECUTION_ORGANIZATION_ID: 'fixture',
+    DATABASE_URL: 'postgresql://test:sensitive-fixture@127.0.0.1:1/test?connect_timeout=1' };
+  for (const [args, reason] of [
+    [[], 'Configuração de homologação incompleta.'],
+    [['event-fixture', 'private-request'], 'Consulta ao banco de homologação indisponível.'],
+  ]) {
+    const result = spawnSync(process.execPath, [cli, ...args], { env, encoding: 'utf8', timeout: 10000 });
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr.trim(), reason);
+  }
 });

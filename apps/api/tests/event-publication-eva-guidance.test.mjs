@@ -130,3 +130,9 @@ test('orientação não inclui identidade, tenant, contato ou papel nominal', ()
   }
   assert.equal(result.nextStep.code, 'VIEW_PUBLISHED_PAGE');
 });
+
+test('EVA explica edição pós-publicação sem sugerir retirada do ar', () => {
+  const result = buildPublicationEvaGuidance({ status: 'PUBLISHED', checklist: completeChecklist,
+    permissions: { ...ownerPermissions, canSubmitForHomologation: false } });
+  assert.match(result.editExplanation, /sem retirar o evento do ar/u);
+});

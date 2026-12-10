@@ -5,5 +5,5 @@ import ScientificEventCentral from '../../../../../components/scientific-event-c
 
 export default function TrabalhosCientificosPage() {
   const params = useParams<{ id: string }>();
-  return <ScientificEventCentral eventId={params.id} flow="works" />;
+  return <ScientificEventCentral key={params.id} eventId={params.id} flow="works" />;
 }

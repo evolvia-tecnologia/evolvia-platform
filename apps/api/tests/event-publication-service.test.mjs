@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { UpdateEventPublicationDto } from '../dist/event-publication/event-publication.dto.js';
 import { EventPublicationService } from '../dist/event-publication/event-publication.service.js';
 
 const event = {
@@ -23,6 +24,7 @@ function makePrisma(overrides = {}) {
     },
     $transaction: async (callback) => callback({
       auditLog: { create: async () => ({}) },
+      event: { updateMany: async () => ({ count: 1 }) },
       ...(overrides.tx ?? {}),
     }),
   };
@@ -43,6 +45,7 @@ function makePublication(overrides = {}) {
     seoDescription: null,
     socialImageAssetId: null,
     accessibilitySummary: null,
+    catalogListed: true,
     themeConfig: null,
     revision: 1,
     createdAt: new Date('2026-08-11T00:00:00.000Z'),
@@ -282,6 +285,27 @@ test('leitura de seções usa o mesmo organizationId + eventId + publicationId d
   assert.equal('publicationId' in payload.sections[0], false);
 });
 
+test('salvar divulgação sem a marca mantém o evento na vitrine', async () => {
+  let received = null;
+  const authorization = { requireMembership: async () => ({ role: 'OWNER' }) };
+  const repository = makeRepository({
+    create: async (_tx, _organizationId, _eventId, editable) => {
+      received = editable;
+      return makePublication({ catalogListed: editable.catalogListed });
+    },
+  });
+  const dto = new UpdateEventPublicationDto();
+  dto.revision = 0;
+  dto.shortDescription = 'Página pública';
+  assert.equal(Object.prototype.hasOwnProperty.call(dto, 'catalogListed'), true);
+  assert.equal(dto.catalogListed, undefined);
+  await new EventPublicationService(makePrisma(), authorization, repository).updateAdmin('user_1', event.id, dto);
+  assert.equal(received.catalogListed, true);
+  dto.catalogListed = false;
+  await new EventPublicationService(makePrisma(), authorization, repository).updateAdmin('user_1', event.id, dto);
+  assert.equal(received.catalogListed, false);
+});
+
 test('themeConfig aceita somente presets e tokens controlados', async () => {
   let receivedEditable = null;
   const authorization = {
@@ -360,16 +384,38 @@ test('themeConfig rejeita valores fora dos presets controlados', async () => {
   );
 });
 
-test('evento PUBLISHED fica congelado para edição mas mantém preparação de preview para OWNER', async () => {
-  const authorization = {
-    requireMembership: async () => ({ role: 'OWNER' }),
-  };
-  const prisma = makePrisma({ event: { findUnique: async () => ({ ...event, status: 'PUBLISHED' }) } });
-  const service = new EventPublicationService(prisma, authorization, makeRepository());
-
-  const payload = await service.getAdmin('user_1', event.id);
-
-  assert.equal(payload.permissions.canEdit, false);
-  assert.equal(payload.permissions.canEditSections, false);
-  assert.equal(payload.permissions.canPreparePreview, true);
-});
+for (const status of ['PUBLISHED', 'SUSPENDED', 'FINISHED', 'CANCELLED']) {
+  test(`OWNER altera e relê apresentação completa em ${status}, sem mudar estado`, async () => {
+    let current = makePublication({ fullDescription: 'Versão anterior' });
+    let audit;
+    const prisma = makePrisma({
+      event: { findUnique: async () => ({ ...event, status }) },
+      tx: { auditLog: { create: async ({ data }) => { audit = data; return {}; } } },
+    });
+    const repository = makeRepository({
+      lockEventScope: async () => ({ status }),
+      findByScope: async () => current,
+      updateIfRevision: async (_tx, previous, revision, editable) => {
+        assert.equal(previous.revision, revision);
+        current = { ...previous, ...editable, revision: revision + 1 };
+        return current;
+      },
+    });
+    const service = new EventPublicationService(prisma,
+      { requireMembership: async () => ({ role: 'OWNER' }) }, repository);
+    const before = await service.getAdmin('user_1', event.id);
+    assert.equal(before.permissions.canEdit, true);
+    assert.equal(before.permissions.canEditSections, true);
+    assert.equal(before.permissions.canPreparePreview, status !== 'CANCELLED');
+    const saved = await service.updateAdmin('user_1', event.id, { revision: 1, fullDescription: '## Atualização após publicação' });
+    assert.equal(saved.event.status, status);
+    assert.equal(saved.publication.revision, 2);
+    const reopened = await service.getAdmin('user_1', event.id);
+    assert.equal(reopened.publication.fullDescription, '## Atualização após publicação');
+    assert.equal(audit.action, 'event.publication.updated');
+    assert.equal(audit.eventId, event.id);
+    assert.equal(audit.organizationId, event.organizationId);
+    assert.deepEqual(audit.metadata.changedFields, ['fullDescription']);
+    await assert.rejects(() => service.updateAdmin('user_1', event.id, { revision: 1, fullDescription: 'Obsoleto' }), /outra sessão/);
+  });
+}

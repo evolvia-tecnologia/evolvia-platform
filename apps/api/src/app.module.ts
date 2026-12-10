@@ -2,8 +2,14 @@ import { ScientificReviewDistributionController } from './scientific-review-dist
 import { ScientificReviewDistributionService } from './scientific-review-distribution.service';
 import { EventCommunicationAudienceController } from './event-communication-audience.controller';
 import { EventCommunicationAudienceService } from './event-communication-audience.service';
+import { EventAuthorCommunicationConsentController } from './event-author-communication-consent.controller';
+import { EventAuthorCommunicationConsentService } from './event-author-communication-consent.service';
 import { EventCommunicationController } from './event-communication.controller';
 import { EventCommunicationService } from './event-communication.service';
+import { EventCommunicationReceiptController } from './event-communication-receipt.controller';
+import { EventCommunicationDispatchService } from './event-communication-dispatch.service';
+import { EventCommunicationBatchService } from './event-communication-batch.service';
+import { EventCommunicationBatchController } from './event-communication-batch.controller';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { JWT_SIGN_OPTIONS, jwtSecret } from './access-shield';
@@ -29,6 +35,11 @@ import { ExhibitorIdentityController } from './exhibitor-identity.controller';
 import { ExhibitorIdentityService } from './exhibitor-identity.service';
 import { ExhibitorService } from './exhibitor.service';
 import { EventDeskService } from './event-desk.service';
+import { PlatformMasterController } from './platform-master.controller';
+import { PlatformMasterGuard, PlatformSessionGuard } from './platform-master.guard';
+import { PlatformMasterRepository } from './platform-master.repository';
+import { PlatformMasterService } from './platform-master.service';
+import { PlatformWebAuthnService } from './platform-webauthn';
 import { OperatorCapabilityController } from './operator-capability.controller';
 import { OperatorCapabilityGuard } from './operator-capability.guard';
 import { OperatorCapabilityRepository } from './operator-capability.repository';
@@ -105,6 +116,7 @@ import { ActivityWaitlistService } from './activity-waitlist.service';
 import { ParticipantAreaService } from './participant-area.service';
 import { ScientificAuthorController } from './scientific-author.controller';
 import { ScientificAuthorService } from './scientific-author.service';
+import { ScientificAuthorNoticeMailService } from './scientific-author-notice-mail.service';
 import { ScientificEventCentralController } from './scientific-event-central.controller';
 import { ScientificEventCentralService } from './scientific-event-central.service';
 import { ScientificGuestsController, ScientificInvitationController } from './scientific-guests.controller';
@@ -117,6 +129,8 @@ import { ScientificReviewsController } from './scientific-reviews.controller';
 import { ScientificReviewerController, ScientificReviewerOrganizerController } from './scientific-reviewer.controller';
 import { ScientificReviewerService } from './scientific-reviewer.service';
 import { ScientificReviewsService } from './scientific-reviews.service';
+import { ScientificFileBatchController } from './scientific-file-batch.controller';
+import { ScientificFileBatchService } from './scientific-file-batch.service';
 import { LocalScientificFileStorage, ScientificFileStorage } from './scientific-file.storage';
 import { ScientificStructureController } from './scientific-structure.controller';
 import { ScientificStructureService } from './scientific-structure.service';
@@ -129,6 +143,8 @@ import { CertificateRoleService } from './certificate-role.service';
 import { PresenceCertificateController } from './presence-certificate.controller';
 import { PresenceCertificatePublicController } from './presence-certificate-public.controller';
 import { PresenceCertificateService } from './presence-certificate.service';
+import { ActivityTransmissionController } from './activity-transmission.controller';
+import { ActivityTransmissionService } from './activity-transmission.service';
 import { TransmissionController } from './transmission.controller';
 import { TransmissionService } from './transmission.service';
 
@@ -177,13 +193,17 @@ import { TransmissionService } from './transmission.service';
     ActivityEnrollmentLimitController,
     ActivityPreferenceController,
     EventDeskController,
+    PlatformMasterController,
     OperatorCapabilityController,
     CredentialPrintConfirmationController,
     ExhibitorController,
     ExhibitorCompanyController,
     ExhibitorIdentityController,
     EventCommunicationAudienceController,
+    EventAuthorCommunicationConsentController,
     EventCommunicationController,
+    EventCommunicationBatchController,
+    EventCommunicationReceiptController,
     EventEvaluationOrganizerController,
     EventEvaluationParticipantController,
     ShowOperationsController,
@@ -196,12 +216,14 @@ import { TransmissionService } from './transmission.service';
     ScientificProgramController,
     ScientificProgramPublicController,
     ScientificSubmissionsController,
+    ScientificFileBatchController,
     ScientificStationPublicController,
     ScientificStationOrganizerController,
     ScientificReviewsController,
     ScientificReviewerController,
     ScientificReviewerOrganizerController,
     TransmissionController,
+    ActivityTransmissionController,
     PresenceCertificateController,
     PresenceCertificatePublicController,
     CertificateRoleController,
@@ -253,6 +275,11 @@ import { TransmissionService } from './transmission.service';
     ActivityEnrollmentLimitService,
     ActivityPreferenceService,
     EventDeskService,
+    PlatformMasterRepository,
+    PlatformMasterService,
+    PlatformWebAuthnService,
+    PlatformSessionGuard,
+    PlatformMasterGuard,
     OperatorCapabilityRepository,
     OperatorCapabilityGuard,
     OperatorCapabilityService,
@@ -265,22 +292,28 @@ import { TransmissionService } from './transmission.service';
       inject: [PrismaService],
     },
     EventCommunicationAudienceService,
+    EventAuthorCommunicationConsentService,
     EventCommunicationService,
+    EventCommunicationBatchService,
+    EventCommunicationDispatchService,
     EventEvaluationService,
     ShowOperationsService,
     TurnstileService,
     ScientificAuthorService,
+    ScientificAuthorNoticeMailService,
     ScientificEventCentralService,
     ScientificStructureService,
     ScientificGuestsService,
     ScientificProgramService,
     ScientificProgramPublicService,
     ScientificSubmissionsService,
+    ScientificFileBatchService,
     ScientificStationService,
     ScientificReviewsService,
     ScientificReviewerService,
     { provide: ScientificFileStorage, useClass: LocalScientificFileStorage },
     TransmissionService,
+    ActivityTransmissionService,
     PresenceCertificateService,
     CertificateRoleService,
   ],

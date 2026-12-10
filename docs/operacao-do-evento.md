@@ -208,6 +208,14 @@ arquivos separados. Cabe uma segunda versão e o slide depois da aprovação.
 Todo arquivo novo segue a leitura passiva de PDF: o servidor grava e devolve
 os bytes, não executa o arquivo.
 
+Nesta entrega, a organização baixa até 40 PDFs da versão atual dos trabalhos
+enviados ou aceitos daquele evento, no arquivo trabalhos.zip. O índice
+indice.csv traz o nome do arquivo e o título. Não há nome de autor nem
+e-mail. A auditoria registra só as quantidades. O pacote para em 32 MB.
+Quando corta por quantidade ou tamanho, o download seguinte continua depois
+do último arquivo incluído. Um PDF maior que 32 MB fica de fora e não
+segura os próximos.
+
 A configuração que ainda faltava fica no processo de submissão, sem um segundo
 modelo. Cada forma de apresentação liga submissão e avaliação em separado. O
 autor sugere a forma só quando a organização pede. Os campos opcionais são
@@ -300,6 +308,12 @@ comentário nem página externa incorporada.
 Se esse link único do evento já estiver em `develop`, o Orquestrador não cria
 outro modelo. A continuação, no mesmo formato, é um link por atividade, também
 só para inscrição confirmada.
+
+Nesta entrega, a tela de transmissão do evento ganha o bloco “Um link para
+cada atividade”. O inscrito confirmado vê o botão “Entrar na transmissão”
+somente na atividade em que apresenta ou reservou vaga. A página pública
+continua sem o endereço. A auditoria guarda a atividade e a forma do link,
+sem o endereço.
 
 ### 16. Credenciamento que ainda falta
 
