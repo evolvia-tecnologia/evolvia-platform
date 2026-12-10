@@ -1,5 +1,5 @@
 import { ConflictException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import type { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 
 import { FiscalInvoicePolicyError, prepareFiscalInvoiceDraft, type FiscalSetup } from './nfse-draft-policy';
 
@@ -54,29 +54,50 @@ function sandboxPreparation(db: FiscalDatabase, userId: string, eventId: string,
 
 /** Internal transaction primitive shared by preparation and emission. */
 export async function lockEligibleFiscalDraft(tx: Prisma.TransactionClient, userId: string, eventId: string, receiptId: string) {
-    const [row] = await tx.$queryRaw<PreparationRow[]>`
-      SELECT r."organizationId", r."reservationId", r."amountCents", d."issuerId", d."recipientId", d."serviceCode",
-        d."municipalityIbgeCode", d."idempotencyKey", d."sandboxProvider", d."sandboxPreparedAt"
+  const selectCols = `r."organizationId", r."reservationId", r."amountCents", d."issuerId", d."recipientId", d."serviceCode",
+        d."municipalityIbgeCode", d."idempotencyKey", d."sandboxProvider", d."sandboxPreparedAt"`;
+  const individual = await tx.$queryRaw<PreparationRow[]>`
+      SELECT ${Prisma.raw(selectCols)}
       FROM "FiscalReceiptDraft" d
       JOIN "EventRegistrationPaymentReceipt" r ON r.id = d."receiptId" AND r."organizationId" = d."issuerId"
       JOIN "Event" e ON e.id = r."eventId" AND e."organizationId" = r."organizationId"
       JOIN "Organization" o ON o.id = r."organizationId"
       JOIN "OrganizationMembership" m ON m."organizationId" = r."organizationId"
-      JOIN "EventRegistrationCheckout" c ON c.id = r."checkoutId" AND c."reservationId" = r."reservationId"
       JOIN "EventRegistrationReservation" s ON s.id = r."reservationId"
-      WHERE r.id = ${receiptId} AND r."eventId" = ${eventId} AND m."userId" = ${userId}
-        AND o.status = 'ACTIVE' AND m.status = 'ACTIVE' AND m.role = 'OWNER' AND c.status = 'PAID' AND c."paidAt" IS NOT NULL
+      JOIN "EventRegistrationCheckout" c ON c.id = r."checkoutId" AND c."reservationId" = r."reservationId"
         AND c."organizationId" = r."organizationId" AND c."eventId" = r."eventId"
+        AND c."amountCents" = r."amountCents"
+      WHERE r.id = ${receiptId} AND r."eventId" = ${eventId} AND m."userId" = ${userId}
+        AND o.status = 'ACTIVE' AND m.status = 'ACTIVE' AND m.role = 'OWNER'
         AND s."organizationId" = r."organizationId" AND s."eventId" = r."eventId"
-        AND c."amountCents" = r."amountCents" AND s.status = 'CONFIRMED'
+        AND s.status = 'CONFIRMED' AND c.status = 'PAID' AND c."paidAt" IS NOT NULL
       FOR UPDATE OF d FOR SHARE OF r, e, o, m, c, s`;
-    if (!row) throw new NotFoundException('Prévia fiscal indisponível.');
-    try {
-      const current = prepareFiscalInvoiceDraft({ ...row, receiptId, eventId, currency: 'BRL', paymentStatus: 'CONFIRMED' });
-      if (current.idempotencyKey !== row.idempotencyKey) throw new ConflictException('Os dados do recibo divergiram da prévia fiscal.');
-    } catch (error) {
-      if (error instanceof FiscalInvoicePolicyError) throw new ConflictException('O recibo perdeu a elegibilidade fiscal.');
-      throw error;
-    }
+  const rows = individual.length ? individual : await tx.$queryRaw<PreparationRow[]>`
+      SELECT ${Prisma.raw(selectCols)}
+      FROM "FiscalReceiptDraft" d
+      JOIN "EventRegistrationPaymentReceipt" r ON r.id = d."receiptId" AND r."organizationId" = d."issuerId"
+      JOIN "Event" e ON e.id = r."eventId" AND e."organizationId" = r."organizationId"
+      JOIN "Organization" o ON o.id = r."organizationId"
+      JOIN "OrganizationMembership" m ON m."organizationId" = r."organizationId"
+      JOIN "EventRegistrationReservation" s ON s.id = r."reservationId"
+      JOIN "EventRegistrationOrderCheckout" oc ON oc.id = r."orderCheckoutId"
+        AND oc."organizationId" = r."organizationId" AND oc."eventId" = r."eventId"
+      JOIN "EventRegistrationOrderEntry" oe ON oe."orderId" = oc."orderId"
+        AND oe."reservationId" = r."reservationId"
+        AND oe."organizationId" = r."organizationId" AND oe."eventId" = r."eventId"
+      WHERE r.id = ${receiptId} AND r."eventId" = ${eventId} AND m."userId" = ${userId}
+        AND o.status = 'ACTIVE' AND m.status = 'ACTIVE' AND m.role = 'OWNER'
+        AND s."organizationId" = r."organizationId" AND s."eventId" = r."eventId"
+        AND s.status = 'CONFIRMED' AND oc.status = 'PAID' AND oc."paidAt" IS NOT NULL
+      FOR UPDATE OF d FOR SHARE OF r, e, o, m, oc, s`;
+  const row = rows[0];
+  if (!row) throw new NotFoundException('Prévia fiscal indisponível.');
+  try {
+    const current = prepareFiscalInvoiceDraft({ ...row, receiptId, eventId, currency: 'BRL', paymentStatus: 'CONFIRMED' });
+    if (current.idempotencyKey !== row.idempotencyKey) throw new ConflictException('Os dados do recibo divergiram da prévia fiscal.');
+  } catch (error) {
+    if (error instanceof FiscalInvoicePolicyError) throw new ConflictException('O recibo perdeu a elegibilidade fiscal.');
+    throw error;
+  }
   return row;
 }
