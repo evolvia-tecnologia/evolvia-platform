@@ -193,11 +193,25 @@
   overflow-wrap: anywhere;
 }
 
+.largeText .lead {
+  font-size:var(--font-size-xl);
+}
+
+.largeText .section h2,
+.largeText .highlight h2,
+.largeText .contact h2 {
+  font-size:var(--font-size-2xl);
+}
+
+.largeText .hero h1 {
+  font-size:var(--font-size-display-md);
+}
+
 .lead {
   max-width: 68ch;
   margin:var(--space-12) 0 0;
   color: var(--color-text-muted);
-  font-size:var(--font-size-md);
+  font-size:var(--font-size-lg);
   line-height:var(--line-height-body);
 }
 
@@ -251,7 +265,7 @@
 .highlight h2,
 .contact h2 {
   margin:0 0 var(--space-12);
-  font-size:var(--font-size-title-responsive);
+  font-size:var(--font-size-xl);
 }
 
 .prose {
