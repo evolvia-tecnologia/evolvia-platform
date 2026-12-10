@@ -62,14 +62,27 @@ export async function lockEligibleFiscalDraft(tx: Prisma.TransactionClient, user
       JOIN "Event" e ON e.id = r."eventId" AND e."organizationId" = r."organizationId"
       JOIN "Organization" o ON o.id = r."organizationId"
       JOIN "OrganizationMembership" m ON m."organizationId" = r."organizationId"
-      JOIN "EventRegistrationCheckout" c ON c.id = r."checkoutId" AND c."reservationId" = r."reservationId"
       JOIN "EventRegistrationReservation" s ON s.id = r."reservationId"
+      LEFT JOIN "EventRegistrationCheckout" c ON c.id = r."checkoutId"
+        AND c."reservationId" = r."reservationId"
+        AND c."organizationId" = r."organizationId"
+        AND c."eventId" = r."eventId"
+        AND c."amountCents" = r."amountCents"
+        AND c.status = 'PAID' AND c."paidAt" IS NOT NULL
+      LEFT JOIN "EventRegistrationOrderCheckout" oc ON oc.id = r."orderCheckoutId"
+        AND oc."organizationId" = r."organizationId"
+        AND oc."eventId" = r."eventId"
+        AND oc.status = 'PAID' AND oc."paidAt" IS NOT NULL
+      LEFT JOIN "EventRegistrationOrderEntry" oe ON oe."orderId" = oc."orderId"
+        AND oe."reservationId" = r."reservationId"
+        AND oe."organizationId" = r."organizationId"
+        AND oe."eventId" = r."eventId"
       WHERE r.id = ${receiptId} AND r."eventId" = ${eventId} AND m."userId" = ${userId}
-        AND o.status = 'ACTIVE' AND m.status = 'ACTIVE' AND m.role = 'OWNER' AND c.status = 'PAID' AND c."paidAt" IS NOT NULL
-        AND c."organizationId" = r."organizationId" AND c."eventId" = r."eventId"
+        AND o.status = 'ACTIVE' AND m.status = 'ACTIVE' AND m.role = 'OWNER'
         AND s."organizationId" = r."organizationId" AND s."eventId" = r."eventId"
-        AND c."amountCents" = r."amountCents" AND s.status = 'CONFIRMED'
-      FOR UPDATE OF d FOR SHARE OF r, e, o, m, c, s`;
+        AND s.status = 'CONFIRMED'
+        AND (c.id IS NOT NULL OR (oc.id IS NOT NULL AND oe.id IS NOT NULL))
+      FOR UPDATE OF d FOR SHARE OF r, e, o, m, s`;
     if (!row) throw new NotFoundException('Prévia fiscal indisponível.');
     try {
       const current = prepareFiscalInvoiceDraft({ ...row, receiptId, eventId, currency: 'BRL', paymentStatus: 'CONFIRMED' });

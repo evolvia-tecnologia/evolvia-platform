@@ -42,12 +42,26 @@ export async function readOrPrepareFiscalDraft(
             SELECT m.id FROM "EventRegistrationPaymentReceipt" r
             JOIN "Organization" o ON o.id = r."organizationId"
             JOIN "OrganizationMembership" m ON m."organizationId" = r."organizationId"
-            JOIN "EventRegistrationCheckout" c ON c.id = r."checkoutId"
             JOIN "EventRegistrationReservation" s ON s.id = r."reservationId"
+            LEFT JOIN "EventRegistrationCheckout" c ON c.id = r."checkoutId"
+              AND c."reservationId" = r."reservationId"
+              AND c."organizationId" = r."organizationId"
+              AND c."eventId" = r."eventId"
+              AND c."amountCents" = r."amountCents"
+              AND c.status = 'PAID' AND c."paidAt" IS NOT NULL
+            LEFT JOIN "EventRegistrationOrderCheckout" oc ON oc.id = r."orderCheckoutId"
+              AND oc."organizationId" = r."organizationId"
+              AND oc."eventId" = r."eventId"
+              AND oc.status = 'PAID' AND oc."paidAt" IS NOT NULL
+            LEFT JOIN "EventRegistrationOrderEntry" oe ON oe."orderId" = oc."orderId"
+              AND oe."reservationId" = r."reservationId"
+              AND oe."organizationId" = r."organizationId"
+              AND oe."eventId" = r."eventId"
             WHERE r.id = ${receiptId} AND r."eventId" = ${eventId} AND r."organizationId" = ${organizationId}
               AND o.status = 'ACTIVE' AND m."userId" = ${userId} AND m.status = 'ACTIVE' AND m.role = 'OWNER'
-              AND c.status = 'PAID' AND c."paidAt" IS NOT NULL AND s.status = 'CONFIRMED'
-            FOR SHARE OF r, o, m, c, s
+              AND s.status = 'CONFIRMED'
+              AND (c.id IS NOT NULL OR (oc.id IS NOT NULL AND oe.id IS NOT NULL))
+            FOR SHARE OF r, o, m, s
           `;
           if (!authorized.length) throw new NotFoundException('Recibo indisponível.');
           await tx.fiscalReceiptDraft.create({ data: {

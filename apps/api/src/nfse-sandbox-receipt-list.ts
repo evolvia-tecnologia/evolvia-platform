@@ -42,21 +42,34 @@ export async function listSandboxFiscalReceipts(
       (d."sandboxPreparedAt" IS NOT NULL AND d."sandboxProvider" IS NOT NULL) AS prepared,
       i.state AS "emissionState"
     FROM "EventRegistrationPaymentReceipt" r
-    JOIN "EventRegistrationCheckout" c ON c.id = r."checkoutId"
+    JOIN "EventRegistrationReservation" s ON s.id = r."reservationId"
+      AND s."organizationId" = r."organizationId"
+      AND s."eventId" = r."eventId"
+    LEFT JOIN "EventRegistrationCheckout" c ON c.id = r."checkoutId"
       AND c."reservationId" = r."reservationId"
       AND c."organizationId" = r."organizationId"
       AND c."eventId" = r."eventId"
       AND c."amountCents" = r."amountCents"
-    JOIN "EventRegistrationReservation" s ON s.id = r."reservationId"
-      AND s."organizationId" = r."organizationId"
-      AND s."eventId" = r."eventId"
+      AND c.status = 'PAID'
+      AND c."paidAt" IS NOT NULL
+    LEFT JOIN "EventRegistrationOrderCheckout" oc ON oc.id = r."orderCheckoutId"
+      AND oc."organizationId" = r."organizationId"
+      AND oc."eventId" = r."eventId"
+      AND oc.status = 'PAID'
+      AND oc."paidAt" IS NOT NULL
+    LEFT JOIN "EventRegistrationOrderEntry" oe ON oe."orderId" = oc."orderId"
+      AND oe."reservationId" = r."reservationId"
+      AND oe."organizationId" = r."organizationId"
+      AND oe."eventId" = r."eventId"
     LEFT JOIN "FiscalReceiptDraft" d ON d."receiptId" = r.id AND d."issuerId" = r."organizationId"
     LEFT JOIN "FiscalInvoiceEmission" i ON i."receiptId" = r.id AND i.environment = 'SANDBOX'
     WHERE r."eventId" = ${eventId}
       AND r."organizationId" = ${scope.organizationId}
-      AND c.status = 'PAID'
-      AND c."paidAt" IS NOT NULL
       AND s.status = 'CONFIRMED'
+      AND (
+        c.id IS NOT NULL
+        OR (oc.id IS NOT NULL AND oe.id IS NOT NULL)
+      )
     ORDER BY r."paidAt" DESC, r.id DESC
     LIMIT 50`;
 

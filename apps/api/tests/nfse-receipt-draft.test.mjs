@@ -24,6 +24,30 @@ test('escopo incompleto é recusado antes da consulta, e divergência impede pre
   }
 });
 
+test('prévia fiscal aceita recibo de pedido agrupado PAID com linha de comissão casada', async () => {
+  const orderReceipt = {
+    id: 'receipt', organizationId: 'o', eventId: 'e', reservationId: 'reservation',
+    amountCents: 3000, checkout: null,
+    orderCheckout: {
+      amountCents: 6000,
+      commissionLines: [
+        { reservationId: 'reservation', buyerCents: 3000 },
+        { reservationId: 'other', buyerCents: 3000 },
+      ],
+      order: { entries: [{ reservationId: 'reservation' }, { reservationId: 'other' }] },
+    },
+  };
+  const preview = await previewFiscalReceipt(reader(orderReceipt), scope, setup);
+  assert.equal(preview.amountCents, 3000);
+  await assert.rejects(previewFiscalReceipt(reader({
+    ...orderReceipt,
+    orderCheckout: {
+      ...orderReceipt.orderCheckout,
+      commissionLines: [{ reservationId: 'reservation', buyerCents: 2999 }],
+    },
+  }), scope, setup), /Recibo indisponível/);
+});
+
 test('configuração fiscal inválida falha antes da leitura do recibo', async () => {
   let queries = 0;
   const db = { eventRegistrationPaymentReceipt: { findFirst: async () => { queries++; return receipt; } } };

@@ -9,6 +9,8 @@ test('lista fiscal exige OWNER ativo e recibo pago confirmado', () => {
   assert.match(source, /m\.role = 'OWNER'/u);
   assert.match(source, /NotFoundException\('Recibos fiscais indisponíveis\.'\)/u);
   assert.match(source, /c\.status = 'PAID'/u);
+  assert.match(source, /oc\.status = 'PAID'/u);
+  assert.match(source, /EventRegistrationOrderCheckout/u);
   assert.match(source, /s\.status = 'CONFIRMED'/u);
   assert.match(source, /LIMIT 50/u);
 });
