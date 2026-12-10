@@ -293,6 +293,8 @@ test('disponibilidade ordena e filtra estados reais do catálogo, combina filtro
     assert.equal(renderer.root.findByProps({ id: 'integrations-availability' }).props.value, 'ALL');
     assert.equal(renderer.root.findByProps({ id: 'integrations-search' }).props.value, '');
     assert.ok(calls.every(call => call.options === undefined));
+  } finally { await close(renderer); }
+});
 
 test('falha ao consultar preparações bloqueia novo registro sem interpretar erro como lista vazia', async () => {
   const calls = [];
