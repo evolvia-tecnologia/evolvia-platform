@@ -120,7 +120,7 @@ test('busca por período reflui até 320px e o vazio permite limpar filtros', ()
   assert.match(catalogStyles, /\.actions \{[\s\S]*min-width: 0/u);
   assert.doesNotMatch(catalogStyles, /minmax\(240px/u);
   assert.doesNotMatch(catalogStyles, /minmax\(150px/u);
-  assert.match(catalog, /hasActiveFilters && <Link className=\{styles\.clearLink\} href="\/eventos">Limpar filtros<\/Link>/u);
+  assert.match(catalog, /hasActiveFilters && <Link className=\{styles\.clearLink\} href="\/eventos"(?: aria-label="Limpar filtros e ver o catálogo publicado")?>Limpar filtros<\/Link>/u);
   assert.match(catalog, /Os filtros atuais de nome, formato, perfil, área, região ou período/u);
   assert.match(catalog, /role="search"/u);
 });
