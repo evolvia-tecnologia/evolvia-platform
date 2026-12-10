@@ -7,6 +7,7 @@ import {
 } from './nfse-emission-store';
 import { prepareFiscalSandbox, readFiscalSandboxPreparation } from './nfse-sandbox-preparation';
 import { buildSandboxFiscalRegistry } from './nfse-sandbox-registry';
+import { listSandboxFiscalReceipts } from './nfse-sandbox-receipt-list';
 import type { FiscalSetup } from './nfse-draft-policy';
 import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { MembershipRole, Prisma } from '@prisma/client';
@@ -36,6 +37,10 @@ export class EventFinancialResponsibilityService {
     private readonly prisma: PrismaService,
     private readonly authorization: AuthorizationService,
   ) {}
+
+  listSandboxReceipts(userId: string, eventId: string) {
+    return listSandboxFiscalReceipts(this.prisma, userId, eventId);
+  }
 
   fiscalDraft(userId: string, eventId: string, receiptId: string, command?: { setup: FiscalSetup }) {
     return readOrPrepareFiscalDraft(this.prisma, userId, eventId, receiptId, command);
@@ -87,7 +92,8 @@ export class EventFinancialResponsibilityService {
     if (body.environment !== 'SANDBOX') {
       throw new BadRequestException('Somente o ambiente SANDBOX está autorizado nesta rota.');
     }
-    if (body.provider !== 'enotas' && body.provider !== 'notazz') {
+    // Alinhado ao transporte registrado e ao verificador: só enotas emite em SANDBOX.
+    if (body.provider !== 'enotas') {
       throw new BadRequestException('Provedor fiscal inválido.');
     }
     if (typeof body.idempotencyKey !== 'string' || !/^[a-f0-9]{64}$/u.test(body.idempotencyKey)) {
@@ -138,7 +144,10 @@ export class EventFinancialResponsibilityService {
       },
       ready: Boolean(configuration && seller && configuration.organizationId === event.organizationId
         && configuration.sellerLegalProfileRevision === seller.revision),
+      // Emissão fiscal de produção permanece desligada neste contrato.
       documentIssuanceAvailable: false,
+      // Disponibilidade do transporte SANDBOX no servidor (sem revelar segredos).
+      sandboxFiscalTransportAvailable: buildSandboxFiscalRegistry(this.prisma).length > 0,
     };
   }
 

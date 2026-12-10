@@ -916,6 +916,7 @@ model EventRegistrationOrderEntry {
 
 model EventRegistrationOrderCheckout {
   refundPreparations RegistrationRefundRequest[]
+  paymentReceipts    EventRegistrationPaymentReceipt[]
   id                 String                     @id @default(cuid())
   organizationId     String
   eventId            String
@@ -932,6 +933,8 @@ model EventRegistrationOrderCheckout {
   expiresAt          DateTime
   paidAt             DateTime?
   failureCode        String?                    @db.VarChar(64)
+  sellerSnapshot     Json?
+  commissionLines    Json?
   createdAt          DateTime                   @default(now())
   updatedAt          DateTime                   @updatedAt
 
@@ -1189,21 +1192,25 @@ model EventRegistrationCategoryProof {
 
 model EventRegistrationPaymentReceipt {
   fiscalDraft FiscalReceiptDraft?
-  id             String                       @id @default(cuid())
-  organizationId String
-  eventId        String
-  reservationId  String                       @unique
-  reservation    EventRegistrationReservation @relation(fields: [reservationId, eventId, organizationId], references: [id, eventId, organizationId], onDelete: Restrict)
-  checkoutId     String                       @unique
-  checkout       EventRegistrationCheckout    @relation(fields: [checkoutId, eventId, organizationId], references: [id, eventId, organizationId], onDelete: Restrict)
-  number         String                       @unique @db.VarChar(32)
-  sellerSnapshot Json
-  amountCents    Int
-  paidAt         DateTime
-  issuedAt       DateTime                     @default(now())
+  id              String                          @id @default(cuid())
+  organizationId  String
+  eventId         String
+  reservationId   String                          @unique
+  reservation     EventRegistrationReservation    @relation(fields: [reservationId, eventId, organizationId], references: [id, eventId, organizationId], onDelete: Restrict)
+  checkoutId      String?                         @unique
+  checkout        EventRegistrationCheckout?      @relation(fields: [checkoutId, eventId, organizationId], references: [id, eventId, organizationId], onDelete: Restrict)
+  orderCheckoutId String?
+  orderCheckout   EventRegistrationOrderCheckout? @relation(fields: [orderCheckoutId, eventId, organizationId], references: [id, eventId, organizationId], onDelete: Restrict)
+  number          String                          @unique @db.VarChar(32)
+  sellerSnapshot  Json
+  amountCents     Int
+  paidAt          DateTime
+  issuedAt        DateTime                        @default(now())
 
   @@unique([reservationId, eventId, organizationId])
   @@unique([checkoutId, eventId, organizationId])
+  @@unique([orderCheckoutId, reservationId])
+  @@unique([orderCheckoutId, eventId, organizationId, reservationId])
   @@index([organizationId, eventId, issuedAt])
 }
 

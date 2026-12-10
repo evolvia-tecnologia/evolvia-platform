@@ -37,6 +37,7 @@ function fixture({ tenantMismatch = false, shortExpiry = false, mismatchedAmount
       organizationId, sellerLegalProfileRevision: 1, feeBearer: 'ORGANIZER',
     }) },
     organizationLegalProfile: { findUnique: async () => ({
+      kind: 'COMPANY', legalName: 'Organizacao Multi', taxId: '00000000000191',
       revision: 1, asaasWalletId: '11111111-1111-1111-1111-111111111111',
     }) },
     eventRegistrationOrderCheckout: {
@@ -83,6 +84,13 @@ test('G2.10 persists one grouped checkout intent for two reservations without ca
   assert.equal(writes.checkouts[0].organizationId, 'org_multi_001');
   assert.equal(writes.checkouts[0].eventId, 'event_multi_001');
   assert.equal(writes.checkouts[0].failureCode, 'provider_not_started');
+  assert.deepEqual(writes.checkouts[0].sellerSnapshot, {
+    kind: 'COMPANY', legalName: 'Organizacao Multi', taxId: '00000000000191', revision: 1,
+  });
+  assert.deepEqual(writes.checkouts[0].commissionLines, [
+    { reservationId: 'reservation_001', buyerCents: 3000 },
+    { reservationId: 'reservation_002', buyerCents: 3000 },
+  ]);
   assert.equal(writes.audits.length, 1);
   const replay = await service.prepare('congresso', 'order_001', 'group-checkout-key-001');
   assert.deepEqual(replay, first);

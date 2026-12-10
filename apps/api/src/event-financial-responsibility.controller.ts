@@ -10,6 +10,12 @@ import { EventFinancialResponsibilityService } from './event-financial-responsib
 export class EventFinancialResponsibilityController {
   constructor(private readonly responsibility: EventFinancialResponsibilityService) {}
 
+  @Get('receipts')
+  @Header('Cache-Control', 'private, no-store')
+  listSandboxReceipts(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string) {
+    return this.responsibility.listSandboxReceipts(request.user!.id, eventId);
+  }
+
   @Get('receipts/:receiptId/nfse-draft')
   fiscalDraft(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string, @Param('receiptId') receiptId: string) {
     return this.responsibility.fiscalDraft(request.user!.id, eventId, receiptId);

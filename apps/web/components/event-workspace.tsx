@@ -82,6 +82,18 @@ function permissionsPath(pathname: string) {
   return /\/painel\/permissoes(?:\/|$)/u.test(pathname);
 }
 
+function financialHomePath(pathname: string) {
+  return /\/painel\/financeiro(?:\/|$)/u.test(pathname);
+}
+
+function refundsPath(pathname: string) {
+  return /\/painel\/reembolsos(?:\/|$)/u.test(pathname);
+}
+
+function nfseSandboxPath(pathname: string) {
+  return /\/painel\/nfse-sandbox(?:\/|$)/u.test(pathname);
+}
+
 function scientificCrumb(pathname: string, eventId: string, fallback: string) {
   const worksChild = pathname.match(/\/cientifico\/(submissoes|avaliacao)(?:\/|$)/u);
   const programChild = pathname.match(/\/cientifico\/(estrutura|palestrantes|programacao)(?:\/|$)/u);
@@ -504,9 +516,17 @@ export default function EventWorkspace({
             <span aria-hidden="true">%</span>
             <span><strong>Cupons e convites</strong><small>Benefícios comerciais</small></span>
           </Link>
-          <Link className={navClass(section === 'financial')} aria-current={section === 'financial' ? 'page' : undefined} href={`/eventos/${eventId}/painel/financeiro`} tabIndex={navigationTabIndex} onClick={closeMenu}>
+          <Link className={navClass(financialHomePath(pathname) || (section === 'financial' && !refundsPath(pathname) && !nfseSandboxPath(pathname)))} aria-current={financialHomePath(pathname) || (section === 'financial' && !refundsPath(pathname) && !nfseSandboxPath(pathname)) ? 'page' : undefined} href={`/eventos/${eventId}/painel/financeiro`} tabIndex={navigationTabIndex} onClick={closeMenu}>
             <span aria-hidden="true">R$</span>
             <span><strong>Responsável financeiro</strong><small>Quem responde pela venda</small></span>
+          </Link>
+          <Link className={navClass(refundsPath(pathname))} aria-current={refundsPath(pathname) ? 'page' : undefined} href={`/eventos/${eventId}/painel/reembolsos`} tabIndex={navigationTabIndex} onClick={closeMenu}>
+            <span aria-hidden="true">↺</span>
+            <span><strong>Reembolsos</strong><small>Regra e pedidos Pix Sandbox</small></span>
+          </Link>
+          <Link className={navClass(nfseSandboxPath(pathname))} aria-current={nfseSandboxPath(pathname) ? 'page' : undefined} href={`/eventos/${eventId}/painel/nfse-sandbox`} tabIndex={navigationTabIndex} onClick={closeMenu}>
+            <span aria-hidden="true">NF</span>
+            <span><strong>NFS-e Sandbox</strong><small>Homologação fiscal do recibo</small></span>
           </Link>
           {isScientific && <>
             <div className={styles.navigationGroup} role="group" aria-label="Trabalhos científicos">
