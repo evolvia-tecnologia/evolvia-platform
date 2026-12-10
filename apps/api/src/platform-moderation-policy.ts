@@ -216,7 +216,8 @@ export function decidirModeracao(pedido: Pedido): Veredito {
 
   // restaurar
   if (pedido.estadoAtual !== 'REMOVIDO') return recusa('nao_esta_removido');
-  const anterior = pedido.estadoAnterior === 'SUSPENSO' ? 'SUSPENSO' : 'ATIVO';
+  const anterior = pedido.estadoAnterior;
+  if (anterior !== 'ATIVO' && anterior !== 'SUSPENSO') return recusa('estado_desconhecido');
   if (anterior === 'ATIVO') {
     if (fotografia === null) return recusa('status_original_ausente');
     return concluir({ estadoNovo: 'ATIVO', statusDoEventoNovo: fotografia, statusOriginalNovo: null });

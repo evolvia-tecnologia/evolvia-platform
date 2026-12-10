@@ -302,3 +302,15 @@ test('o público não vê classificação, motivo nem referência', () => {
       'estado desconhecido não pode virar página visível');
   }
 });
+
+test('restauração recusa estado anterior ausente ou inválido', () => {
+  for (const estadoAnterior of [undefined, null, 'REMOVIDO', 'LEGADO']) {
+    const d = decidirModeracao(p({
+      acao: 'restaurar', estadoAtual: 'REMOVIDO', estadoAnterior, statusOriginal: 'PUBLISHED',
+    }));
+    assert.equal(d.permitido, false);
+    assert.equal(d.motivo, 'estado_desconhecido');
+    assert.equal(d.statusDoEventoNovo, null);
+    assert.equal(d.statusOriginalNovo, undefined);
+  }
+});
