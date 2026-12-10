@@ -5,7 +5,13 @@ import {
   RegistrationMode,
   WizardSessionStatus,
 } from '@prisma/client';
+import { PUBLIC_SUBJECT_AREAS } from './event-publication/public-discovery.policy';
 import { normalizeEventTimeZone } from './time-zone-policy';
+import { getWizardSaveIssues, subjectAreasToPersist } from './wizard-save-policy';
+
+export { getWizardSaveIssues, subjectAreasToPersist };
+
+export const PUBLIC_SUBJECT_AREA_IDS = PUBLIC_SUBJECT_AREAS.map((area) => area.id);
 
 export const WIZARD_FLOW_VERSION = 'v2';
 
@@ -38,7 +44,40 @@ export type WizardAnswers = {
   registrationMode?: RegistrationMode;
   capabilities?: string[];
   capabilitiesCustomized?: boolean;
+  subjectAreas?: string[];
 };
+
+export const MAX_SUBJECT_AREAS = 3;
+
+export function normalizeSubjectAreas(value: unknown): string[] {
+  const source = Array.isArray(value)
+    ? value
+    : value && typeof value === 'object' && Array.isArray((value as { subjectAreas?: unknown }).subjectAreas)
+      ? (value as { subjectAreas: unknown[] }).subjectAreas
+      : [];
+  const allowed = new Set<string>(PUBLIC_SUBJECT_AREA_IDS);
+  return [...new Set(source.filter((item): item is string => typeof item === 'string' && allowed.has(item)))].slice(0, MAX_SUBJECT_AREAS);
+}
+
+export type SubjectAreasParseResult = { subjectAreas: string[] } | { error: string };
+
+/**
+ * Leitura estrita para escrita direta da área: diferente do Wizard, que normaliza
+ * respostas parciais, aqui um valor desconhecido ou excedente é recusado em vez de descartado.
+ */
+export function parseSubjectAreas(value: unknown): SubjectAreasParseResult {
+  if (!Array.isArray(value)) return { error: 'Informe as áreas de atuação em uma lista.' };
+  const allowed = new Set<string>(PUBLIC_SUBJECT_AREA_IDS);
+  if (value.some((item) => typeof item !== 'string' || !allowed.has(item))) {
+    return { error: 'Escolha somente áreas de atuação do catálogo.' };
+  }
+  const subjectAreas = [...new Set(value as string[])];
+  if (subjectAreas.length === 0) return { error: 'Escolha ao menos uma área de atuação.' };
+  if (subjectAreas.length > MAX_SUBJECT_AREAS) {
+    return { error: `Escolha no máximo ${MAX_SUBJECT_AREAS} áreas de atuação.` };
+  }
+  return { subjectAreas };
+}
 
 export type CapabilityDefinition = {
   code: string;
@@ -78,6 +117,8 @@ function normalizeNullableText(value: unknown, maxLength = 240): string | null |
 function normalizeIsoDate(value: unknown): string | null | undefined {
   if (value === null) return null;
   if (typeof value !== 'string' || value.length > 40) return undefined;
+  // String vazia = limpeza explícita (mesmo efeito de null); inválido continua omitido.
+  if (!value.trim()) return null;
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString();
 }
@@ -102,11 +143,54 @@ function profileKey(eventType?: string): string {
   return (eventType ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 }
 
+export const CANONICAL_EVENT_TYPE_PROFILES = [
+  { eventType: 'Congresso ou evento científico', profileCode: EventProfileCode.SCIENTIFIC_EVENT },
+  { eventType: 'Simpósio científico', profileCode: EventProfileCode.SCIENTIFIC_EVENT },
+  { eventType: 'Jornada científica', profileCode: EventProfileCode.SCIENTIFIC_EVENT },
+  { eventType: 'Seminário acadêmico', profileCode: EventProfileCode.SCIENTIFIC_EVENT },
+  { eventType: 'Conferência científica', profileCode: EventProfileCode.SCIENTIFIC_EVENT },
+  { eventType: 'Evento corporativo ou treinamento', profileCode: EventProfileCode.CORPORATE_TRAINING },
+  { eventType: 'Convenção empresarial', profileCode: EventProfileCode.CORPORATE_TRAINING },
+  { eventType: 'Treinamento', profileCode: EventProfileCode.CORPORATE_TRAINING },
+  { eventType: 'Workshop', profileCode: EventProfileCode.CORPORATE_TRAINING },
+  { eventType: 'Curso ou palestra', profileCode: EventProfileCode.CORPORATE_TRAINING },
+  { eventType: 'Networking ou meetup', profileCode: EventProfileCode.CORPORATE_TRAINING },
+  { eventType: 'Feira ou exposição', profileCode: EventProfileCode.FAIR_EXHIBITION },
+  { eventType: 'Exposição', profileCode: EventProfileCode.FAIR_EXHIBITION },
+  { eventType: 'Show ou entretenimento', profileCode: EventProfileCode.ENTERTAINMENT },
+  { eventType: 'Festival', profileCode: EventProfileCode.ENTERTAINMENT },
+  { eventType: 'Evento social ou comunitário', profileCode: EventProfileCode.SOCIAL_COMMUNITY },
+  { eventType: 'Evento religioso ou beneficente', profileCode: EventProfileCode.SOCIAL_COMMUNITY },
+  { eventType: 'Evento esportivo ou torneio', profileCode: EventProfileCode.SOCIAL_COMMUNITY },
+  { eventType: 'Corrida', profileCode: EventProfileCode.SOCIAL_COMMUNITY },
+  { eventType: 'Outro tipo de evento', profileCode: EventProfileCode.OTHER },
+] as const;
+
+const canonicalEventTypeProfiles = new Map<string, EventProfileCode>(
+  CANONICAL_EVENT_TYPE_PROFILES.map((item) => [item.eventType, item.profileCode]),
+);
+
+export function getRequiredCapabilities(profileCode?: EventProfileCode): string[] {
+  const required = new Set<string>(['registration']);
+
+  // Em entretenimento, ingresso e operação de entrada nascem juntos. A
+  // customização de outras capabilities não pode remover o controle de acesso.
+  if (profileCode === EventProfileCode.ENTERTAINMENT) required.add('access_control');
+
+  return CAPABILITY_CATALOG.map((item) => item.code).filter((code) => required.has(code));
+}
+
 export function inferEventProfileCode(eventType?: string): EventProfileCode {
+  if (typeof eventType === 'string') {
+    const catalogProfile = canonicalEventTypeProfiles.get(eventType.trim());
+    if (catalogProfile) return catalogProfile;
+  }
+
   const profile = profileKey(eventType);
 
-  // Marcadores explícitos têm precedência para evitar classificar, por exemplo,
-  // uma "Conferência corporativa" como evento científico apenas pela palavra conferência.
+  // Fallback conservador para rótulos legados. Marcadores explícitos têm
+  // precedência para evitar classificar, por exemplo, uma "Conferência
+  // corporativa" como evento científico apenas pela palavra conferência.
   if (/(corporativ|empresarial|treinamento|convencao|work ?shop|curso|palestra|networking|meet ?up)/.test(profile)) {
     return EventProfileCode.CORPORATE_TRAINING;
   }
@@ -132,6 +216,7 @@ export function inferEventProfileCode(eventType?: string): EventProfileCode {
 export function getRecommendedCapabilities(
   profileCode?: EventProfileCode,
   registrationMode?: RegistrationMode,
+  eventType?: string,
 ): string[] {
   const selected = new Set<string>(['registration', 'communication']);
 
@@ -159,19 +244,26 @@ export function getRecommendedCapabilities(
       break;
     case EventProfileCode.SOCIAL_COMMUNITY:
       selected.add('credential');
+      // Sugestão só do tipo Corrida. Social, religioso e esportivo geral
+      // continuam sem entrega de material. O recurso não é obrigatório.
+      if (eventType?.trim() === 'Corrida') selected.add('material_delivery');
       break;
     default:
       break;
   }
 
   if (registrationMode === RegistrationMode.PAID) selected.add('payment');
+  for (const code of getRequiredCapabilities(profileCode)) selected.add(code);
   return CAPABILITY_CATALOG.map((item) => item.code).filter((code) => selected.has(code));
 }
 
-export function normalizeCapabilities(value: unknown): string[] {
+export function normalizeCapabilities(
+  value: unknown,
+  profileCode?: EventProfileCode,
+): string[] {
   const selected = Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
   const normalized = new Set(selected.map((item) => item.trim()).filter((item) => capabilityCodes.has(item)));
-  normalized.add('registration');
+  for (const code of getRequiredCapabilities(profileCode)) normalized.add(code);
   return CAPABILITY_CATALOG.map((item) => item.code).filter((code) => normalized.has(code));
 }
 
@@ -184,8 +276,10 @@ export function normalizeWizardAnswers(value: unknown): WizardAnswers {
     ? (source.profileCode as EventProfileCode)
     : inferEventProfileCode(eventType);
   const customized = source.capabilitiesCustomized === true;
-  const recommended = getRecommendedCapabilities(profileCode, registrationMode);
-  const capabilities = customized ? normalizeCapabilities(source.capabilities) : normalizeCapabilities(recommended);
+  const recommended = getRecommendedCapabilities(profileCode, registrationMode, eventType);
+  const capabilities = customized
+    ? normalizeCapabilities(source.capabilities, profileCode)
+    : normalizeCapabilities(recommended, profileCode);
   const estimatedAudience = normalizeEstimatedAudience(source.estimatedAudience);
   const audiencePending = (estimatedAudience === undefined || estimatedAudience === null)
     && source.audiencePending === true;
@@ -207,12 +301,13 @@ export function normalizeWizardAnswers(value: unknown): WizardAnswers {
     registrationMode,
     capabilities,
     capabilitiesCustomized: customized,
+    subjectAreas: normalizeSubjectAreas(source.subjectAreas),
   };
 }
 
 export function getWizardCompletion(answers: WizardAnswers): number {
   const checks = [
-    Boolean(answers.eventType && answers.profileCode),
+    Boolean(answers.eventType && answers.profileCode && answers.subjectAreas?.length),
     Boolean(answers.format),
     Boolean(answers.name && answers.timeZone && (answers.startDate || answers.datesPending)),
     Boolean(answers.venue || answers.venuePending),
@@ -225,14 +320,21 @@ export function getWizardCompletion(answers: WizardAnswers): number {
 export function getWizardCompletionIssues(answers: WizardAnswers): string[] {
   const issues: string[] = [];
   if (!answers.eventType || !answers.profileCode) issues.push('Escolha o perfil do evento.');
+  if (!answers.subjectAreas?.length) issues.push('Escolha ao menos uma área de atuação.');
   if (!answers.format) issues.push('Escolha o formato do evento.');
-  if (!answers.name) issues.push('Informe o nome do evento.');
+  if (!answers.name || answers.name.trim().length < 3) issues.push('Informe um nome com pelo menos 3 caracteres.');
   if (!answers.startDate && !answers.datesPending) issues.push('Informe a data de início ou marque que será definida depois.');
   if (!answers.timeZone) issues.push('Escolha o fuso horário do evento.');
-  if (answers.startDate && answers.endDate && new Date(answers.endDate) < new Date(answers.startDate)) issues.push('A data de término não pode ser anterior à data de início.');
+  issues.push(...getWizardSaveIssues(answers));
   if (!answers.venue && !answers.venuePending) issues.push('Informe o local ou marque que será definido depois.');
   if (!answers.registrationMode) issues.push('Escolha o modelo de inscrição.');
   if (!answers.capabilities?.includes('registration')) issues.push('A capacidade de inscrições é obrigatória.');
+  if (
+    answers.profileCode === EventProfileCode.ENTERTAINMENT
+    && !answers.capabilities?.includes('access_control')
+  ) {
+    issues.push('Controle de acesso é obrigatório para eventos de show ou entretenimento.');
+  }
   return issues;
 }
 

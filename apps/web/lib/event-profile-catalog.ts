@@ -1,3 +1,4 @@
+/** Catálogo canônico Web: 6 famílias e 20 tipos. Fonte única do Wizard, da Home e da EVA. */
 export const EVENT_PROFILE_GROUPS = [
   {
     id: 'scientific',
@@ -50,6 +51,7 @@ export const EVENT_PROFILE_GROUPS = [
       { value: 'Evento social ou comunitário', icon: '◎', title: 'Social ou comunitário', description: 'Mobilização, integração de comunidades e participação social.' },
       { value: 'Evento religioso ou beneficente', icon: '◎', title: 'Religioso ou beneficente', description: 'Encontros, retiros e ações orientadas por uma causa.' },
       { value: 'Evento esportivo ou torneio', icon: '◎', title: 'Esportivo ou torneio', description: 'Competições, jogos, provas e experiências esportivas.' },
+      { value: 'Corrida', icon: '◎', title: 'Corrida', description: 'Provas de corrida, com entrega de material sugerida na configuração inicial.' },
     ],
   },
   {
@@ -62,9 +64,27 @@ export const EVENT_PROFILE_GROUPS = [
   },
 ] as const;
 
+export type EventProfileGroup = (typeof EVENT_PROFILE_GROUPS)[number];
+export type EventProfileOption = EventProfileGroup['options'][number];
+export type EventProfileFamilyId = EventProfileGroup['id'];
+export type EventProfileTypeValue = EventProfileOption['value'];
+
+export function listEventProfileOptions(): readonly EventProfileOption[] {
+  return EVENT_PROFILE_GROUPS.flatMap((group) => [...group.options]);
+}
+
 export function findEventProfileGroup(eventType: unknown) {
   if (typeof eventType !== 'string') return undefined;
   return EVENT_PROFILE_GROUPS.find((group) =>
     group.options.some((option) => option.value === eventType),
   );
+}
+
+export function findEventProfileOption(eventType: unknown) {
+  if (typeof eventType !== 'string') return undefined;
+  return findEventProfileGroup(eventType)?.options.find((option) => option.value === eventType);
+}
+
+export function isKnownEventType(eventType: unknown): eventType is EventProfileTypeValue {
+  return findEventProfileOption(eventType) !== undefined;
 }
