@@ -563,15 +563,17 @@ test('G2.14: recibo de pedido agrupado PAID entra na lista e aceita prévia fisc
     data: {
       ...scope, idempotencyKeyHash: randomUUID(), payloadHash: randomUUID(),
       status: 'CONFIRMED', subtotalCents: 1500, expiresAt: null,
-      entries: {
-        create: reservations.map((reservation, position) => ({
-          ...scope, position, categoryId: category.id, lotId: lot.id,
-          reservationId: reservation.id, identityHash: randomUUID(), emailHash: randomUUID(),
-          basePriceCents: 750, finalPriceCents: 750,
-        })),
-      },
     },
   });
+  for (const [position, reservation] of reservations.entries()) {
+    await db.eventRegistrationOrderEntry.create({
+      data: {
+        ...scope, orderId: order.id, position, categoryId: category.id, lotId: lot.id,
+        reservationId: reservation.id, identityHash: randomUUID(), emailHash: randomUUID(),
+        basePriceCents: 750, finalPriceCents: 750,
+      },
+    });
+  }
   const orderCheckout = await db.eventRegistrationOrderCheckout.create({
     data: {
       ...scope, orderId: order.id, idempotencyKeyHash: randomUUID(), requestHash: randomUUID(),

@@ -38,30 +38,39 @@ export async function readOrPrepareFiscalDraft(
         if (!stored) {
           // Hold the eligibility rows through commit. Concurrent changes invalidate
           // this serializable snapshot and must pass the checks on a fresh read.
-          const authorized = await tx.$queryRaw<Array<{ id: string }>>`
+          // FOR SHARE não pode ir no lado nullable de LEFT JOIN nem no UNION;
+          // tenta o caminho individual e, se vazio, o agrupado.
+          const individual = await tx.$queryRaw<Array<{ id: string }>>`
             SELECT m.id FROM "EventRegistrationPaymentReceipt" r
             JOIN "Organization" o ON o.id = r."organizationId"
             JOIN "OrganizationMembership" m ON m."organizationId" = r."organizationId"
             JOIN "EventRegistrationReservation" s ON s.id = r."reservationId"
-            LEFT JOIN "EventRegistrationCheckout" c ON c.id = r."checkoutId"
+            JOIN "EventRegistrationCheckout" c ON c.id = r."checkoutId"
               AND c."reservationId" = r."reservationId"
               AND c."organizationId" = r."organizationId"
               AND c."eventId" = r."eventId"
               AND c."amountCents" = r."amountCents"
-              AND c.status = 'PAID' AND c."paidAt" IS NOT NULL
-            LEFT JOIN "EventRegistrationOrderCheckout" oc ON oc.id = r."orderCheckoutId"
+            WHERE r.id = ${receiptId} AND r."eventId" = ${eventId} AND r."organizationId" = ${organizationId}
+              AND o.status = 'ACTIVE' AND m."userId" = ${userId} AND m.status = 'ACTIVE' AND m.role = 'OWNER'
+              AND s.status = 'CONFIRMED' AND c.status = 'PAID' AND c."paidAt" IS NOT NULL
+            FOR SHARE OF r, o, m, c, s
+          `;
+          const authorized = individual.length ? individual : await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT m.id FROM "EventRegistrationPaymentReceipt" r
+            JOIN "Organization" o ON o.id = r."organizationId"
+            JOIN "OrganizationMembership" m ON m."organizationId" = r."organizationId"
+            JOIN "EventRegistrationReservation" s ON s.id = r."reservationId"
+            JOIN "EventRegistrationOrderCheckout" oc ON oc.id = r."orderCheckoutId"
               AND oc."organizationId" = r."organizationId"
               AND oc."eventId" = r."eventId"
-              AND oc.status = 'PAID' AND oc."paidAt" IS NOT NULL
-            LEFT JOIN "EventRegistrationOrderEntry" oe ON oe."orderId" = oc."orderId"
+            JOIN "EventRegistrationOrderEntry" oe ON oe."orderId" = oc."orderId"
               AND oe."reservationId" = r."reservationId"
               AND oe."organizationId" = r."organizationId"
               AND oe."eventId" = r."eventId"
             WHERE r.id = ${receiptId} AND r."eventId" = ${eventId} AND r."organizationId" = ${organizationId}
               AND o.status = 'ACTIVE' AND m."userId" = ${userId} AND m.status = 'ACTIVE' AND m.role = 'OWNER'
-              AND s.status = 'CONFIRMED'
-              AND (c.id IS NOT NULL OR (oc.id IS NOT NULL AND oe.id IS NOT NULL))
-            FOR SHARE OF r, o, m, s
+              AND s.status = 'CONFIRMED' AND oc.status = 'PAID' AND oc."paidAt" IS NOT NULL
+            FOR SHARE OF r, o, m, oc, s
           `;
           if (!authorized.length) throw new NotFoundException('Recibo indisponível.');
           await tx.fiscalReceiptDraft.create({ data: {
