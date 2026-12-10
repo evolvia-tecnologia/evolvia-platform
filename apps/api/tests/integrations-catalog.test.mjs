@@ -225,7 +225,9 @@ test('organizador autorizado recebe o catálogo escopado ao evento', async () =>
   assert.equal(payload.items.length, REQUIRED_CODES.length);
   assert.ok(payload.items.every((item) => item.connectable === false));
   assert.ok(payload.items.every((item) => item.availabilityLabel === 'Planejada' || item.availabilityLabel === 'Em preparação' || item.availabilityLabel === 'Disponível'));
-  assert.equal(payload.items.filter((item) => item.foundation === 'preparation').length, REQUIRED_CODES.length - 3);
+  assert.equal(payload.items.filter((item) => item.foundation === 'preparation').length, REQUIRED_CODES.length - 4);
+  assert.equal(payload.items.find((item) => item.code === 'custom_domain').availability, 'PLANNED');
+  assert.notEqual(payload.items.find((item) => item.code === 'custom_domain').foundation, 'preparation');
   assert.equal(payload.items.filter((item) => item.foundation && item.foundation !== 'preparation').length, 3);
   assert.equal(payload.items.find((item) => item.code === 'evolvia_webhooks').foundation, 'webhook');
   assert.equal(payload.categories.length, INTEGRATION_CATEGORIES.length);
