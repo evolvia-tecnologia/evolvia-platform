@@ -20,6 +20,23 @@ import { requirePersistedGroupRefundConsent } from './registration-order-refund-
 const PROVIDER = 'ASAAS';
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 
+type OrderCommissionLine = { reservationId: string; buyerCents: number };
+
+function parseOrderCommissionLines(value: Prisma.JsonValue | null | undefined): OrderCommissionLine[] | null {
+  if (!Array.isArray(value) || value.length < 2 || value.length > 10) return null;
+  const lines: OrderCommissionLine[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const row = item as Record<string, unknown>;
+    if (typeof row.reservationId !== 'string' || !row.reservationId.trim()
+      || !Number.isSafeInteger(row.buyerCents) || (row.buyerCents as number) <= 0) {
+      return null;
+    }
+    lines.push({ reservationId: row.reservationId, buyerCents: row.buyerCents as number });
+  }
+  return lines;
+}
+
 @Injectable()
 export class RegistrationOrderCheckoutService {
   private readonly logger = new Logger(RegistrationOrderCheckoutService.name);
@@ -364,6 +381,65 @@ export class RegistrationOrderCheckoutService {
     }
   }
 
+  private async issueOrderPaymentReceipts(
+    tx: Prisma.TransactionClient,
+    checkout: {
+      id: string;
+      organizationId: string;
+      eventId: string;
+      amountCents: number;
+      paidAt?: Date | null;
+      sellerSnapshot: Prisma.JsonValue | null;
+      commissionLines: Prisma.JsonValue | null;
+      order: { entries: Array<{ reservation: { id: string } | null }> };
+    },
+    paidAt: Date,
+  ) {
+    const snapshot = checkout.sellerSnapshot;
+    if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
+    const lines = parseOrderCommissionLines(checkout.commissionLines);
+    if (!lines) return;
+    const total = lines.reduce((sum, line) => sum + line.buyerCents, 0);
+    if (total !== checkout.amountCents) return;
+    const reservationIds = new Set(
+      checkout.order.entries
+        .map((entry) => entry.reservation?.id)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0),
+    );
+    if (lines.length !== reservationIds.size
+      || lines.some((line) => !reservationIds.has(line.reservationId))) {
+      return;
+    }
+    const created = await tx.eventRegistrationPaymentReceipt.createMany({
+      skipDuplicates: true,
+      data: lines.map((line) => ({
+        organizationId: checkout.organizationId,
+        eventId: checkout.eventId,
+        reservationId: line.reservationId,
+        orderCheckoutId: checkout.id,
+        number: `EVO-R-${hash(`${checkout.id}:${line.reservationId}`).slice(0, 20).toUpperCase()}`,
+        sellerSnapshot: snapshot as Prisma.InputJsonObject,
+        amountCents: line.buyerCents,
+        paidAt,
+      })),
+    });
+    if (created.count > 0) {
+      await tx.auditLog.create({
+        data: {
+          organizationId: checkout.organizationId,
+          eventId: checkout.eventId,
+          action: 'registration.order_payment_receipts_issued',
+          entityType: 'EventRegistrationOrderCheckout',
+          entityId: checkout.id,
+          metadata: {
+            receiptCount: created.count,
+            amountCents: checkout.amountCents,
+          } as Prisma.InputJsonObject,
+        },
+      });
+    }
+  }
+
   private async applyWebhook(event: NormalizedAsaasCheckoutWebhook) {
     const fingerprint = webhookFingerprint(event);
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -414,6 +490,8 @@ export class RegistrationOrderCheckoutService {
       if (event.eventType === 'CHECKOUT_PAID') {
         if (checkout.status === RegistrationCheckoutStatus.PAID && checkout.order.status === RegistrationReservationStatus.CONFIRMED) {
           // Already committed by another provider event: no duplicate notification.
+          // Still backfill missing fiscal receipts idempotently (G2.14 eligibility).
+          await this.issueOrderPaymentReceipts(tx, checkout, checkout.paidAt ?? now);
         } else if (event.amountCents === checkout.amountCents && valid
           && checkout.order.status === RegistrationReservationStatus.PENDING_PAYMENT
           && checkout.status !== RegistrationCheckoutStatus.PAID_REVIEW) {
@@ -451,6 +529,7 @@ export class RegistrationOrderCheckoutService {
             metadata: { entryCount: entries.length, amountCents: checkout.amountCents,
               source: 'authenticated_webhook' } as Prisma.InputJsonObject,
           } });
+          await this.issueOrderPaymentReceipts(tx, { ...checkout, paidAt: now }, now);
         } else {
           await tx.eventRegistrationOrderCheckout.update({
             where: { id: checkout.id }, data: {
