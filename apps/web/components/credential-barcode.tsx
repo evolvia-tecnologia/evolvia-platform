@@ -21,7 +21,7 @@ export default function CredentialBarcode({ value }: { value: string }) {
   // xMidYMid meet preserva proporção das barras (zona de silêncio + módulo).
   // Esticar o Code128 (aspect ratio forçado) prejudicava a leitura física.
   const quietZone = CODE128_QUIET_ZONE_MODULES;
-  return <svg role="img" aria-label="Código de barras da etiqueta" viewBox={`${-quietZone} 0 ${bars.width + quietZone * 2} 40`} preserveAspectRatio="xMidYMid meet" style={{ width: '100%', height: '100%', background: '#fff' }}>
+  return <svg role="img" aria-label="Código de barras da etiqueta" data-a11y-speak="off" viewBox={`${-quietZone} 0 ${bars.width + quietZone * 2} 40`} preserveAspectRatio="xMidYMid meet" style={{ width: '100%', height: '100%', background: '#fff' }}>
     <path fill="#111" d={bars.path} />
   </svg>;
 }
