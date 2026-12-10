@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import test, { after } from 'node:test';
 import { readPostEventReport } from '../dist/post-event-report-reader.js';
+import { postEventBiReport } from '../dist/post-event-bi-report.js';
 import { PrismaClient } from '@prisma/client';
 import { RegistrationReservationsService } from '../dist/registration-reservations.service.js';
 import { RegistrationOrderCheckoutService } from '../dist/registration-order-checkout.service.js';
@@ -361,4 +362,79 @@ test('cupom de 100% confirma a inscrição sem checkout e sem receita no relató
   const report = await readPostEventReport(prisma, ctx.event);
   assert.equal(report.payment.exempt, 1);
   assert.equal(report.payment.receivedCents, 0);
+});
+
+test('G08.5 dez inscrições, quatro isenções e um checkout agrupado', async () => {
+  const ctx = await fixture('finance10', 10);
+  await prisma.eventRegistrationLot.update({where:{id:ctx.lot.id},data:{priceCents:15000}});
+  const scope = {organizationId:ctx.organization.id,eventId:ctx.event.id};
+  const now = new Date();
+  const hashed = () => createHash('sha256').update(randomUUID()).digest('hex');
+  const paid = () => ({...scope,idempotencyKeyHash:hashed(),requestHash:hashed(),status:'PAID',
+    amountCents:15000,paidAt:now,expiresAt:new Date(+now+3600000)});
+  const group = await reservations.reserveOrder(ctx.event.slug,order(ctx,'group10'),randomUUID());
+  await prisma.eventRegistrationOrderCheckout.create({data:{...paid(),amountCents:30000,orderId:group.orderId}});
+  await prisma.eventRegistrationReservation.updateMany({where:scope,data:{status:'CONFIRMED',confirmedAt:now,expiresAt:null}});
+  const catalog = await prisma.eventRegistrationBenefitCatalog.create({data:scope});
+  for (const kind of ['COUPON','COURTESY']) {
+    await prisma.eventRegistrationBenefit.create({data:{...scope,catalogId:catalog.id,name:kind,code:kind,
+      kind,discountPercent:100,maxUses:2,validFrom:new Date(+now-60000),validUntil:new Date(+now+3600000)}});
+  }
+  for(let i=0;i<8;i++){
+    const entry=order(ctx,'person'+i).entries[0];
+    const {refund_policy_acceptance,refund_policy_version,...answers}=entry.answers;
+    const benefitCode=i<4?undefined:i<6?'COUPON':'COURTESY';
+    await reservations.reserve(ctx.event.slug,{...entry,answers,benefitCode},randomUUID());
+    const row=await prisma.eventRegistrationReservation.findFirstOrThrow({where:{...scope,registrationData:{path:['email'],equals:answers.email}}});
+    if(i<4){
+      await prisma.eventRegistrationCheckout.create({data:{...paid(),reservationId:row.id}});
+      await prisma.eventRegistrationReservation.update({where:{id:row.id},data:{status:'CONFIRMED',confirmedAt:now,expiresAt:null}});
+    } else {
+      assert.equal(row.status,'CONFIRMED');assert.equal(row.finalPriceCents,0);
+    }
+  }
+  const rows=await prisma.eventRegistrationReservation.findMany({where:scope});
+  assert.equal(rows.length,10);
+  assert.equal(rows.reduce((n,r)=>n+r.basePriceCents,0),150000);
+  assert.equal(rows.reduce((n,r)=>n+r.basePriceCents-r.finalPriceCents,0),60000);
+  await prisma.eventCapability.create({ data: { eventId: scope.eventId, code: 'credential' } });
+  await prisma.eventRegistrationCheckIn.createMany({ data: rows.slice(0, 8).map(row => ({
+    ...scope, reservationId: row.id,
+  })) });
+  const print = (row, kind, sequence = 1) => ({
+    ...scope, reservationId: row.id, actorUserId: ctx.event.ownerId, kind, sequence,
+  });
+  await prisma.eventCredentialPrint.createMany({ data: [
+    ...rows.slice(0, 7).map(row => print(row, 'ISSUED')),
+    ...rows.slice(0, 6).map(row => print(row, 'CONFIRMED')),
+    print(rows[0], 'ISSUED', 2),
+    print(rows[0], 'CONFIRMED', 2),
+  ] });
+  const report = await readPostEventReport(prisma, ctx.event);
+  assert.equal(report.payment.listPriceCents, 150000);
+  assert.equal(report.payment.discountCents, 60000);
+  assert.equal(report.payment.sandboxRefundedCents, 0);
+  assert.equal(report.payment.settledFeesCents, null);
+  assert.equal(report.payment.settledRefundedCents, null);
+  assert.equal(report.payment.settledNetRevenueCents, null);
+  assert.equal(report.registration.present, 8);
+  assert.equal(report.registration.absent, 2);
+  assert.equal(report.registration.attendancePercent, 80);
+  assert.deepEqual(report.credentialPrints, { issued: 7, confirmed: 6 });
+  const bi = postEventBiReport(report);
+  assert.equal(bi.schemaVersion, 1);
+  assert.ok(bi.rows.every(row => ['count', 'BRL_cents'].includes(row.unit) && Number.isSafeInteger(row.value)));
+  const metrics = Object.fromEntries(bi.rows.map(row => [row.metric, row.value]));
+  for (const [key, value] of Object.entries({
+    'registration.confirmed': 10, 'registration.list_price': 150000, 'registration.discount': 60000,
+    'registration.confirmed_price': 90000, 'payment.received': 90000, 'payment.paid': 6, 'payment.exempt': 4,
+    'attendance.present': 8, 'attendance.absent': 2, 'credential.issued': 7,
+    'credential.print_confirmed': 6,
+  })) {
+    assert.equal(metrics[key], value, key);
+  }
+  assert.equal(report.payment.confirmedPriceCents,90000);
+  assert.equal(report.payment.receivedCents,90000);
+  assert.equal(report.payment.paid,6);assert.equal(report.payment.exempt,4);
+  assert.equal(await prisma.eventRegistrationCheckout.count({where:scope}),4);
 });

@@ -10,6 +10,8 @@ test('grouped entry without group checkout never inherits an individual paid che
     eventRegistrationForm: { findUnique: async () => null },
     eventRegistrationFormVersion: { findMany: async () => [] },
     eventCapability: { findMany: async () => [] },
+    $queryRaw: async () => [{ issued: 0, confirmed: 0 }],
+    sandboxRefundOperation: { aggregate: async () => ({ _sum: { amountCents: null } }) },
     eventPublicPageView: { findMany: async () => [] },
     eventRegistrationReservation: { findMany: async ({ where }) => { assert.deepEqual(where, { eventId: 'event', organizationId: 'org' }); return [{ ...row, orderEntry: { finalPriceCents: 1500, order: { checkout: null } } }, { ...row, id: 'individual', orderEntry: null }]; } },
   };

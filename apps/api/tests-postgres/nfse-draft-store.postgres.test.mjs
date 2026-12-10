@@ -43,7 +43,10 @@ async function fiscalFixture(t) {
   const paidAt = new Date('2026-10-01');
   const reservation = await db.eventRegistrationReservation.create({ data: { ...scope, categoryId: category.id, lotId: lot.id,
     protocol: randomUUID().slice(0,16), idempotencyKeyHash: randomUUID(), payloadHash: randomUUID(), identityHash: randomUUID(), emailHash: randomUUID(),
-    registrationData: {}, basePriceCents: 750, finalPriceCents: 750, status: 'CONFIRMED', confirmedAt: paidAt } });
+    registrationData: {}, billingSnapshot: {
+      payer: { kind: 'COMPANY', name: 'Pagador Homologacao', document: '00000000000191', email: 'pagador@example.invalid' },
+      recipient: { kind: 'COMPANY', name: 'Tomador Homologacao Ltda', document: '00000000000191', email: 'tomador@example.invalid' },
+    }, basePriceCents: 750, finalPriceCents: 750, status: 'CONFIRMED', confirmedAt: paidAt } });
   const checkout = await db.eventRegistrationCheckout.create({ data: { ...scope, reservationId: reservation.id,
     idempotencyKeyHash: randomUUID(), requestHash: randomUUID(), amountCents: 750, expiresAt: paidAt, paidAt, status: 'PAID' } });
   const receipt = await db.eventRegistrationPaymentReceipt.create({ data: { ...scope, reservationId: reservation.id, checkoutId: checkout.id,
@@ -171,8 +174,13 @@ test('preparação sandbox persiste um único vínculo por recibo sob concorrên
   const { db, token, outsider, org, owner, receipt, url, setup, send } = await fiscalFixture(t);
   const endpoint = url.replace(/nfse-draft$/, 'nfse-sandbox/preparation');
   const prepare = auth => fetch(endpoint, { method: 'PUT', headers: { authorization: 'Bearer ' + auth } });
-  const config = { EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas', EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
-    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode };
+  const config = {
+    EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas',
+    EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
+    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode,
+    EVOLVIA_NFSE_SANDBOX_API_KEY: 'encoded-api-key-fixture-123456',
+    EVOLVIA_NFSE_SANDBOX_EMPRESA_ID: 'empresa-sandbox-01',
+  };
   for (const [key, value] of Object.entries(config)) {
     const original = process.env[key];
     process.env[key] = value;
@@ -199,7 +207,8 @@ test('preparação sandbox persiste um único vínculo por recibo sob concorrên
     assert.equal(record.status, 'PREPARED');
   }
   process.env.EVOLVIA_NFSE_SANDBOX_PROVIDER = 'notazz';
-  assert.equal((await prepare(token)).status, 409);
+  // notazz não tem transporte SANDBOX: preparação falha fechado (503), sem trocar o provedor persistido.
+  assert.equal((await prepare(token)).status, 503);
   const persisted = await read(token);
   assert.equal(persisted.status, 200);
   assert.deepEqual(await persisted.json(), records[0]);
@@ -225,12 +234,36 @@ test('preparação sandbox persiste um único vínculo por recibo sob concorrên
   assert.equal(logs[0].metadata, null);
 });
 
+test('preparação sandbox falha fechado sem API_KEY/EMPRESA_ID mesmo com org/município', async t => {
+  const { org, token, receipt, url, setup, send } = await fiscalFixture(t);
+  const endpoint = url.replace(/nfse-draft$/, 'nfse-sandbox/preparation');
+  const config = {
+    EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas',
+    EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
+    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode,
+  };
+  for (const [key, value] of Object.entries(config)) {
+    const original = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (original === undefined) delete process.env[key]; else process.env[key] = original; });
+  }
+  for (const key of ['EVOLVIA_NFSE_SANDBOX_API_KEY', 'EVOLVIA_NFSE_SANDBOX_EMPRESA_ID']) {
+    const original = process.env[key];
+    delete process.env[key];
+    t.after(() => { if (original === undefined) delete process.env[key]; else process.env[key] = original; });
+  }
+  assert.equal((await send(token, setup)).status, 200);
+  assert.equal((await fetch(endpoint, { method: 'PUT', headers: { authorization: 'Bearer ' + token } })).status, 503);
+});
+
 test('valor alterado no recibo e checkout invalida o rascunho antes de preparar no sandbox', async t => {
   const { db, org, token, receipt, checkout, send, setup, url } = await fiscalFixture(t);
   const config = {
     EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas',
     EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
     EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode,
+    EVOLVIA_NFSE_SANDBOX_API_KEY: 'encoded-api-key-fixture-123456',
+    EVOLVIA_NFSE_SANDBOX_EMPRESA_ID: 'empresa-sandbox-01',
   };
   for (const [key, value] of Object.entries(config)) {
     const previous = process.env[key];
@@ -254,8 +287,13 @@ test('valor alterado no recibo e checkout invalida o rascunho antes de preparar 
 test('emissão fiscal interna: autorização única, claim concorrente e lease expirado nunca reenviam', async t => {
   const { db, org, owner, outsider, receipt, setup, token, send, url } = await fiscalFixture(t);
   const { authorizeFiscalEmission, claimFiscalEmission, expireFiscalEmissionClaim } = await import('../dist/nfse-emission-store.js');
-  const config = { EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas', EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
-    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode };
+  const config = {
+    EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas',
+    EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
+    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode,
+    EVOLVIA_NFSE_SANDBOX_API_KEY: 'encoded-api-key-fixture-123456',
+    EVOLVIA_NFSE_SANDBOX_EMPRESA_ID: 'empresa-sandbox-01',
+  };
   for (const [key, value] of Object.entries(config)) {
     const previous = process.env[key]; process.env[key] = value;
     t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
@@ -294,8 +332,13 @@ test('emissão fiscal interna: autorização única, claim concorrente e lease e
 test('orquestração fiscal interna mantém claim durável, concilia por chave e bloqueia reenvio', async t => {
   const { db, org, owner, outsider, receipt, setup, token, send, url } = await fiscalFixture(t);
   const { authorizeFiscalEmission, executeFiscalEmission, reconcileFiscalEmission } = await import('../dist/nfse-emission-store.js');
-  const config = { EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas', EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
-    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode };
+  const config = {
+    EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas',
+    EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
+    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode,
+    EVOLVIA_NFSE_SANDBOX_API_KEY: 'encoded-api-key-fixture-123456',
+    EVOLVIA_NFSE_SANDBOX_EMPRESA_ID: 'empresa-sandbox-01',
+  };
   for (const [key, value] of Object.entries(config)) {
     const previous = process.env[key]; process.env[key] = value;
     t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
@@ -350,8 +393,13 @@ test('resposta tardia e falha de consulta concorrente não sobrescrevem concilia
   const { db, org, owner, receipt, setup, token, send, url } = await fiscalFixture(t);
   const { authorizeFiscalEmission, executeFiscalEmission, expireFiscalEmissionClaim, reconcileFiscalEmission } =
     await import('../dist/nfse-emission-store.js');
-  const config = { EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas', EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
-    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode };
+  const config = {
+    EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas',
+    EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
+    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode,
+    EVOLVIA_NFSE_SANDBOX_API_KEY: 'encoded-api-key-fixture-123456',
+    EVOLVIA_NFSE_SANDBOX_EMPRESA_ID: 'empresa-sandbox-01',
+  };
   for (const [key, value] of Object.entries(config)) {
     const previous = process.env[key]; process.env[key] = value;
     t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
@@ -396,8 +444,13 @@ test('resposta tardia e falha de consulta concorrente não sobrescrevem concilia
 test('consulta HTTP de estado fiscal é somente leitura, minimizada e restrita ao OWNER ativo', async t => {
   const { db, org, owner, outsider, receipt, setup, token, send, url } = await fiscalFixture(t);
   const { authorizeFiscalEmission, claimFiscalEmission } = await import('../dist/nfse-emission-store.js');
-  const config = { EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas', EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
-    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode };
+  const config = {
+    EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas',
+    EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
+    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode,
+    EVOLVIA_NFSE_SANDBOX_API_KEY: 'encoded-api-key-fixture-123456',
+    EVOLVIA_NFSE_SANDBOX_EMPRESA_ID: 'empresa-sandbox-01',
+  };
   for (const [key, value] of Object.entries(config)) {
     const previous = process.env[key]; process.env[key] = value;
     t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
@@ -437,4 +490,173 @@ test('consulta HTTP de estado fiscal é somente leitura, minimizada e restrita a
   assert.equal(await db.auditLog.count({ where: { entityId: receipt.id, action: 'nfse.emission_claim_expired' } }), 0);
   await db.organization.update({ where: { id: org.id }, data: { status: 'SUSPENDED' } });
   assert.equal((await get(token)).status, 404);
+});
+
+test('rotas HTTP sandbox autorizam, processam e conciliam com adaptador enotas mockado', async t => {
+  const { db, org, outsider, receipt, setup, token, send, url } = await fiscalFixture(t);
+  const config = {
+    EVOLVIA_NFSE_SANDBOX_PROVIDER: 'enotas',
+    EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID: org.id,
+    EVOLVIA_NFSE_SANDBOX_MUNICIPALITY: setup.municipalityIbgeCode,
+    EVOLVIA_NFSE_SANDBOX_API_KEY: 'encoded-api-key-fixture-123456',
+    EVOLVIA_NFSE_SANDBOX_EMPRESA_ID: 'empresa-sandbox-01',
+  };
+  for (const [key, value] of Object.entries(config)) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
+  const draft = await (await send(token, setup)).json();
+  assert.equal((await fetch(url.replace(/nfse-draft$/, 'nfse-sandbox/preparation'), {
+    method: 'PUT', headers: { authorization: 'Bearer ' + token },
+  })).status, 200);
+  const authorizeUrl = url.replace(/nfse-draft$/, 'nfse-sandbox/emission/authorization');
+  const processUrl = url.replace(/nfse-draft$/, 'nfse-sandbox/emission/processing');
+  const reconcileUrl = url.replace(/nfse-draft$/, 'nfse-sandbox/emission/reconciliation');
+  const command = {
+    confirmation: 'EMITIR_NFSE', environment: 'SANDBOX', provider: 'enotas', idempotencyKey: draft.idempotencyKey,
+  };
+  assert.equal((await fetch(authorizeUrl, {
+    method: 'POST', headers: { authorization: 'Bearer ' + outsider.token, 'content-type': 'application/json' },
+    body: JSON.stringify(command),
+  })).status, 404);
+  assert.equal((await fetch(authorizeUrl, {
+    method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify({ ...command, environment: 'PRODUCTION' }),
+  })).status, 400);
+  const authorized = await fetch(authorizeUrl, {
+    method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify(command),
+  });
+  assert.equal(authorized.status, 201);
+  assert.equal((await authorized.json()).state, 'AUTHORIZED');
+  const originalFetch = globalThis.fetch;
+  let mode = 'accept';
+  globalThis.fetch = async (resource, init = {}) => {
+    const target = String(resource);
+    if (!target.includes('/v1/empresas/')) return originalFetch(resource, init);
+    if (init.method === 'POST') {
+      assert.equal(JSON.parse(init.body).ambienteEmissao, 'Homologacao');
+      return new Response(JSON.stringify({ nfeId: 'nfe_http_1' }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (mode === 'pending') {
+      return new Response(JSON.stringify({ nfeId: 'nfe_http_1', status: 'EmProcessoDeAutorizacao' }), {
+        status: 200, headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({ nfeId: 'nfe_http_1', status: 'Autorizada' }), {
+      status: 200, headers: { 'content-type': 'application/json' },
+    });
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+  mode = 'pending';
+  const processing = await fetch(processUrl, { method: 'POST', headers: { authorization: 'Bearer ' + token } });
+  assert.equal(processing.status, 201);
+  assert.equal((await processing.json()).state, 'UNKNOWN');
+  const stillUnknown = await fetch(reconcileUrl, { method: 'POST', headers: { authorization: 'Bearer ' + token } });
+  assert.equal(stillUnknown.status, 201);
+  assert.equal((await stillUnknown.json()).state, 'UNKNOWN');
+  mode = 'authorized';
+  const reconciled = await fetch(reconcileUrl, { method: 'POST', headers: { authorization: 'Bearer ' + token } });
+  assert.equal(reconciled.status, 201);
+  const issued = await reconciled.json();
+  assert.equal(issued.state, 'ISSUED');
+  assert.equal(issued.documentIssuanceAvailable, true);
+  assert.equal((await fetch(processUrl, { method: 'POST', headers: { authorization: 'Bearer ' + token } })).status, 409);
+});
+
+test('lista HTTP de recibos fiscais Sandbox exige OWNER e omite PII', async t => {
+  const { receipt, token, outsider, url } = await fiscalFixture(t);
+  const listUrl = url.replace(/\/receipts\/[^/]+\/nfse-draft$/, '/receipts');
+  assert.equal((await fetch(listUrl)).status, 401);
+  assert.equal((await fetch(listUrl, { headers: { authorization: 'Bearer ' + outsider.token } })).status, 404);
+  const response = await fetch(listUrl, { headers: { authorization: 'Bearer ' + token } });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('cache-control'), /no-store/);
+  const body = await response.json();
+  assert.equal(body.environment, 'SANDBOX');
+  assert.equal(typeof body.transportAvailable, 'boolean');
+  assert.equal(body.items.length, 1);
+  assert.equal(body.items[0].id, receipt.id);
+  assert.equal(body.items[0].number, receipt.number);
+  assert.equal(body.items[0].amountCents, receipt.amountCents);
+  assert.equal(body.items[0].draftReady, false);
+  assert.equal(body.items[0].prepared, false);
+  assert.equal(body.items[0].emissionState, null);
+  assert.equal(body.items[0].documentIssuanceAvailable, false);
+  assert.equal('billingSnapshot' in body.items[0], false);
+  assert.equal('taxId' in body.items[0], false);
+  assert.equal('email' in body.items[0], false);
+});
+
+test('G2.14: recibo de pedido agrupado PAID entra na lista e aceita prévia fiscal', async t => {
+  const { db, org, owner, receipt, setup } = await fiscalFixture(t);
+  const paidAt = new Date('2026-10-02');
+  const event = await db.event.findFirstOrThrow({ where: { id: receipt.eventId, organizationId: org.id } });
+  const category = await db.eventRegistrationCategory.findFirstOrThrow({ where: { eventId: event.id } });
+  const lot = await db.eventRegistrationLot.findFirstOrThrow({ where: { eventId: event.id } });
+  const scope = { organizationId: org.id, eventId: event.id };
+  const reservations = [];
+  for (let i = 0; i < 2; i += 1) {
+    reservations.push(await db.eventRegistrationReservation.create({
+      data: {
+        ...scope, categoryId: category.id, lotId: lot.id,
+        protocol: randomUUID().slice(0, 16), idempotencyKeyHash: randomUUID(),
+        payloadHash: randomUUID(), identityHash: randomUUID(), emailHash: randomUUID(),
+        registrationData: {}, basePriceCents: 750, finalPriceCents: 750,
+        status: 'CONFIRMED', confirmedAt: paidAt,
+      },
+    }));
+  }
+  const order = await db.eventRegistrationOrder.create({
+    data: {
+      ...scope, idempotencyKeyHash: randomUUID(), payloadHash: randomUUID(),
+      status: 'CONFIRMED', subtotalCents: 1500, expiresAt: null,
+    },
+  });
+  for (const [position, reservation] of reservations.entries()) {
+    await db.eventRegistrationOrderEntry.create({
+      data: {
+        ...scope, orderId: order.id, position, categoryId: category.id, lotId: lot.id,
+        reservationId: reservation.id, identityHash: randomUUID(), emailHash: randomUUID(),
+        basePriceCents: 750, finalPriceCents: 750,
+      },
+    });
+  }
+  const orderCheckout = await db.eventRegistrationOrderCheckout.create({
+    data: {
+      ...scope, orderId: order.id, idempotencyKeyHash: randomUUID(), requestHash: randomUUID(),
+      amountCents: 1500, expiresAt: paidAt, paidAt, status: 'PAID',
+      sellerSnapshot: { kind: 'COMPANY', legalName: 'Fiscal', taxId: '00000000000191', revision: 1 },
+      commissionLines: reservations.map((reservation) => ({ reservationId: reservation.id, buyerCents: 750 })),
+    },
+  });
+  const orderReceipts = [];
+  for (const reservation of reservations) {
+    orderReceipts.push(await db.eventRegistrationPaymentReceipt.create({
+      data: {
+        ...scope, reservationId: reservation.id, orderCheckoutId: orderCheckout.id,
+        number: randomUUID().slice(0, 20), sellerSnapshot: {}, amountCents: 750, paidAt,
+      },
+    }));
+  }
+
+  const { listSandboxFiscalReceipts } = await import('../dist/nfse-sandbox-receipt-list.js');
+  const listed = await listSandboxFiscalReceipts(db, owner.id, event.id);
+  const listedIds = new Set(listed.items.map((item) => item.id));
+  assert.equal(listedIds.has(receipt.id), true, 'recibo individual permanece elegível');
+  assert.equal(orderReceipts.every((row) => listedIds.has(row.id)), true);
+
+  const { readOrPrepareFiscalDraft } = await import('../dist/nfse-draft-store.js');
+  const draft = await readOrPrepareFiscalDraft(db, owner.id, event.id, orderReceipts[0].id, { setup });
+  assert.equal(draft.amountCents, 750);
+  assert.equal(await db.fiscalReceiptDraft.count({ where: { receiptId: orderReceipts[0].id } }), 1);
+
+  await db.eventRegistrationOrderCheckout.update({
+    where: { id: orderCheckout.id }, data: { status: 'CANCELED' },
+  });
+  await assert.rejects(
+    readOrPrepareFiscalDraft(db, owner.id, event.id, orderReceipts[1].id, { setup }),
+    (error) => error.getStatus?.() === 404,
+  );
 });

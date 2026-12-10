@@ -2,6 +2,8 @@ import { ScientificReviewDistributionController } from './scientific-review-dist
 import { ScientificReviewDistributionService } from './scientific-review-distribution.service';
 import { EventCommunicationAudienceController } from './event-communication-audience.controller';
 import { EventCommunicationAudienceService } from './event-communication-audience.service';
+import { EventAuthorCommunicationConsentController } from './event-author-communication-consent.controller';
+import { EventAuthorCommunicationConsentService } from './event-author-communication-consent.service';
 import { EventCommunicationController } from './event-communication.controller';
 import { EventCommunicationService } from './event-communication.service';
 import { EventCommunicationReceiptController } from './event-communication-receipt.controller';
@@ -194,6 +196,7 @@ import { TransmissionService } from './transmission.service';
     ExhibitorCompanyController,
     ExhibitorIdentityController,
     EventCommunicationAudienceController,
+    EventAuthorCommunicationConsentController,
     EventCommunicationController,
     EventCommunicationBatchController,
     EventCommunicationReceiptController,
@@ -283,6 +286,7 @@ import { TransmissionService } from './transmission.service';
       inject: [PrismaService],
     },
     EventCommunicationAudienceService,
+    EventAuthorCommunicationConsentService,
     EventCommunicationService,
     EventCommunicationBatchService,
     EventCommunicationDispatchService,

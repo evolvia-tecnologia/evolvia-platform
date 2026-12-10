@@ -612,7 +612,8 @@ test('capacidade de simulação da página exige OWNER ativo e ambas as configur
   const simulation = 'EVOLVIA_REFUND_SIMULATION_ORGANIZATION_ID';
   const sandbox = 'ASAAS_REFUND_SANDBOX_ORGANIZATION_ID';
   const token = 'ASAAS_REFUND_SANDBOX_TOKEN';
-  const saved = [simulation, sandbox, token].map(key => [key, process.env[key]]);
+  const execution = 'ASAAS_REFUND_SANDBOX_EXECUTION_ORGANIZATION_ID';
+  const saved = [simulation, sandbox, token, execution].map(key => [key, process.env[key]]);
   t.after(() => {
     for (const [key, value] of saved) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
@@ -622,14 +623,25 @@ test('capacidade de simulação da página exige OWNER ativo e ambas as configur
   process.env[sandbox] = organizationId;
   process.env[token] = 'token-sintetico';
   const list = () => refunds.listRequests(people.owner.id, event.id, { status: 'APPROVED' });
-  assert.deepEqual(await list(), { items: [], nextCursor: null, canSimulateRefund: true });
+  delete process.env[execution];
+  assert.deepEqual(await list(), { items: [], nextCursor: null, canSimulateRefund: true, canProcessSandboxRefund: false });
+  process.env[execution] = organizationId;
+  assert.equal((await list()).canProcessSandboxRefund, true);
+  process.env[execution] = otherOrganizationId;
+  assert.equal((await list()).canProcessSandboxRefund, false);
+  process.env[execution] = organizationId;
+  assert.equal((await refunds.listRequests(people.outsider.id, other.id)).canProcessSandboxRefund, false);
   assert.equal((await refunds.listRequests(people.outsider.id, other.id)).canSimulateRefund, false);
   await rejects(refunds.listRequests(people.outsider.id, event.id), 404);
   for (const role of ['ADMIN','MANAGER','OWNER']) {
     const member = await user('cap-' + role);
     await prisma.organizationMembership.create({data:{organizationId,userId:member.id,role,status:role==='OWNER'?'SUSPENDED':'ACTIVE'}});
     if (role === 'OWNER') await rejects(refunds.listRequests(member.id, event.id),404);
-    else assert.equal((await refunds.listRequests(member.id,event.id)).canSimulateRefund,false);
+    else {
+      const page = await refunds.listRequests(member.id,event.id);
+      assert.equal(page.canSimulateRefund, false);
+      assert.equal(page.canProcessSandboxRefund, false);
+    }
   }
   for (const key of [simulation,sandbox,token]) {
     const original=process.env[key];
@@ -704,6 +716,9 @@ async function verifyRefundRecovery(t, amountCents, refundEvent) {
   await rejects(refunds.processSandboxRefund(people.outsider.id, event.id, req.id), 404);
   const results = await Promise.all([run(refunds), run(refunds)]);
   assert.ok(results.every(result => result.processingStatus === 'PROCESSING'));
+  const listed = async () => (await refunds.listRequests(people.owner.id, event.id)).items.find(row => row.id === req.id);
+  assert.equal((await listed()).sandboxProcessingStatus, 'PROCESSING');
+  assert.equal((await listed()).canRetrySandboxRefund, false);
   assert.equal(posts, 1);
   const restarted = new RegistrationRefundService(prisma, new AuthorizationService(prisma));
   const notification = { event: refundEvent, payment: { id: paymentId, status: 'REFUNDED' } };
@@ -743,6 +758,8 @@ async function verifyRefundRecovery(t, amountCents, refundEvent) {
   process.env.ASAAS_REFUND_SANDBOX_EXECUTION_ORGANIZATION_ID = organizationId;
   assert.deepEqual(await Promise.all([postWebhook('webhook-fixture'), postWebhook('webhook-fixture')]), [200, 200]);
   assert.equal(await localStatus(), 'RECONCILED');
+  assert.equal((await listed()).sandboxProcessingStatus, 'RECONCILED');
+  assert.equal((await listed()).canRetrySandboxRefund, false);
   notification.event = 'PAYMENT_REFUND_IN_PROGRESS';
   history[0].status = 'PENDING';
   assert.equal(await postWebhook('webhook-fixture'), 200);
@@ -969,10 +986,25 @@ test('sandbox Pix permite uma única reiteração explícita após HTTP 400 defi
   assert.equal(first.moneyReturned, false);
   const failed = await prisma.sandboxRefundOperation.findUniqueOrThrow({ where: { requestId: req.id } });
   assert.equal(failed.attempts, 1);
+  const listed = async () => (await refunds.listRequests(people.owner.id, event.id)).items.find(row => row.id === req.id);
+  assert.equal((await listed()).sandboxProcessingStatus, 'FAILED');
+  assert.equal((await listed()).canCheckSandboxRetry, true);
+  assert.equal((await listed()).canRetrySandboxRefund, false);
+  const eligibility = () => refunds.sandboxRetryEligibility(people.owner.id, event.id, req.id);
+  await rejects(refunds.sandboxRetryEligibility(people.outsider.id, event.id, req.id), 404);
+  history = [{ description: 'Evolvia/' + req.id, value: 7.5, status: 'CANCELLED' }];
+  assert.deepEqual(await eligibility(), { requestId: req.id, environment: 'SANDBOX', eligible: false });
+  assert.equal((await listed()).canRetrySandboxRefund, false);
+  assert.equal(posts, 1, 'consulta de elegibilidade jamais envia POST');
+  history = [];
+  assert.deepEqual(await eligibility(), { requestId: req.id, environment: 'SANDBOX', eligible: true });
+  assert.equal(posts, 1);
   // Two owners call simultaneously: only one may claim the second and final POST.
   const second = await Promise.all([execute(), execute()]);
   assert.ok(second.every(r => r.processingStatus === 'PROCESSING' && r.moneyReturned === false));
   assert.equal(posts, 2);
+  assert.equal((await listed()).sandboxProcessingStatus, 'PROCESSING');
+  assert.equal((await listed()).canRetrySandboxRefund, false);
   assert.equal((await prisma.sandboxRefundOperation.findUniqueOrThrow({ where: { requestId: req.id } })).attempts, 2);
   await execute();
   assert.equal(posts, 2);

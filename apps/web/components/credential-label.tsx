@@ -68,13 +68,13 @@ export default function CredentialLabel({ label, preview = false }: { label: Cre
     : undefined;
 
   const qrNode = label.qr ? (
-    <div className={sideQr && ordered ? styles.orderedQr : styles.codes} style={qrAlignStyle}>
+    <div className={sideQr && ordered ? styles.orderedQr : styles.codes} style={qrAlignStyle} data-a11y-speak="off">
       <CredentialQr code={label.qr} compact />
     </div>
   ) : null;
 
   const barcodeNode = label.barcode && !layout.invalidBarcode ? (
-    <div className={styles.barcode}><CredentialBarcode value={label.barcode} /></div>
+    <div className={styles.barcode} data-a11y-speak="off"><CredentialBarcode value={label.barcode} /></div>
   ) : null;
 
   const primeiroCodigo = ordered?.find(item => item.kind === 'qr' || item.kind === 'barcode');

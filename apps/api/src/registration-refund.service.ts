@@ -419,11 +419,15 @@ export class RegistrationRefundService {
         createdAt: true,
         decidedAt: true,
         preparedAmountCents: true, sandboxPaymentId: true, mockReceipt: { select: { reconciledAt: true } },
+        sandboxOperation: { select: { status: true, attempts: true, reconciledAt: true } },
         reservation: { select: { protocol: true } },
       },
     });
     const page = rows.slice(0, REFUND_PAGE_SIZE);
+    const canProcessSandboxRefund = event.organizerRole === MembershipRole.OWNER
+      && organizationId === this.sandboxRecoveryAccount()?.org;
     return {
+      canProcessSandboxRefund,
       canSimulateRefund: event.organizerRole === MembershipRole.OWNER
         && organizationId === simulationOrganization(),
       items: page.map((row) => ({
@@ -437,6 +441,12 @@ export class RegistrationRefundService {
         decidedAt: row.decidedAt?.toISOString() ?? null,
         preparedAmountCents: row.preparedAmountCents,
         sandboxPaymentIdentified: row.sandboxPaymentId !== null,
+        sandboxProcessingStatus: row.sandboxOperation?.status === 'RECONCILED' && !row.sandboxOperation.reconciledAt
+          ? 'PROCESSING' : row.sandboxOperation?.status ?? null,
+        // Listing never authorizes another POST from local FAILED alone.
+        canCheckSandboxRetry: canProcessSandboxRefund && row.status === 'APPROVED'
+          && row.sandboxOperation?.status === 'FAILED' && row.sandboxOperation.attempts === 1,
+        canRetrySandboxRefund: false,
         mockRefundStatus: row.mockReceipt ? (row.mockReceipt.reconciledAt ? 'RECONCILED' : 'ISSUED') : null,
       })),
       nextCursor: rows.length > REFUND_PAGE_SIZE ? page.at(-1)?.id ?? null : null,
@@ -574,7 +584,7 @@ export class RegistrationRefundService {
     });
   }
 
-  async processSandboxRefund(userId: string, eventId: string, requestId: string) {
+  private async sandboxRefundContext(userId: string, eventId: string, requestId: string) {
     const fields = { providerCheckoutId: true, provider: true, amountCents: true, status: true, paidAt: true } as const;
     const where = { id: requestId, eventId, reservation: { event: { organization: {
       memberships: { some: { userId, role: MembershipRole.OWNER, status: 'ACTIVE' as const } },
@@ -586,8 +596,6 @@ export class RegistrationRefundService {
     });
     if (!initial) throw new NotFoundException('Pedido não encontrado.');
     const { sandboxOperation, ...request } = initial;
-    // A duplicate already in flight before rejection is not an explicit retry.
-    const retryRequested = sandboxOperation?.status === 'FAILED' && sandboxOperation.attempts === 1;
     const { organizationId } = request;
     const token = process.env.ASAAS_REFUND_SANDBOX_TOKEN?.trim();
     if (!token || process.env.ASAAS_REFUND_SANDBOX_ORGANIZATION_ID !== organizationId ||
@@ -602,6 +610,25 @@ export class RegistrationRefundService {
     }
     const op = { requestId, paymentId: request.sandboxPaymentId, checkoutId: checkout.providerCheckoutId,
       amountCents: request.preparedAmountCents, checkoutCents: checkout.amountCents };
+    return { where, select, sandboxOperation, request, organizationId, token, op };
+  }
+
+  async sandboxRetryEligibility(userId: string, eventId: string, requestId: string) {
+    const { sandboxOperation, organizationId, token, op } = await this.sandboxRefundContext(userId, eventId, requestId);
+    const result = { requestId, environment: 'SANDBOX', eligible: false };
+    if (sandboxOperation?.status !== 'FAILED' || sandboxOperation.attempts !== 1 ||
+        sandboxOperation.organizationId !== organizationId || sandboxOperation.eventId !== eventId ||
+        sandboxOperation.paymentId !== op.paymentId || sandboxOperation.amountCents !== op.amountCents ||
+        sandboxOperation.reconciledAt) return result;
+    const observed = inspectSandboxPayment(op, await readSandboxPayment(op.paymentId, token));
+    return { ...result, eligible: !observed.matched && observed.eligible };
+  }
+
+  async processSandboxRefund(userId: string, eventId: string, requestId: string) {
+    const { where, select, sandboxOperation, request, organizationId, token, op } =
+      await this.sandboxRefundContext(userId, eventId, requestId);
+    // A duplicate already in flight before rejection is not an explicit retry.
+    const retryRequested = sandboxOperation?.status === 'FAILED' && sandboxOperation.attempts === 1;
     if (sandboxOperation?.status === 'RECONCILED') {
       if (sandboxOperation.organizationId !== organizationId || sandboxOperation.eventId !== eventId ||
           sandboxOperation.paymentId !== op.paymentId || sandboxOperation.amountCents !== op.amountCents ||

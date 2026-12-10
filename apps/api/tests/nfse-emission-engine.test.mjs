@@ -86,10 +86,11 @@ test('SEGURANÇA: a frase é conferida ANTES de qualquer outra coisa', () => {
   assert.equal(r.refusal, 'missing_confirmation');
 });
 
-test('provedor desconhecido é recusado; só os dois do contrato interno passam', () => {
-  for (const provider of ['', 'sefaz', 'ENOTAS', 'enotas2', null, 1, {}]) {
+test('provedor desconhecido é recusado; só enotas (transporte registrado) autoriza', () => {
+  for (const provider of ['', 'sefaz', 'ENOTAS', 'enotas2', 'notazz', null, 1, {}]) {
     assert.equal(authorizeEmission(pedido({ provider })).refusal, 'unknown_provider', String(provider));
   }
+  assert.deepEqual([...PROVIDERS], ['enotas']);
   for (const provider of PROVIDERS) {
     assert.equal(authorizeEmission(pedido({ provider })).allowed, true, provider);
   }
