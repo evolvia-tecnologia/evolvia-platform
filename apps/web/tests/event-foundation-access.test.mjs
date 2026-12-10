@@ -143,6 +143,12 @@ test('visão geral carregada mostra prorrogação, local, imagens e lotes sem gr
           ['Categorias e lotes', '/eventos/evento-qa/painel/inscricoes/categorias-lotes'],
         ]);
         assert.equal(tree.root.findAllByType('h3').some((heading) => text(heading) === 'Informações do evento'), false);
+        const headings = tree.root.findAllByType('h2').map((heading) => text(heading));
+        assert.equal(headings.includes('Responsável financeiro'), false);
+        assert.equal(headings.includes('Certificados'), false);
+        const hrefs = tree.root.findAllByType('a').map((link) => link.props.href);
+        assert.equal(hrefs.some((href) => String(href).endsWith('/painel/financeiro')), false);
+        assert.equal(hrefs.some((href) => String(href).endsWith('/painel/show')), false);
         assert.deepEqual(calls, [
           { path: '/event-wizard/evento-qa', method: undefined },
           { path: '/events/evento-qa/operators/me/capabilities', method: undefined },
@@ -188,6 +194,32 @@ test('visão geral mostra a data já salva e a pendência sem nova gravação', 
         ]);
       });
   }
+});
+
+test('visão geral com show e recursos ativos mostra atalhos condicionais', async () => {
+  await withTree(async (path) => {
+    if (path === '/events/evento-qa/operators/me/capabilities') return { papel: 'OWNER', escopado: false, acoes: [] };
+    return eventPayload('ENTERTAINMENT', 'Show ou entretenimento');
+  }, false,
+    ({ Dashboard }) => React.createElement(Dashboard, { eventId: 'evento-qa', section: 'overview' }),
+    async (tree) => {
+      const hrefs = tree.root.findAllByType('a').map((link) => link.props.href);
+      assert.equal(hrefs.some((href) => String(href).endsWith('/painel/show')), true);
+      assert.equal(hrefs.some((href) => String(href).endsWith('/painel/financeiro')), false);
+      assert.equal(hrefs.some((href) => String(href).endsWith('/painel/certificados')), false);
+    });
+  await withTree(async (path) => {
+    if (path === '/events/evento-qa/operators/me/capabilities') return { papel: 'OWNER', escopado: false, acoes: [] };
+    const payload = eventPayload('CORPORATE_TRAINING', 'Convenção');
+    payload.answers.capabilities = ['payment', 'certificate'];
+    return payload;
+  }, false,
+    ({ Dashboard }) => React.createElement(Dashboard, { eventId: 'evento-qa', section: 'overview' }),
+    async (tree) => {
+      const headings = tree.root.findAllByType('h2').map((heading) => text(heading));
+      assert.equal(headings.includes('Responsável financeiro'), true);
+      assert.equal(headings.includes('Certificados'), true);
+    });
 });
 
 /**
