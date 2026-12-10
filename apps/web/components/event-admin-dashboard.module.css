@@ -179,10 +179,20 @@
 
 .navItem:focus-visible,
 .menuButton:focus-visible,
-.primaryButton:focus-visible,
-.secondaryButton:focus-visible,
 .breadcrumb a:focus-visible {
+  outline: 3px solid var(--color-focus-on-light);
+  outline-offset: 2px;
+  box-shadow:var(--shadow-focus-visible-dual);
+}
+
+.primaryButton:focus-visible {
   outline: 3px solid var(--color-focus-on-dark);
+  outline-offset: 2px;
+  box-shadow:var(--shadow-focus-visible-dual);
+}
+
+.secondaryButton:focus-visible {
+  outline: 3px solid var(--color-focus-on-light);
   outline-offset: 2px;
   box-shadow:var(--shadow-focus-visible-dual);
 }
@@ -215,12 +225,14 @@
 
 .navItem strong {
   font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
 }
 
 .navItem small {
   color: var(--color-text-muted);
   font-size: var(--font-size-xs);
   line-height:var(--line-height-ui);
+  overflow-wrap: anywhere;
 }
 
 .sidebarFooter {
@@ -373,6 +385,70 @@
 .metrics strong {
   margin: auto 0 var(--space-2);
   font-size: var(--font-size-2xl);
+}
+
+.schedule {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  margin-bottom: var(--space-20);
+  padding: var(--space-20);
+  border: 1px solid var(--color-on-dark-muted);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-soft);
+}
+
+.schedule h2 {
+  margin: var(--space-4) 0 0;
+  color: var(--color-text-strong);
+  font-size: var(--font-size-xl);
+  line-height: var(--line-height-heading);
+  overflow-wrap: anywhere;
+}
+
+.schedule p {
+  max-width: 70ch;
+  margin: 0;
+  color: var(--color-text-muted);
+}
+
+.scheduleFacts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-12);
+  margin: 0;
+}
+
+.scheduleFacts div {
+  min-width: 0;
+}
+
+.scheduleFacts dt {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: var(--letter-spacing-label);
+  text-transform: uppercase;
+}
+
+.scheduleFacts dd {
+  margin: var(--space-4) 0 0;
+  color: var(--color-text-strong);
+  font-weight: var(--font-weight-bold);
+  overflow-wrap: anywhere;
+}
+
+.schedule .actionLinks .primaryButton,
+.schedule .actionLinks .secondaryButton {
+  flex: 1 1 12rem;
+  min-width: 0;
+  min-height: 44px;
+  padding: var(--space-8) var(--space-16);
+  overflow-wrap: anywhere;
+  text-align: center;
+  white-space: normal;
 }
 
 .metrics small {
@@ -966,6 +1042,7 @@
     width: 100%;
   }
 
+  .scheduleFacts,
   .quickGrid,
   .metrics,
   .twoColumns,

@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from './prisma.service.ts';
 import { conferirPlano, ehCorridaDeConcessao, planejarConcessao, planejarRevogacao, proximaSequencia } from './operator-capability-transaction.ts';
+import { identidadeDoEventoParaOperador } from './operator-event-identity.ts';
 import type { AcaoDeOperador, Concessao, PapelNaOrganizacao } from './operator-capability-policy.ts';
+import type { IdentidadeDoEventoParaOperador } from './operator-event-identity.ts';
 
 /**
  * O que `contextoDoAtor` precisa do Prisma. Existe para que o MESMO método
@@ -16,6 +18,12 @@ export interface ContextoDoAtor {
   readonly papel: PapelNaOrganizacao;
   readonly capacidadesDoEvento: readonly string[];
   readonly concessoes: readonly Concessao[];
+  /**
+   * Identidade mínima do evento, para a interface do operador (CL01-B). Lista
+   * branca de dois textos, nunca o registro do evento: ver
+   * `operator-event-identity.ts`.
+   */
+  readonly evento: IdentidadeDoEventoParaOperador;
 }
 
 export interface PedidoDeGestaoNoBanco {
@@ -62,7 +70,12 @@ export class OperatorCapabilityRepository {
   ): Promise<ContextoDoAtor | null> {
     const evento = await cliente.event.findUnique({
       where: { id: eventId },
-      select: { organizationId: true, capabilities: { where: { status: 'ACTIVE' }, select: { code: true } } },
+      select: {
+        organizationId: true,
+        name: true,
+        organization: { select: { name: true } },
+        capabilities: { where: { status: 'ACTIVE' }, select: { code: true } },
+      },
     });
     if (!evento || !evento.organizationId) return null;
     const organizationId = evento.organizationId;
@@ -82,6 +95,7 @@ export class OperatorCapabilityRepository {
       organizationId,
       papel: String(membership.role) as PapelNaOrganizacao,
       capacidadesDoEvento: evento.capabilities.map((c) => c.code),
+      evento: identidadeDoEventoParaOperador(evento),
       concessoes: ativas.map((c) => ({
         organizationId,
         eventId,

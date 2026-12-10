@@ -26,6 +26,12 @@ const FALLBACK: Field[] = [
   { code: 'barcode', label: 'Código de barras' },
   { code: 'job_title', label: 'Cargo / função' },
 ];
+// Os códigos de exemplo têm o MESMO comprimento dos reais: o QR assinado (EVQ1) e o
+// alias compacto de 32 dígitos do código de barras. Assim a prévia oficial calcula o
+// mesmo layout (largura Code 128, zona silenciosa, bloqueio) do posto, do totem e da
+// reimpressão. Nunca usar um marcador curto: ele esconderia uma etiqueta que não cabe.
+export const PREVIEW_QR_SAMPLE = `EVQ1.${'a'.repeat(25)}.${'0123456789abcdef'.repeat(4)}`;
+export const PREVIEW_BARCODE_SAMPLE = '92' + '720485193640271859304627185041';
 const SAMPLES: Record<string, string> = {
   preferred_name: 'Ana Pesquisadora', full_name: 'Ana Beatriz Martins',
   institution: 'Empresa Exemplo', city_state: 'Osasco / SP', job_title: 'Palestrante',
@@ -133,8 +139,8 @@ export default function CredentialCategoryTemplates({
   const preview: CredentialLabelData = visibleTemplate ? {
     eventName: 'Exemplo de evento', name: null, company: null, lines: [], category: null,
     protocol: 'EXEMPLO-0001',
-    qr: visibleTemplate.fields.includes('qr') ? 'EVQ1.preview' : null,
-    barcode: visibleTemplate.fields.includes('barcode') ? 'EVB1.preview' : null, widthMm, heightMm,
+    qr: visibleTemplate.fields.includes('qr') ? PREVIEW_QR_SAMPLE : null,
+    barcode: visibleTemplate.fields.includes('barcode') ? PREVIEW_BARCODE_SAMPLE : null, widthMm, heightMm,
     orderedContent: visibleTemplate.fields.map((code) => ({
       code, kind: code === 'qr' ? 'qr' as const : code === 'barcode' ? 'barcode' as const : 'text' as const,
       value: code === 'qr' || code === 'barcode' ? '' : sample(code),
@@ -148,8 +154,8 @@ export default function CredentialCategoryTemplates({
     lines: legacyExtraFields.map(legacyValue).filter(Boolean),
     category: labelConfig?.showCategory !== false ? selectedCategory?.name ?? 'Categoria' : null,
     protocol: 'EXEMPLO-0001', codeMode: legacyCodeMode,
-    qr: legacyCodeMode === 'BARCODE' ? null : 'EVQ1.preview',
-    barcode: legacyCodeMode === 'QR' ? null : 'EVB1.preview',
+    qr: legacyCodeMode === 'BARCODE' ? null : PREVIEW_QR_SAMPLE,
+    barcode: legacyCodeMode === 'QR' ? null : PREVIEW_BARCODE_SAMPLE,
     widthMm, heightMm,
   };
 
@@ -263,7 +269,7 @@ export default function CredentialCategoryTemplates({
                       <option value="left">À esquerda</option><option value="center">Centralizado</option><option value="right">À direita</option>
                     </select>
                   </label>}
-                  {code === 'barcode' && <p>O código de barras usa toda a largura disponível para favorecer a leitura no scanner.</p>}
+                  {code === 'barcode' && <p>O código de barras fica lado a lado com o QR na largura útil reservada, preservando a proporção do Code128.</p>}
                   {code !== 'qr' && code !== 'barcode' && <>
                     <label className={styles.boldOption}><input type="checkbox" aria-label={`Negrito de ${display(code)}`} disabled={busy || !organizer}
                       checked={(ownStyle(code) ?? DEFAULT_STYLE).bold} onChange={(event) => changeStyle(code, { bold: event.target.checked })} /> Negrito</label>
@@ -317,7 +323,7 @@ export default function CredentialCategoryTemplates({
               : savedTemplate
                 ? 'Modelo salvo e utilizado na impressão desta categoria.'
                 : 'Etiqueta histórica em uso nesta categoria (sem modelo próprio salvo).'}</p>
-            <p>Dados fictícios para visualização · {widthMm / 10} × {heightMm / 10} cm. A impressão utiliza dados reais da inscrição.</p>
+            <p>Dados fictícios para visualização · {widthMm / 10} × {heightMm / 10} cm. Reduzir para caber ativo. A impressão utiliza o mesmo layout e dados reais da inscrição.</p>
             <CredentialLabel label={preview} preview />
           </aside>
         </div>
