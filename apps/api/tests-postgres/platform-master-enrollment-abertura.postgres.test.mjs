@@ -137,9 +137,10 @@ function sqlDeAbertura(titular, { minutos = 15 } = {}) {
   });
 }
 
-function abrir(schema, sql) {
+function abrir(schema, sql, fuso = 'UTC') {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRawUnsafe(`SET LOCAL search_path TO "${schema}", public`);
+    await tx.$queryRaw`SELECT set_config('TimeZone', ${fuso}, true)`;
     await tx.$executeRawUnsafe(blocoDo(sql));
   }, { timeout: 20_000, maxWait: 20_000 });
 }
@@ -151,7 +152,7 @@ const contar = async (schema, onde) => {
   return Number(linhas[0].total);
 };
 
-const janelasAbertas = (schema) => contar(schema, `WHERE "consumedAt" IS NULL AND "revokedAt" IS NULL AND "expiresAt" > now()`);
+const janelasAbertas = (schema) => contar(schema, `WHERE "consumedAt" IS NULL AND "revokedAt" IS NULL AND "expiresAt" > timezone('utc', now())`);
 const janelasTotais = (schema) => contar(schema, '');
 
 const linhasDaTrilha = async (schema) => {
@@ -232,7 +233,7 @@ test('janela vencida não bloqueia a abertura seguinte', async () => {
 
   await abrir(schema, sqlDeAbertura(titular, { minutos: 1 }));
   await prisma.$executeRawUnsafe(
-    `UPDATE "${schema}"."PlatformMasterEnrollmentWindow" SET "expiresAt" = now() - interval '1 second'`,
+    `UPDATE "${schema}"."PlatformMasterEnrollmentWindow" SET "expiresAt" = timezone('utc', now()) - interval '1 second'`,
   );
 
   await abrir(schema, sqlDeAbertura(titular));
@@ -240,3 +241,22 @@ test('janela vencida não bloqueia a abertura seguinte', async () => {
   assert.equal(await janelasAbertas(schema), 1);
   assert.equal(await linhasDaTrilha(schema), 2);
 });
+
+for (const fuso of ['UTC', 'America/Sao_Paulo', 'Asia/Tokyo']) {
+  test('janela usa prazo UTC e bloqueia segunda abertura em ' + fuso, async () => {
+    const schema = await schemaIsolado();
+    const titular = await titularComIdentidade(schema);
+    const antes = Date.now();
+    await abrir(schema, sqlDeAbertura(titular, { minutos: 15 }), fuso);
+    const depois = Date.now();
+    const [janela] = await prisma.$queryRawUnsafe(
+      `SELECT (extract(epoch FROM "expiresAt" AT TIME ZONE 'UTC') * 1000)::float8 AS ms
+         FROM "${schema}"."PlatformMasterEnrollmentWindow"`,
+    );
+    assert.ok(janela.ms >= antes + 900_000 - 1000 && janela.ms <= depois + 900_000 + 1000,
+      'prazo da janela precisa ser independente do fuso da sessão');
+    await assert.rejects(() => abrir(schema, sqlDeAbertura(titular), fuso), /autorizacao aberta/i);
+    assert.equal(await janelasTotais(schema), 1);
+    assert.equal(await linhasDaTrilha(schema), 1);
+  });
+}

@@ -112,9 +112,9 @@ test('revoga por UPDATE, nunca por DELETE, e so o que esta ABERTO', () => {
   const s = sql();
   assert.ok(!s.includes('DELETE FROM'), 'DELETE perderia a auditoria da janela');
   const alvo = s.slice(s.indexOf('UPDATE "PlatformMasterEnrollmentWindow"'), s.indexOf('GET DIAGNOSTICS'));
-  assert.ok(alvo.includes('"revokedAt" = now()'));
+  assert.ok(alvo.includes("\"revokedAt\" = timezone('utc', now())"));
   assert.ok(alvo.includes('"challengeHash" = NULL'), 'desafio gravado sem uso continuaria na linha');
-  for (const condicao of ['"consumedAt" IS NULL', '"revokedAt" IS NULL', '"expiresAt" > now()']) {
+  for (const condicao of ['"consumedAt" IS NULL', '"revokedAt" IS NULL', "\"expiresAt\" > timezone('utc', now())"]) {
     assert.ok(alvo.includes(condicao), `o UPDATE alcanca linha que nao devia: falta ${condicao}`);
   }
 });
@@ -212,6 +212,16 @@ test('montarSql nao confia no chamador: revalida identidade e correlacao', () =>
   // `decidirEntrada`.
   assert.throws(() => montarSql({ ...base(), identidade: 'id com espaco' }), /identidade/u);
   assert.throws(() => montarSql({ ...base(), correlacao: 'com espaco' }), /correlacao/u);
+});
+
+test('montarSql revalida email e justificativa em chamadas diretas', () => {
+  for (const email of ['', 'invalido', `${'a'.repeat(250)}@x.org`, null]) {
+    assert.throws(() => sql({ email }), { message: MOTIVOS.email_invalido });
+  }
+  for (const nota of ['', '   ', 'x'.repeat(201), null]) {
+    assert.throws(() => sql({ nota }), { message: MOTIVOS.nota_invalida });
+  }
+  assert.doesNotThrow(() => sql({ nota: 'x'.repeat(200) }));
 });
 
 test('idEstiloCuid tem a forma que a coluna exige', () => {

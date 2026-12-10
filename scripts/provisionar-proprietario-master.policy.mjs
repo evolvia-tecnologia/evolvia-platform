@@ -67,6 +67,7 @@ export const MOTIVOS = {
   email_invalido: 'Recusado: informe --email com o endereço da conta que será proprietária.',
   nota_obrigatoria: 'Recusado: informe --nota com quem autorizou este provisionamento.',
   nota_muito_longa: `Recusado: a nota deve ter no máximo ${LIMITE_DA_NOTA} caracteres.`,
+  valor_com_marca: 'Recusado: valor contém a marca de delimitação do bloco SQL.',
   nota_com_controle: 'Recusado: a nota deve ser texto imprimível de uma linha.',
   segundo_proprietario_por_script:
     'Recusado: --permitir-segundo-proprietario foi REMOVIDO. Ele desligava por completo a guarda de proprietário único, que é a única coisa que este script existe para garantir — com a flag, nasciam dois OWNER ativos. Nomear um segundo proprietário é prerrogativa do proprietário principal, pela Área Master, com trilha de auditoria e autoria preservada. Não há caminho por script para isso.',
@@ -139,6 +140,7 @@ export function decidirEntrada(entrada) {
   const notaLimpa = texto(nota);
   if (notaLimpa === '') return recusa('nota_obrigatoria');
   if (notaLimpa.length > LIMITE_DA_NOTA) return recusa('nota_muito_longa');
+  if (notaLimpa.includes('$evolvia$')) return recusa('valor_com_marca');
   if (!NOTA_ACEITA.test(notaLimpa)) return recusa('nota_com_controle');
 
   return { permitido: true, motivo: null, mensagem: null, email: emailLimpo, nota: notaLimpa, host };
@@ -179,6 +181,7 @@ export function idEstiloCuid(sorteia = (limite) => randomInt(limite)) {
 /** Literal SQL. Só é chamada depois de `decidirEntrada`, que já restringiu o
  *  conjunto de caracteres; a duplicação da apóstrofe é a segunda barreira. */
 export function literal(valor) {
+  if (String(valor).includes('$evolvia$')) throw new Error(MOTIVOS.valor_com_marca);
   return `'${String(valor).replaceAll("'", "''")}'`;
 }
 

@@ -36,17 +36,15 @@ const gerarSegredo = () => randomBytes(32).toString('base64url');
 
 export function executar(argv, env, saida, erro) {
   const entrada = lerArgumentos(argv);
+  // Traduz somente o alias documentado; valores desconhecidos continuam negados pela política.
+  if (entrada.finalidade === 'RECUPERACAO') entrada.finalidade = 'RECOVERY';
   const decisao = decidirEntrada(entrada, env);
   if (!decisao.autorizado) {
     erro(decisao.motivo);
     return 1;
   }
 
-  // `--finalidade recuperacao` em portugues, `RECOVERY` na coluna: a traducao
-  // acontece aqui, uma vez, e nao espalhada pelo SQL.
-  const finalidade = entrada.finalidade === 'RECUPERACAO' || entrada.finalidade === 'RECOVERY'
-    ? 'RECOVERY'
-    : 'BOOTSTRAP';
+  const finalidade = entrada.finalidade;
 
   const segredo = gerarSegredo();
   const sql = montarSql({

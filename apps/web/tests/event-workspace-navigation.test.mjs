@@ -5,16 +5,23 @@ import ts from 'typescript';
 const url = source => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
 const compile = path => ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const modules = {
-  react: url('let cursor=0;const state=new Map();export const reset=()=>{cursor=0;};export const clear=()=>{cursor=0;state.clear();};export const useState=initial=>{const index=cursor++;const value=state.has(index)?state.get(index):(typeof initial==="function"?initial():initial);return [value,next=>state.set(index,typeof next==="function"?next(value):next)];};export const useRef=value=>({current:value});export const useEffect=()=>{};'),
+  react: url('let cursor=0;const state=new Map();export const reset=()=>{cursor=0;};export const clear=()=>{cursor=0;state.clear();};export const useState=initial=>{const index=cursor++;const value=state.has(index)?state.get(index):(typeof initial==="function"?initial():initial);return [value,next=>state.set(index,typeof next==="function"?next(value):next)];};export const useRef=value=>({current:value});export const useEffect=()=>{};export const seed=(index,value)=>state.set(index,value);export const createContext=fallback=>({Provider:"provider",fallback});export const useContext=context=>context.fallback;'),
   'react/jsx-runtime': url('export const jsx=(type,props)=>({type,props});export const jsxs=jsx;export const Fragment="fragment";'),
   'next/link': url('export default "a";'),
   'next/navigation': url('let currentPath = "/eventos/demo/painel/check-in"; export const useRouter = () => ({replace(){}}); export const usePathname = () => currentPath; export const setPathname = (value) => { currentPath = value; };'),
   '../lib/api': url('export class ApiError extends Error{};export const getToken=()=>null;export const api=()=>{throw new Error("Unexpected request");};'),
   '../lib/event-flow': url(compile('../lib/event-flow.ts')),
   '../lib/event-status-labels': url(compile('../lib/event-status-labels.ts')),
+  '../lib/operator-journey': url(compile('../lib/operator-journey.ts')),
   './event-admin-dashboard.module.css': url('export default new Proxy({},{get:(_,key)=>key});'),
   './accessibility-panel': url('export default function AccessibilityPanel(){return null;}'),
 };
+modules['../lib/operator-workspace-nav'] = url(
+  compile('../lib/operator-workspace-nav.ts').replace(
+    /from ['"]\.\/operator-journey['"]/u,
+    `from ${JSON.stringify(modules['../lib/operator-journey'])}`,
+  ),
+);
 function rewriteImports(source) {
   const unknown = [];
   const rewritten = source.replace(/from ['"]([^'"]+)['"]/g, (_, name) => {
@@ -28,7 +35,26 @@ function rewriteImports(source) {
   return rewritten;
 }
 const source = rewriteImports(compile('../components/event-workspace.tsx'));
-const {default: Workspace} = await import(url(source));
+const {default: EventWorkspace} = await import(url(source));
+const navigationHooks = await import(modules.react);
+const navigationHooksRoute = await import(modules['next/navigation']);
+// This synchronous harness tests navigation only. Real capabilities requests and
+// denial are exercised in event-foundation-access.test.mjs with React rendering.
+const CAPABILITIES_STATE_INDEX = 4;
+function Workspace(props) {
+  navigationHooks.reset();
+  navigationHooks.seed(CAPABILITIES_STATE_INDEX, { papel: 'OWNER', escopado: false, acoes: [] });
+  return EventWorkspace(props);
+}
+test('navigation harness preserves undefined state unless explicitly seeded', () => {
+  navigationHooks.clear();
+  try {
+    assert.equal(navigationHooks.useState(undefined)[0], undefined);
+    navigationHooks.seed(CAPABILITIES_STATE_INDEX, { papel: 'OWNER', escopado: false, acoes: [] });
+    navigationHooks.reset();
+    assert.equal(navigationHooks.useState(undefined)[0], undefined);
+  } finally { navigationHooks.clear(); }
+});
 const text = node => Array.isArray(node) ? node.map(text).join('') : node && typeof node === 'object' ? text(node.props?.children) : String(node ?? '');
 const nodes = node => Array.isArray(node) ? node.flatMap(nodes) : node && typeof node === 'object' ? [node, ...nodes(node.props?.children)] : [];
 function navigation(scientific, section='check-in', capabilities=[], format='IN_PERSON') {
@@ -45,15 +71,21 @@ test('import desconhecido no harness nomeia o módulo', () => {
 test('menu renderizado segue preparação, científico, operação e integrações',()=>{
   const links=navigation(true,'check-in',[],'HYBRID');
   assert.deepEqual(links.map(link=>link.props.href),[
-    '/eventos/demo/painel','/eventos/demo/configuracao?review=foundation','/eventos/demo/painel/divulgacao','/eventos/demo/painel/comunicacao',
-    '/eventos/demo/painel/inscricoes/categorias-lotes','/eventos/demo/painel/inscricoes/ficha','/eventos/demo/painel/inscricoes/beneficios','/eventos/demo/painel/financeiro',
-    '/eventos/demo/cientifico/trabalhos','/eventos/demo/cientifico/submissoes#estacao','/eventos/demo/cientifico/grade','/eventos/demo/painel/inscricoes','/eventos/demo/painel/check-in','/eventos/demo/painel/permissoes','/eventos/demo/painel/transmissao','/eventos/demo/painel/certificados','/eventos/demo/painel/relatorios','/eventos/demo/painel/integracoes',
+    '/eventos/demo/painel','/eventos/demo/configuracao?review=foundation&step=identity','/eventos/demo/configuracao?review=foundation&step=location','/eventos/demo/painel/divulgacao',
+    '/eventos/demo/painel/inscricoes/categorias-lotes','/eventos/demo/painel/inscricoes/ficha','/eventos/demo/painel/inscricoes/beneficios','/eventos/demo/painel/reembolsos','/eventos/demo/painel/nfse-sandbox',
+    '/eventos/demo/cientifico/grade','/eventos/demo/painel/inscricoes','/eventos/demo/painel/check-in','/eventos/demo/painel/permissoes','/eventos/demo/painel/transmissao','/eventos/demo/painel/relatorios','/eventos/demo/painel/integracoes',
   ]);
-  assert.match(text(links), /Trabalhos científicosSubmissão, avaliação e decisão/u);
+  assert.doesNotMatch(text(links), /Trabalhos científicos|Comunicação|Responsável financeiro|Certificados|Estação científica/u);
   assert.match(text(links), /Programação científicaPalestrantes/u);
   assert.match(text(links), /Palestrantes, atividades, locais, dias e horários/u);
   assert.doesNotMatch(text(links), /Grade, programação e trabalhos/u);
   const active=links.filter(link=>link.props['aria-current']==='page');assert.equal(active.length,1);assert.match(text(active[0]),/Credenciamento/);
+  const enabled = navigation(true, 'check-in', ['communication', 'payment', 'certificate', 'scientific_submission'], 'HYBRID');
+  for (const href of ['/painel/comunicacao', '/painel/financeiro', '/painel/certificados', '/cientifico/trabalhos']) {
+    assert.ok(enabled.some((link) => link.props.href.endsWith(href)), href);
+  }
+  assert.equal(enabled.some((link) => String(link.props.href).includes('submissoes#estacao')), false);
+  assert.doesNotMatch(text(enabled), /Estação científica/u);
 });
 test('trilha do filho científico volta ao fluxo e ao painel', async () => {
   const navigationModule = await import(modules['next/navigation']);
@@ -103,7 +135,7 @@ test('expositor aparece por recurso habilitado, inclusive fora do perfil feira',
 
 
 test('expositor ocupa um grupo próprio fora dos links de operação', () => {
-  const tree = Workspace({eventId:'demo',section:'exhibitors',payload:{event:{id:'demo',name:'Evento',status:'PUBLISHED',profileCode:'CORPORATE_TRAINING',organization:{name:'Organização'}},session:{completionPercent:100},answers:{capabilities:['exhibitor']}},children:'Conteúdo'});
+  const tree = Workspace({eventId:'demo',section:'exhibitors',payload:{event:{id:'demo',name:'Evento',status:'PUBLISHED',profileCode:'CORPORATE_TRAINING',organization:{name:'Organização'}},session:{completionPercent:100},answers:{capabilities:['exhibitor','certificate']}},children:'Conteúdo'});
   const nav = nodes(tree).find(node => node.props?.['aria-label'] === 'Navegação do evento');
   const group = nodes(nav).find(node => node.props?.role === 'group' && node.props['aria-labelledby'] === 'exhibitor-navigation-title');
   assert.ok(group);
@@ -164,7 +196,7 @@ test('relatórios têm entrada própria ativa sem liberar painel ao operador', a
 test('trabalhos e programação possuem grupos separados e um único item ativo em cada rota filha', async () => {
   const hooks = await import(modules.react);
   const route = await import(modules['next/navigation']);
-  const payload = {event:{id:'demo',name:'Evento',status:'PUBLISHED',profileCode:'SCIENTIFIC_EVENT',organization:{name:'Organização'}},session:{completionPercent:100},answers:{capabilities:[]}};
+  const payload = {event:{id:'demo',name:'Evento',status:'PUBLISHED',profileCode:'SCIENTIFIC_EVENT',organization:{name:'Organização'}},session:{completionPercent:100},answers:{capabilities:['scientific_submission']}};
   try {
     for (const [path, label, href] of [
       ['avaliacao','Trabalhos científicos','trabalhos'],
@@ -179,7 +211,8 @@ test('trabalhos e programação possuem grupos separados e um único item ativo 
       const works = groups.find(node=>node.props['aria-label']==='Trabalhos científicos');
       const program = groups.find(node=>node.props['aria-label']==='Programação científica');
       assert.ok(works); assert.ok(program); assert.notEqual(works, program);
-      assert.deepEqual(nodes(works).filter(node=>node.type==='a').map(node=>node.props.href), ['/eventos/demo/cientifico/trabalhos', '/eventos/demo/cientifico/submissoes#estacao']);
+      assert.deepEqual(nodes(works).filter(node=>node.type==='a').map(node=>node.props.href), ['/eventos/demo/cientifico/trabalhos']);
+      assert.doesNotMatch(text(works), /Estação científica/u);
       assert.deepEqual(nodes(program).filter(node=>node.type==='a').map(node=>node.props.href), ['/eventos/demo/cientifico/grade']);
       const active = nodes(nav).filter(node=>node.props?.['aria-current']==='page');
       assert.equal(active.length,1); assert.equal(active[0].props.href,'/eventos/demo/cientifico/'+href);
@@ -227,11 +260,291 @@ test('transmissão segue formato persistido; Totens não duplica na sidebar', ()
   }
 });
 
+function eventMenu(profileCode, eventType, capabilities, format = 'IN_PERSON', section = 'overview') {
+  const tree = Workspace({
+    eventId: 'demo',
+    section,
+    payload: {
+      event: { id: 'demo', name: eventType, status: 'PUBLISHED', format, profileCode, organization: { name: 'Organização' } },
+      session: { completionPercent: 100 },
+      answers: { eventType, capabilities },
+    },
+    children: 'EDITOR',
+  });
+  const nav = nodes(tree).find((node) => node.props?.['aria-label'] === 'Navegação do evento');
+  return { tree, hrefs: nodes(nav).filter((node) => node.type === 'a').map((node) => node.props.href) };
+}
+
+test('sete eventos só com inscrição omitem comunicação, financeiro e certificados', async () => {
+  const route = await import(modules['next/navigation']);
+  const events = [
+    ['SCIENTIFIC_EVENT', 'Congresso', ['registration']],
+    ['CORPORATE_TRAINING', 'Treinamento', ['registration']],
+    ['FAIR_EXHIBITION', 'Feira', ['registration']],
+    ['ENTERTAINMENT', 'Festival', ['registration', 'access_control']],
+    ['SOCIAL_COMMUNITY', 'Corrida', ['registration']],
+    ['SOCIAL_COMMUNITY', 'Religioso', ['registration']],
+    ['OTHER', 'Outro', ['registration']],
+  ];
+  try {
+    for (const [profile, type, capabilities] of events) {
+      const { hrefs } = eventMenu(profile, type, capabilities);
+      for (const href of ['/comunicacao', '/financeiro', '/certificados', '/transmissao', '/expositores']) {
+        assert.equal(hrefs.some((item) => item.endsWith(href)), false, `${type} ${href}`);
+      }
+      assert.equal(hrefs.some((item) => item.includes('/cientifico/trabalhos') || item.includes('estacao')), false, type);
+      assert.equal(hrefs.some((item) => item.endsWith('/cientifico/grade')), profile === 'SCIENTIFIC_EVENT', type);
+      assert.equal(hrefs.some((item) => item.endsWith('/painel/show')), profile === 'ENTERTAINMENT', type);
+      assert.ok(hrefs.some((item) => item.includes('/configuracao?review=foundation')), type);
+    }
+    const fair = eventMenu('FAIR_EXHIBITION', 'Feira', ['registration', 'exhibitor']);
+    assert.ok(fair.hrefs.some((item) => item.endsWith('/expositores')));
+    const race = eventMenu('SOCIAL_COMMUNITY', 'Corrida', ['registration', 'certificate']);
+    assert.ok(race.hrefs.some((item) => item.endsWith('/certificados')));
+    assert.equal(race.hrefs.some((item) => item.includes('/cientifico/')), false);
+    const hidden = eventMenu('SOCIAL_COMMUNITY', 'Corrida', ['registration'], 'IN_PERSON', 'certificates');
+    assert.doesNotMatch(text(hidden.tree), /EDITOR/u);
+    assert.match(text(hidden.tree), /Recurso indisponível neste evento/u);
+    const hiddenAlert = nodes(hidden.tree).find((node) => node.props?.['aria-label'] === 'Recurso indisponível');
+    assert.equal(hiddenAlert.props.className, 'card');
+    assert.equal(nodes(hiddenAlert).find((node) => node.type === 'a').props.className, 'secondaryButton');
+    const participation = eventMenu('SOCIAL_COMMUNITY', 'Corrida', ['registration', 'certificate'], 'IN_PERSON', 'certificates');
+    assert.match(text(participation.tree), /EDITOR/u);
+    route.setPathname('/eventos/demo/cientifico');
+    const central = eventMenu('SOCIAL_COMMUNITY', 'Corrida', ['registration'], 'IN_PERSON', 'scientific');
+    assert.doesNotMatch(text(central.tree), /EDITOR/u);
+    assert.match(text(central.tree), /Recurso indisponível neste evento/u);
+    const congressCentral = eventMenu('SCIENTIFIC_EVENT', 'Congresso', ['registration'], 'IN_PERSON', 'scientific');
+    assert.match(text(congressCentral.tree), /EDITOR/u);
+    route.setPathname('/eventos/demo/cientifico/avaliacao');
+    const withoutWorks = eventMenu('SCIENTIFIC_EVENT', 'Congresso', ['registration'], 'IN_PERSON', 'scientific');
+    assert.doesNotMatch(text(withoutWorks.tree), /EDITOR/u);
+    const withWorks = eventMenu('SCIENTIFIC_EVENT', 'Congresso', ['registration', 'scientific_submission'], 'IN_PERSON', 'scientific');
+    assert.match(text(withWorks.tree), /EDITOR/u);
+    assert.ok(withWorks.hrefs.some((item) => item.endsWith('/cientifico/trabalhos')));
+  } finally {
+    route.setPathname('/eventos/demo/painel/check-in');
+  }
+});
+
 test('acesso direto a transmissão presencial mostra recusa e não monta formulário', () => {
   const payload = {event:{id:'demo',name:'Corrida',status:'PUBLISHED',format:'IN_PERSON',profileCode:'SOCIAL_COMMUNITY',organization:{name:'Organização'}},session:{completionPercent:100},answers:{capabilities:[]}};
   const tree = Workspace({eventId:'demo',section:'transmission',payload,children:'FORMULARIO_SECRETO'});
   assert.doesNotMatch(text(tree), /FORMULARIO_SECRETO/u);
   assert.match(text(tree), /Transmissão indisponível neste evento/u);
-  assert.ok(nodes(tree).some(node => node.type === 'a' && node.props.href === '/eventos/demo/configuracao?review=foundation'));
+  const alert = nodes(tree).find((node) => node.props?.['aria-label'] === 'Transmissão indisponível');
+  assert.equal(alert.props.className, 'card');
+  const review = nodes(alert).find((node) => node.type === 'a');
+  assert.equal(review.props.className, 'secondaryButton');
+  assert.equal(review.props.href, '/eventos/demo/configuracao?review=foundation&step=format');
+  assert.equal(text(review), 'Revisar formato do evento');
 });
 
+// ---------------------------------------------------------------------------
+// CL01-B — a jornada do OPERADOR, que antes era inalcancavel
+//
+// Estes testes existem porque o defeito r4715914708 nao era de logica e sim de
+// ORDEM: toda a conferencia de rota dentro da moldura restrita estava correta e
+// nunca executava, porque o despacho decidia pelo payload do construtor antes
+// de olhar o papel — e aquela consulta responde 403 ao OPERATOR.
+//
+// O harness e sincrono: `useEffect` nao roda, entao o estado entra por `seed`.
+// Isso permite montar exatamente os cenarios que uma requisicao real nao
+// deixaria reproduzir aqui: construtor negado, capacidade pendente e capacidade
+// que pertence a OUTRO evento.
+// ---------------------------------------------------------------------------
+
+const VIEW_STATE_INDEX = 0;
+
+/** Monta o componente com estado semeado, isolando-o das outras suites. */
+function montar({ capabilities, view, props }) {
+  navigationHooks.clear();
+  if (view !== undefined) navigationHooks.seed(VIEW_STATE_INDEX, view);
+  if (capabilities !== undefined) navigationHooks.seed(CAPABILITIES_STATE_INDEX, capabilities);
+  navigationHooks.reset();
+  return EventWorkspace(props);
+}
+
+const EVENTO = {
+  event: {
+    id: 'demo', name: 'Evento', status: 'PUBLISHED', format: 'IN_PERSON',
+    profileCode: 'CORPORATE_TRAINING', organization: { name: 'Organização' },
+  },
+  session: { completionPercent: 100 },
+  answers: { capabilities: [] },
+};
+const VISTA_NEGADA = { eventId: 'demo', phase: 'error', payload: null, error: 'Acesso negado' };
+const VISTA_PRONTA = { eventId: 'demo', phase: 'ready', payload: EVENTO, error: '' };
+const COM_CHECKIN = [{ acao: 'checkin', capacidade: 'credential', sensivel: false }];
+const IDENTIDADE = { nome: 'Congresso de Cardiologia', organizacao: 'Sociedade Mineira' };
+
+const atalhos = tree => nodes(nodes(tree).find(node => node.props?.['aria-label'] === 'Operação restrita do evento'))
+  .filter(node => node.type === 'a').map(node => node.props.href);
+const temIdentidade = tree => nodes(tree).some(node => node.props?.className === 'eventIdentity');
+
+/**
+ * Este harness nao renderiza componente filho: `<RestrictedOperatorFrame/>`
+ * devolve o ELEMENTO, nao a arvore. Entao a moldura e invocada diretamente —
+ * ela nao usa hook nenhum, so funcoes puras da lib de navegacao.
+ *
+ * A conferencia do nome do componente antes da invocacao e o que impede o
+ * verde por vacuidade: se o despacho voltar a devolver ClosedPanel ou
+ * OperationalEventFrame, isto reprova aqui, com o nome do que veio.
+ */
+function restrito(elemento) {
+  assert.equal(elemento.type?.name, 'RestrictedOperatorFrame',
+    `o despacho devolveu ${elemento.type?.name ?? elemento.type} em vez da moldura restrita`);
+  return elemento.type(elemento.props);
+}
+
+test('CL01-B: construtor negado (403) nao impede o shell restrito, e a identidade vem do DTO', () => {
+  try {
+    // Sem payload NENHUM: e isto que o OPERATOR real recebe, porque
+    // `GET /event-wizard/:id` exige OWNER/ADMIN/MANAGER.
+    const tree = restrito(montar({
+      view: VISTA_NEGADA,
+      capabilities: { papel: 'OPERATOR', escopado: true, acoes: COM_CHECKIN, evento: IDENTIDADE },
+      props: { eventId: 'demo', section: 'check-in', children: 'CONTEUDO_DO_POSTO' },
+    }));
+    assert.equal(tree.props['data-shell'], 'operator-restricted',
+      'com 403 do construtor o operador caia em operation/ClosedPanel e nunca via a moldura restrita');
+    // A identidade e a do contrato novo, nao a do construtor — que nao existe.
+    assert.ok(temIdentidade(tree));
+    assert.match(text(tree), /Congresso de Cardiologia/u);
+    assert.match(text(tree), /Sociedade Mineira/u);
+    // E a mensagem de erro do construtor nao vaza para a tela do operador.
+    assert.doesNotMatch(text(tree), /Acesso negado/u);
+    assert.deepEqual(atalhos(tree), [
+      '/eventos/demo/painel/minhas-permissoes',
+      '/eventos/demo/painel/check-in',
+    ]);
+    // O posto e a rota aberta, entao o conteudo concedido aparece.
+    assert.match(text(tree), /CONTEUDO_DO_POSTO/u);
+    // E nenhum destino de organizador, por href, nao por rotulo.
+    const todos = nodes(tree).filter(node => node.type === 'a').map(node => node.props.href);
+    for (const proibido of ['/configuracao', '/painel/financeiro', '/painel/divulgacao',
+      '/painel/comunicacao', '/painel/expositores', '/painel/permissoes', '/painel/integracoes']) {
+      assert.equal(todos.some(href => href.includes(proibido)), false, proibido);
+    }
+  } finally { navigationHooks.clear(); }
+});
+
+test('CL01-B: sem identidade em fonte alguma a moldura OMITE o bloco, em vez de inventar nome', () => {
+  try {
+    const tree = restrito(montar({
+      view: VISTA_NEGADA,
+      capabilities: { papel: 'OPERATOR', escopado: true, acoes: COM_CHECKIN },
+      props: { eventId: 'demo', section: 'check-in', children: 'CONTEUDO_DO_POSTO' },
+    }));
+    assert.equal(tree.props['data-shell'], 'operator-restricted');
+    assert.equal(temIdentidade(tree), false, 'bloco de identidade sem fonte tem de sair da tela');
+    assert.doesNotMatch(text(tree), /undefined|null/u, 'nunca escrever undefined/null no lugar do nome');
+  } finally { navigationHooks.clear(); }
+});
+
+test('CL01-B: permissao revogada deixa so Minhas permissões, e o posto passa a recusar', () => {
+  try {
+    const tree = restrito(montar({
+      view: VISTA_NEGADA,
+      capabilities: { papel: 'OPERATOR', escopado: true, acoes: [], evento: IDENTIDADE },
+      props: { eventId: 'demo', section: 'check-in', children: 'CONTEUDO_DO_POSTO' },
+    }));
+    assert.equal(tree.props['data-shell'], 'operator-restricted');
+    assert.deepEqual(atalhos(tree), ['/eventos/demo/painel/minhas-permissoes']);
+    assert.match(text(tree), /Esta área é do organizador/u);
+    assert.doesNotMatch(text(tree), /CONTEUDO_DO_POSTO/u,
+      'revogada a concessao, o conteudo do posto nao pode continuar na tela');
+  } finally { navigationHooks.clear(); }
+});
+
+test('CL01-B: acesso direto a area de organizador recebe recusa, mesmo com concessao de posto', () => {
+  const route = navigationHooksRoute;
+  try {
+    // `/painel/permissoes` e a tela de GESTAO do organizador e roda com
+    // section="check-in" — era o caso de r4715914835, cuja conferencia existia
+    // e nunca rodava.
+    route.setPathname('/eventos/demo/painel/permissoes');
+    const tree = restrito(montar({
+      view: VISTA_NEGADA,
+      capabilities: { papel: 'OPERATOR', escopado: true, acoes: COM_CHECKIN, evento: IDENTIDADE },
+      props: { eventId: 'demo', section: 'check-in', children: 'TELA_DE_GESTAO' },
+    }));
+    assert.equal(tree.props['data-shell'], 'operator-restricted');
+    assert.match(text(tree), /Esta área é do organizador/u);
+    assert.doesNotMatch(text(tree), /TELA_DE_GESTAO/u);
+    // `/painel/permissoes` e sufixo de `/painel/minhas-permissoes`: por
+    // `includes` casaria e liberaria. A comparacao e por segmento.
+    assert.equal(atalhos(tree).includes('/eventos/demo/painel/permissoes'), false);
+  } finally {
+    route.setPathname('/eventos/demo/painel/check-in');
+    navigationHooks.clear();
+  }
+});
+
+test('CL01-B: capacidade pendente nao mostra menu de organizador nenhum', () => {
+  try {
+    // Sem semear capacidades: o estado real enquanto a consulta esta em voo.
+    const tree = montar({
+      view: VISTA_PRONTA,
+      props: { eventId: 'demo', section: 'overview', payload: EVENTO, children: 'CONTEUDO' },
+    });
+    assert.equal(tree.type.name, 'LoadingPanel');
+    assert.equal(nodes(tree).some(node => node.props?.['aria-label'] === 'Navegação do evento'), false);
+    assert.doesNotMatch(text(tree), /CONTEUDO/u);
+  } finally { navigationHooks.clear(); }
+});
+
+test('CL01-B: troca de evento nao herda a capacidade do evento anterior', () => {
+  try {
+    // `view` ainda aponta para o evento anterior e a capacidade semeada e a
+    // DELE. O caso que importa e o do OPERADOR: para organizador, o proprio
+    // `workspaceShell` ja devolve 'loading' enquanto a vista nao acompanhou a
+    // troca, entao aquele caminho estaria protegido de todo modo — foi assim
+    // que a primeira versao deste teste passou sem provar nada, e eu so
+    // descobri porque o mutante que remove a conferencia sobreviveu a ela.
+    //
+    // No caminho restrito nao ha essa rede: os atalhos sao montados com o
+    // eventId NOVO e as concessoes ANTIGAS, isto e, o operador veria o posto do
+    // evento novo por causa de uma concessao que vale no anterior.
+    const anterior = { eventId: 'evento-anterior', phase: 'ready', payload: EVENTO, error: '' };
+    const operador = montar({
+      view: anterior,
+      capabilities: { papel: 'OPERATOR', escopado: true, acoes: COM_CHECKIN, evento: IDENTIDADE },
+      props: { eventId: 'demo', section: 'check-in', children: 'CONTEUDO_DO_POSTO' },
+    });
+    assert.equal(operador.type?.name, 'LoadingPanel',
+      'capacidade de outro evento nao pode montar a moldura restrita do evento novo');
+    assert.doesNotMatch(text(operador), /CONTEUDO_DO_POSTO/u);
+
+    // E o organizador tambem nao passa, pelas duas redes somadas.
+    const organizador = montar({
+      view: anterior,
+      capabilities: { papel: 'OWNER', escopado: false, acoes: [] },
+      props: { eventId: 'demo', section: 'overview', children: 'CONTEUDO' },
+    });
+    assert.equal(organizador.type.name, 'LoadingPanel');
+    assert.equal(nodes(organizador).some(node => node.props?.['aria-label'] === 'Navegação do evento'), false);
+  } finally { navigationHooks.clear(); }
+});
+
+test('CL01-B: papel que nao e de organizador cai no shell restrito, e nao no painel', () => {
+  try {
+    for (const papel of ['VIEWER', 'OPERATOR', 'PAPEL_QUE_O_SERVIDOR_AINDA_NAO_TEM']) {
+      const tree = restrito(montar({
+        view: VISTA_PRONTA,
+        capabilities: { papel, escopado: false, acoes: [] },
+        props: { eventId: 'demo', section: 'overview', payload: EVENTO, children: 'CONTEUDO' },
+      }));
+      assert.equal(tree.props['data-shell'], 'operator-restricted', papel);
+      assert.equal(nodes(tree).some(node => node.props?.['aria-label'] === 'Navegação do evento'), false, papel);
+    }
+    // E o contraste: organizador continua recebendo o painel completo.
+    const organizador = montar({
+      view: VISTA_PRONTA,
+      capabilities: { papel: 'OWNER', escopado: false, acoes: [] },
+      props: { eventId: 'demo', section: 'overview', payload: EVENTO, children: 'CONTEUDO' },
+    });
+    assert.equal(organizador.props['data-shell'], 'panel');
+    assert.ok(nodes(organizador).some(node => node.props?.['aria-label'] === 'Navegação do evento'));
+  } finally { navigationHooks.clear(); }
+});
