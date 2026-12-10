@@ -318,6 +318,15 @@ test('lote preso SÓ pela FILA DE ESPERA não é removido', LIMITE, async () => 
   const ocupante = await pessoa('fila-ocupante');
   await reservations.reserve(c.evento.slug, c.ficha(c.lote1, ocupante), randomUUID());
 
+  // Simula a passagem do tempo entre os lotes após confirmar a ocupação.
+  // A fila só aceita entrada depois da abertura do lote.
+  const agora = Date.now();
+  c.lote1.endsAt = new Date(agora - HORA / 2);
+  c.lote2.startsAt = new Date(agora - HORA / 4);
+  await db.$transaction([
+    db.eventRegistrationLot.update({ where: { id: c.lote1.id }, data: { endsAt: c.lote1.endsAt } }),
+    db.eventRegistrationLot.update({ where: { id: c.lote2.id }, data: { startsAt: c.lote2.startsAt } }),
+  ]);
   await waitlist.configure(c.dono.id, c.evento.id, c.lote2.id, { enabled: true, offerMinutes: 30 });
   const naFila = await pessoa('fila-espera');
   await waitlist.join(naFila.id, c.evento.slug, { lotId: c.lote2.id, identityDocument: naFila.document });
