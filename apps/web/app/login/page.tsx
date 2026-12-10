@@ -3,13 +3,17 @@
 import Link from 'next/link';
 import { FormEvent, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { api, saveSession } from '../../lib/api';
+import PublicSiteHeader from '../../components/public-site-header';
+import { ApiError, api, saveSession } from '../../lib/api';
 import styles from '../auth-layout.module.css';
 
 type AuthResponse = { token: string; user: { id: string; name: string; email: string } };
 
 const EMAIL_MAX_LENGTH = 254;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
+const PUBLIC_AUTH_ERROR_MAX_LENGTH = 180;
+const UNSAFE_PUBLIC_AUTH_ERROR = /[{}\[\]<>]|traceId|stack|ECONN|Failed to fetch|NetworkError|Internal Server|statusCode|at \//iu;
+const SAFE_PUBLIC_AUTH_ERROR = /^[\p{L}\p{N}\s.,;:!?()'’"%+\-–—/]+$/u;
 
 function emailValidationMessage(value: string): string {
   const normalized = value.trim();
@@ -19,10 +23,26 @@ function emailValidationMessage(value: string): string {
   return '';
 }
 
+function isSafePublicAuthMessage(message: string): boolean {
+  const normalized = message.trim();
+  if (!normalized || normalized.length > PUBLIC_AUTH_ERROR_MAX_LENGTH) return false;
+  if (!/\s/u.test(normalized) || UNSAFE_PUBLIC_AUTH_ERROR.test(normalized)) return false;
+  return SAFE_PUBLIC_AUTH_ERROR.test(normalized);
+}
+
+function toPublicAuthError(reason: unknown, fallback: string): string {
+  if (reason instanceof ApiError && isSafePublicAuthMessage(reason.message)) {
+    return reason.message.trim();
+  }
+  return fallback;
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
+  const alertRef = useRef<HTMLDivElement>(null);
+  const submittingRef = useRef(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -36,6 +56,8 @@ export default function LoginPage() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (loading || submittingRef.current) return;
+
     setError('');
     setEmailTouched(true);
     setPasswordTouched(true);
@@ -49,6 +71,7 @@ export default function LoginPage() {
       return;
     }
 
+    submittingRef.current = true;
     setLoading(true);
     try {
       const response = await api<AuthResponse>('/auth/login', {
@@ -56,28 +79,22 @@ export default function LoginPage() {
         body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
       });
       saveSession(response.token, response.user);
-      router.push('/painel');
+      router.push('/acesso');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Não foi possível entrar.');
+      setError(toPublicAuthError(reason, 'Não foi possível entrar.'));
+      requestAnimationFrame(() => alertRef.current?.focus());
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   }
 
   return (
-    <main className={styles.page}>
-      <header className={styles.header}>
-        <div className={styles.brandGroup}>
-          <Link className={styles.brand} href="/" aria-label="Evolvia — página inicial">
-            <span className={styles.brandMark} aria-hidden="true"><span /></span>
-            EVOLVIA
-          </Link>
-          <span className={styles.tagline}>Tecnologia que conecta eventos<br />a pessoas e grandes ideias.</span>
-        </div>
-        <Link className={styles.headerLink} href="/cadastro">Criar conta</Link>
-      </header>
+    <div className={styles.page}>
+      <a className="skip-link" href="#main-content">Pular para o conteúdo principal</a>
+      <PublicSiteHeader current="login" />
 
-      <div className={styles.workspace}>
+      <main id="main-content" className={styles.workspace} tabIndex={-1}>
         <section className={styles.hero} aria-labelledby="auth-hero-title">
           <p className={styles.eyebrow}>PLATAFORMA COMPLETA PARA EVENTOS</p>
           <h1 id="auth-hero-title">Grandes eventos começam com <strong>boas conexões.</strong></h1>
@@ -117,12 +134,16 @@ export default function LoginPage() {
             <div className={styles.cardHeader}>
               <p className={styles.status}>BEM-VINDO(A) DE VOLTA</p>
               <h1 id="login-title">Entrar na Evolvia</h1>
-              <p>Acesse sua conta e continue de onde parou.</p>
+              <p>Use seu e-mail e senha. Depois escolha a área do participante ou do organizador.</p>
             </div>
 
-            {error && <div className={styles.alert} role="alert">{error}</div>}
+            {error && (
+              <div ref={alertRef} className={styles.alert} id="login-form-error" role="alert" tabIndex={-1}>
+                {error}
+              </div>
+            )}
 
-            <form className={styles.form} onSubmit={submit} noValidate>
+            <form className={styles.form} onSubmit={submit} noValidate aria-busy={loading}>
               <div className={styles.field}>
                 <label htmlFor="email">E-mail</label>
                 <input
@@ -180,7 +201,7 @@ export default function LoginPage() {
               </div>
 
               <div className={styles.actionsRow}>
-                <span className={styles.futureLink}>Recuperação de senha será habilitada junto do fluxo seguro.</span>
+                <span className={styles.futureLink}>A mesma conta pode acessar os dois ambientes conforme seus vínculos.</span>
               </div>
 
               <button className={styles.primaryButton} type="submit" disabled={loading} aria-disabled={loading}>
@@ -197,7 +218,7 @@ export default function LoginPage() {
             </div>
           </div>
         </section>
-      </div>
+      </main>
 
       <footer className={styles.footer}>
         <span>Evolvia — tecnologia para eventos.</span>
@@ -206,6 +227,6 @@ export default function LoginPage() {
           <Link href="/privacidade">Privacidade</Link>
         </nav>
       </footer>
-    </main>
+    </div>
   );
 }

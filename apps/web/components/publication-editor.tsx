@@ -5,10 +5,14 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ApiError, api } from '../lib/api';
 import { formatEventDate } from '../lib/event-time-zone';
+import { eventTimeZoneLabel } from '../lib/event-flow';
 import PublicationEvaGuidance, { PublicationEvaGuidanceData } from './publication-eva-guidance';
 import PublicationReleaseGate from './publication-release-gate';
 import PublicationMediaEditor from './publication-media-editor';
+import PublicationPlainTextField from './publication-plain-text-field';
+import PublicationRichTextField from './publication-rich-text-field';
 import PublicationSectionsEditor, { PublicationSection } from './publication-sections-editor';
+import SportsModalitiesEditor from './sports-modalities-editor';
 import styles from './publication-editor.module.css';
 
 type ThemeConfig = {
@@ -39,6 +43,7 @@ type PublicationPayload = {
     seoTitle: string | null;
     seoDescription: string | null;
     accessibilitySummary: string | null;
+    catalogListed?: boolean;
     themeConfig: Partial<ThemeConfig> | null;
     revision: number;
     updatedAt: string | null;
@@ -69,6 +74,7 @@ type FormState = {
   seoTitle: string;
   seoDescription: string;
   accessibilitySummary: string;
+  catalogListed: boolean;
   preset: ThemeConfig['preset'];
   fontScale: ThemeConfig['fontScale'];
   contentWidth: ThemeConfig['contentWidth'];
@@ -86,6 +92,7 @@ const EMPTY_FORM: FormState = {
   seoTitle: '',
   seoDescription: '',
   accessibilitySummary: '',
+  catalogListed: true,
   preset: 'DEFAULT',
   fontScale: 'DEFAULT',
   contentWidth: 'STANDARD',
@@ -117,6 +124,7 @@ function formFromPayload(payload: PublicationPayload): FormState {
     seoTitle: payload.publication.seoTitle ?? '',
     seoDescription: payload.publication.seoDescription ?? '',
     accessibilitySummary: payload.publication.accessibilitySummary ?? '',
+    catalogListed: payload.publication.catalogListed !== false,
     preset: theme.preset === 'HIGH_CONTRAST' ? 'HIGH_CONTRAST' : 'DEFAULT',
     fontScale: theme.fontScale === 'LARGE' ? 'LARGE' : 'DEFAULT',
     contentWidth: theme.contentWidth === 'WIDE' ? 'WIDE' : 'STANDARD',
@@ -163,10 +171,12 @@ export default function PublicationEditor({
   eventId,
   embedded = false,
   supportsScientificSources = false,
+  running = false,
 }: {
   eventId: string;
   embedded?: boolean;
   supportsScientificSources?: boolean;
+  running?: boolean;
 }) {
   const router = useRouter();
   const navigationDialogRef = useRef<HTMLDialogElement>(null);
@@ -180,6 +190,8 @@ export default function PublicationEditor({
   const [success, setSuccess] = useState('');
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [pendingHref, setPendingHref] = useState('');
+  const [publicOrigin, setPublicOrigin] = useState('');
+  const [linkStatus, setLinkStatus] = useState('');
 
   const isDirty = useMemo(
     () => JSON.stringify(comparableForm(form)) !== JSON.stringify(comparableForm(baseline)),
@@ -204,6 +216,23 @@ export default function PublicationEditor({
     }
   };
 
+  const refreshAfterMutation = async () => {
+    setError('');
+    try {
+      const result = await api<PublicationPayload>(`/events/${eventId}/publication`);
+      const nextForm = formFromPayload(result);
+      setPayload({ ...result, sections: result.sections ?? [] });
+      setForm((current) => JSON.stringify(comparableForm(current)) === JSON.stringify(comparableForm(baseline))
+        ? nextForm
+        : current);
+      setBaseline(nextForm);
+      setFieldErrors({});
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Não foi possível atualizar os dados da Divulgação.');
+      throw reason;
+    }
+  };
+
   const refreshAuxiliary = async () => {
     setError('');
     try {
@@ -221,6 +250,8 @@ export default function PublicationEditor({
       throw reason;
     }
   };
+
+  useEffect(() => { setPublicOrigin(window.location.origin); }, []);
 
   useEffect(() => {
     void loadInitial().catch(() => undefined);
@@ -325,6 +356,7 @@ export default function PublicationEditor({
           seoTitle: form.seoTitle.trim() || null,
           seoDescription: form.seoDescription.trim() || null,
           accessibilitySummary: form.accessibilitySummary.trim() || null,
+          catalogListed: form.catalogListed,
           themeConfig: {
             preset: form.preset,
             fontScale: form.fontScale,
@@ -413,11 +445,39 @@ export default function PublicationEditor({
       <div><p className={styles.eyebrow}>DADOS REUTILIZADOS</p><h2 id="publication-context-title">Fundação do evento</h2></div>
       <dl className={styles.contextGrid}>
         <div><dt>Nome</dt><dd>{payload.event.name}</dd></div>
-        <div><dt>URL</dt><dd>/{payload.event.slug}</dd></div>
+        <div className={styles.publicLinkCard}>
+          <dt>{payload.event.status === 'PUBLISHED' ? 'Link para divulgar' : 'Página pública ainda indisponível'}</dt>
+          <dd>
+            {payload.event.status === 'PUBLISHED'
+              ? <a className={styles.publicLink} href={publicOrigin ? `${publicOrigin}/${encodeURIComponent(payload.event.slug)}` : `/${encodeURIComponent(payload.event.slug)}`} target="_blank" rel="noopener noreferrer">
+                  {publicOrigin ? `${publicOrigin}/${encodeURIComponent(payload.event.slug)}` : `/${encodeURIComponent(payload.event.slug)}`}
+                </a>
+              : <>
+                  <code>{publicOrigin ? `${publicOrigin}/${encodeURIComponent(payload.event.slug)}` : `/${encodeURIComponent(payload.event.slug)}`}</code>
+                  <small>Endereço reservado. Ele ainda não funciona para o público e pode mostrar uma página 404 até a publicação do evento.</small>
+                  {payload.permissions.canPreparePreview && <Link className={styles.previewLink} href={`/eventos/${encodeURIComponent(eventId)}/painel/divulgacao/preview`}>
+                    Abrir prévia privada
+                  </Link>}
+                </>}
+            <small>Este é o endereço completo para divulgar, no formato domínio/sigla do evento.</small>
+            <button className={styles.copyLink} type="button" onClick={() => {
+              const href = `${publicOrigin || window.location.origin}/${encodeURIComponent(payload.event.slug)}`;
+              if (!navigator.clipboard?.writeText) {
+                setLinkStatus('Não foi possível copiar. Selecione o endereço acima.');
+                return;
+              }
+              void navigator.clipboard.writeText(href).then(
+                () => setLinkStatus('Link copiado.'),
+                () => setLinkStatus('Não foi possível copiar. Selecione o endereço acima.'),
+              );
+            }}>Copiar link completo</button>
+            <small role="status">{linkStatus}</small>
+          </dd>
+        </div>
         <div><dt>Formato</dt><dd>{formatLabels[payload.event.format] ?? payload.event.format}</dd></div>
         <div><dt>Data inicial</dt><dd>{formatEventDate(payload.event.startDate, payload.event.timeZone, { dateStyle: 'medium' }) ?? 'A definir'}</dd></div>
         <div><dt>Data final</dt><dd>{formatEventDate(payload.event.endDate, payload.event.timeZone, { dateStyle: 'medium' }) ?? 'A definir'}</dd></div>
-        <div><dt>Fuso horário</dt><dd>{payload.event.timeZone || 'Não confirmado'}</dd></div>
+        <div><dt>Fuso horário</dt><dd>{eventTimeZoneLabel(payload.event.timeZone)}</dd></div>
         <div><dt>Local</dt><dd>{payload.event.format === 'ONLINE' ? 'Evento online' : payload.event.venue || 'A definir'}</dd></div>
       </dl>
     </section>
@@ -425,24 +485,36 @@ export default function PublicationEditor({
     <form id="publication-form" className={styles.form} onSubmit={submit} noValidate>
       <section className={styles.card} aria-labelledby="presentation-title">
         <div className={styles.cardHeading}>
-          <div><p className={styles.eyebrow}>1 · APRESENTAÇÃO</p><h2 id="presentation-title">Explique o evento sem sobrecarregar</h2><p>A descrição curta é o resumo principal. A apresentação completa é opcional.</p></div>
-          <span className={styles.counter}>{form.shortDescription.length}/280</span>
+          <div><p className={styles.eyebrow}>1 · APRESENTAÇÃO</p><h2 id="presentation-title">Explique o evento sem sobrecarregar</h2><p>A descrição curta é o resumo principal. A apresentação completa aceita título, negrito, lista e link para a página organizar o texto.</p></div>
+          
         </div>
 
-        <label className={styles.field} htmlFor="publication-shortDescription">
-          <span>Descrição curta <strong aria-hidden="true">*</strong></span>
-          <small id="publication-shortDescription-help">Uma frase objetiva que ajude a pessoa a entender rapidamente o evento.</small>
-          <textarea id="publication-shortDescription" value={form.shortDescription} onChange={(event) => update('shortDescription', event.target.value)} maxLength={280} rows={3} disabled={!canEdit || saving} required aria-invalid={Boolean(fieldErrors.shortDescription)} aria-describedby={`publication-shortDescription-help${fieldErrors.shortDescription ? ' publication-shortDescription-error' : ''}`} />
-          {fieldErrors.shortDescription && <small id="publication-shortDescription-error" className={styles.fieldError}>{fieldErrors.shortDescription}</small>}
-        </label>
+        <PublicationPlainTextField
+          id="publication-shortDescription"
+          label="Descrição curta"
+          value={form.shortDescription}
+          onChange={value => update('shortDescription', value)}
+          maxLength={280}
+          placeholder="Ex.: Congresso de atualização clínica, de 10 a 12 de outubro, em São Paulo."
+          disabled={!canEdit || saving}
+          error={fieldErrors.shortDescription}
+          rows={3}
+          help="Uma frase objetiva que ajude a pessoa a entender rapidamente o evento."
+          required
+        />
 
-        <label className={styles.field} htmlFor="publication-fullDescription">
-          <span>Apresentação completa <em>opcional</em></span>
-          <small id="publication-fullDescription-help">Use para objetivos, contexto e informações úteis, sem duplicar programação ou regras que terão fonte própria.</small>
-          <textarea id="publication-fullDescription" value={form.fullDescription} onChange={(event) => update('fullDescription', event.target.value)} maxLength={12000} rows={8} disabled={!canEdit || saving} aria-invalid={Boolean(fieldErrors.fullDescription)} aria-describedby={`publication-fullDescription-help${fieldErrors.fullDescription ? ' publication-fullDescription-error' : ''}`} />
-          <span className={styles.fieldCounter}>{form.fullDescription.length}/12000</span>
-          {fieldErrors.fullDescription && <small id="publication-fullDescription-error" className={styles.fieldError}>{fieldErrors.fullDescription}</small>}
-        </label>
+        <PublicationRichTextField
+          id="publication-fullDescription"
+          label="Apresentação completa"
+          help="Use para objetivos, contexto e informações úteis. Título, negrito, lista, link https, alinhamento, fonte, tamanho e cor da paleta aparecem formatados na página pública."
+          value={form.fullDescription}
+          onChange={(value) => update('fullDescription', value)}
+          maxLength={12000}
+          rows={8}
+          disabled={!canEdit || saving}
+          optional
+          error={fieldErrors.fullDescription}
+        />
       </section>
 
       <section className={styles.card} aria-labelledby="contact-title">
@@ -462,32 +534,58 @@ export default function PublicationEditor({
       </section>
 
       <section className={styles.card} aria-labelledby="accessibility-title">
-        <div className={styles.cardHeading}><div><p className={styles.eyebrow}>3 · ACESSIBILIDADE</p><h2 id="accessibility-title">Informações públicas de acessibilidade</h2><p>Descreva apenas recursos efetivamente oferecidos pelo evento ou local.</p></div><span className={styles.counter}>{form.accessibilitySummary.length}/4000</span></div>
-        <label className={styles.field} htmlFor="publication-accessibilitySummary">
-          <span>O que o público precisa saber?</span>
-          <textarea id="publication-accessibilitySummary" value={form.accessibilitySummary} onChange={(event) => update('accessibilitySummary', event.target.value)} maxLength={4000} rows={5} placeholder="Ex.: entrada sem degraus, banheiros acessíveis e canal para solicitar apoio com antecedência." disabled={!canEdit || saving} aria-invalid={Boolean(fieldErrors.accessibilitySummary)} aria-describedby={fieldErrors.accessibilitySummary ? 'publication-accessibilitySummary-error' : undefined} />
-          {fieldErrors.accessibilitySummary && <small id="publication-accessibilitySummary-error" className={styles.fieldError}>{fieldErrors.accessibilitySummary}</small>}
+        <div className={styles.cardHeading}><div><p className={styles.eyebrow}>3 · ACESSIBILIDADE</p><h2 id="accessibility-title">Informações públicas de acessibilidade</h2><p>Descreva apenas recursos efetivamente oferecidos pelo evento ou local.</p></div></div>
+        <PublicationPlainTextField
+          id="publication-accessibilitySummary"
+          label="O que o público precisa saber?"
+          value={form.accessibilitySummary}
+          onChange={value => update('accessibilitySummary', value)}
+          maxLength={4000}
+          placeholder="Ex.: entrada sem degraus, banheiros acessíveis e canal para solicitar apoio com antecedência."
+          disabled={!canEdit || saving}
+          error={fieldErrors.accessibilitySummary}
+          rows={5}
+        />
+      </section>
+
+      <section className={styles.card} aria-labelledby="catalog-title">
+        <div className={styles.cardHeading}><div><p className={styles.eyebrow}>4 · VITRINE</p><h2 id="catalog-title">Onde o evento aparece</h2><p>Desmarque para deixar o evento só no link direto. A busca, a vitrine e o mapa do site deixam de listá-lo.</p></div></div>
+        <label className={styles.catalogToggle} htmlFor="publication-catalogListed">
+          <span>Mostrar na vitrine pública</span>
+          <input id="publication-catalogListed" type="checkbox" checked={form.catalogListed} onChange={(event) => update('catalogListed', event.target.checked)} disabled={!canEdit || saving} />
         </label>
+        <p className={styles.notice}>{form.catalogListed ? 'O evento publicado pode aparecer na vitrine.' : `Fora da vitrine. O link /${payload.event.slug} continua abrindo a página.`}</p>
       </section>
 
       <section className={styles.card} aria-labelledby="seo-title">
-        <div className={styles.cardHeading}><div><p className={styles.eyebrow}>4 · BUSCA E COMPARTILHAMENTO</p><h2 id="seo-title">Como a página será descrita fora do Evolvia?</h2><p>Esses campos são opcionais. Se ficarem vazios, o renderer poderá usar dados públicos canônicos como fallback no Lote 4.</p></div></div>
-        <label className={styles.field} htmlFor="publication-seoTitle">
-          <span>Título para buscadores <em>opcional</em></span>
-          <input id="publication-seoTitle" value={form.seoTitle} onChange={(event) => update('seoTitle', event.target.value)} maxLength={120} placeholder={payload.event.name} disabled={!canEdit || saving} aria-invalid={Boolean(fieldErrors.seoTitle)} aria-describedby={fieldErrors.seoTitle ? 'publication-seoTitle-error' : undefined} />
-          <span className={styles.fieldCounter}>{form.seoTitle.length}/120</span>
-          {fieldErrors.seoTitle && <small id="publication-seoTitle-error" className={styles.fieldError}>{fieldErrors.seoTitle}</small>}
-        </label>
-        <label className={styles.field} htmlFor="publication-seoDescription">
-          <span>Descrição para buscadores e compartilhamento <em>opcional</em></span>
-          <textarea id="publication-seoDescription" value={form.seoDescription} onChange={(event) => update('seoDescription', event.target.value)} maxLength={320} rows={3} placeholder="Resumo objetivo para mecanismos de busca e prévias de compartilhamento." disabled={!canEdit || saving} aria-invalid={Boolean(fieldErrors.seoDescription)} aria-describedby={fieldErrors.seoDescription ? 'publication-seoDescription-error' : undefined} />
-          <span className={styles.fieldCounter}>{form.seoDescription.length}/320</span>
-          {fieldErrors.seoDescription && <small id="publication-seoDescription-error" className={styles.fieldError}>{fieldErrors.seoDescription}</small>}
-        </label>
+        <div className={styles.cardHeading}><div><p className={styles.eyebrow}>5 · BUSCA E COMPARTILHAMENTO</p><h2 id="seo-title">Como a página será descrita fora do Evolvia?</h2><p>Esses campos são opcionais. Use um título e uma descrição que identifiquem o evento nos resultados de busca.</p></div></div>
+        <PublicationPlainTextField
+          id="publication-seoTitle"
+          label="Título para buscadores"
+          value={form.seoTitle}
+          onChange={value => update('seoTitle', value)}
+          maxLength={120}
+          placeholder={payload.event.name}
+          disabled={!canEdit || saving}
+          error={fieldErrors.seoTitle}
+          optional
+        />
+        <PublicationPlainTextField
+          id="publication-seoDescription"
+          label="Descrição para buscadores e compartilhamento"
+          value={form.seoDescription}
+          onChange={value => update('seoDescription', value)}
+          maxLength={320}
+          placeholder="Resumo objetivo para mecanismos de busca e prévias de compartilhamento."
+          disabled={!canEdit || saving}
+          error={fieldErrors.seoDescription}
+          rows={3}
+          optional
+        />
       </section>
 
       <section className={styles.card} aria-labelledby="visual-title">
-        <div className={styles.cardHeading}><div><p className={styles.eyebrow}>5 · APRESENTAÇÃO VISUAL</p><h2 id="visual-title">Preferências seguras de leitura</h2><p>Use somente tokens controlados pelo Evolvia para preservar contraste, leitura e consistência.</p></div></div>
+        <div className={styles.cardHeading}><div><p className={styles.eyebrow}>6 · APRESENTAÇÃO VISUAL</p><h2 id="visual-title">Preferências seguras de leitura</h2><p>Use somente tokens controlados pelo Evolvia para preservar contraste, leitura e consistência.</p></div></div>
         <div className={styles.threeColumns}>
           <label className={styles.field}><span>Preset visual</span><select id="publication-preset" value={form.preset} onChange={(event) => update('preset', event.target.value as ThemeConfig['preset'])} disabled={!canEdit || saving}><option value="DEFAULT">Padrão</option><option value="HIGH_CONTRAST">Alto contraste</option></select></label>
           <label className={styles.field}><span>Escala de texto</span><select id="publication-fontScale" value={form.fontScale} onChange={(event) => update('fontScale', event.target.value as ThemeConfig['fontScale'])} disabled={!canEdit || saving}><option value="DEFAULT">Padrão</option><option value="LARGE">Ampliada</option></select></label>
@@ -539,7 +637,7 @@ export default function PublicationEditor({
       publicationRevision={payload.publication.revision}
       canEdit={canEdit}
       hasUnsavedChanges={isDirty}
-      onChanged={loadInitial}
+      onChanged={refreshAfterMutation}
     />
 
     <PublicationSectionsEditor
@@ -549,6 +647,12 @@ export default function PublicationEditor({
       supportsScientificSources={supportsScientificSources}
       onReload={refreshAuxiliary}
     />
+    {running && <SportsModalitiesEditor
+      eventId={eventId}
+      sections={payload.sections}
+      canEdit={payload.permissions.canEditSections}
+      onReload={refreshAuxiliary}
+    />}
 
     <PublicationReleaseGate
       eventId={eventId}
