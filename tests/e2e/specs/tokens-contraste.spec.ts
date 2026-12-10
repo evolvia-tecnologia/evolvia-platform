@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /**
  * Gate de contraste sobre os tokens — CL-06.
@@ -20,8 +20,8 @@ import { join } from 'node:path';
  * superficie violeta. Este gate mede contra as cinco superficies claras.
  */
 
-const RAIZ_TOKENS = join(__dirname, '..', '..', '..', 'apps', 'web', 'app', 'design-tokens.css');
-const RAIZ_GLOBAIS = join(__dirname, '..', '..', '..', 'apps', 'web', 'app', 'globals.css');
+const RAIZ_TOKENS = fileURLToPath(new URL('../../../apps/web/app/design-tokens.css', import.meta.url));
+const RAIZ_GLOBAIS = fileURLToPath(new URL('../../../apps/web/app/globals.css', import.meta.url));
 
 /**
  * Seletores que sao inequivocamente componente de interface: campo, botao e

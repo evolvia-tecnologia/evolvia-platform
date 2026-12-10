@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /**
  * Consentimento e seguranca do PDF de termos — CL-05.
@@ -22,10 +22,7 @@ import { join } from 'node:path';
  * checagens dentro da funcao nem os caminhos de erro do wrapper.
  */
 
-const FONTE = join(
-  __dirname, '..', '..', '..',
-  'apps', 'api', 'src', 'registration-terms-document.policy.ts',
-);
+const FONTE = fileURLToPath(new URL('../../../apps/api/src/registration-terms-document.policy.ts', import.meta.url));
 
 async function fonte(): Promise<string> {
   return readFile(FONTE, 'utf8');
