@@ -2,9 +2,11 @@ import { BadRequestException, GoneException, Injectable, NotFoundException } fro
 import { CapabilityStatus, EventStatus, MembershipRole, Prisma, RegistrationReservationStatus } from '@prisma/client';
 import { createHash } from 'node:crypto';
 import { AuthorizationService } from './authorization.service';
-import { verifyCredentialScan } from './check-in-policy';
+import { issueCheckInCode } from './check-in-policy';
+import { ensureCompactCredential, resolveCredentialScan } from './compact-credential-store';
 import { activeCheckedInAt, recordCheckIn } from './check-in-record';
 import { printedCredential } from './credential-label';
+import { categoryLabelTemplates, categoryBadgeItems } from './credential-category-template.policy';
 import {
   DeskPolicyError,
   deskDisplayName,
@@ -78,7 +80,7 @@ export class CheckInService {
   }
 
   private async checkInTicket(userId: string, eventId: string, organizationId: string, code: string) {
-    const reservationId = verifyCredentialScan(eventId, code, process.env.JWT_SECRET ?? '');
+    const reservationId = await resolveCredentialScan(this.prisma, { eventId, organizationId }, code, process.env.JWT_SECRET ?? '');
     if (!reservationId) throw new BadRequestException(INVALID_CODE);
 
     const scope = { reservationId, eventId, organizationId };
@@ -115,7 +117,7 @@ export class CheckInService {
       },
     });
     if (!event?.organizationId || event.capabilities.length === 0) throw new NotFoundException('Evento não encontrado.');
-    const reservationId = verifyCredentialScan(event.id, code, process.env.JWT_SECRET ?? '');
+    const reservationId = await resolveCredentialScan(this.prisma, { eventId: event.id, organizationId: event.organizationId! }, code, process.env.JWT_SECRET ?? '');
     if (!reservationId) throw new BadRequestException('Credencial inválida para este evento.');
     const reservation = await this.prisma.eventRegistrationReservation.findFirst({
       where: { id: reservationId, eventId: event.id, organizationId: event.organizationId },
@@ -189,6 +191,11 @@ export class CheckInService {
 
   async selfServicePrint(slug: string, input: unknown, accessToken?: string) {
     const { event, request, reservation } = await this.locateSelfService(slug, input, accessToken);
+    const config = readLabelConfig(event.capabilities[0]?.config);
+    const categoryTemplate = categoryLabelTemplates(event.capabilities[0]?.config)
+      .find((item) => item.categoryId === reservation.category.id);
+    const wantsBarcode = categoryTemplate ? categoryTemplate.fields.includes('barcode') : config.codeMode !== 'QR';
+    const compact = wantsBarcode ? await ensureCompactCredential(this.prisma, { eventId: event.id, organizationId: event.organizationId! }, reservation.id, process.env.JWT_SECRET ?? '') : null;
     const label = printedCredential(
       event.name,
       reservation.registrationData,
@@ -197,8 +204,17 @@ export class CheckInService {
       event.id,
       reservation.id,
       process.env.JWT_SECRET ?? '',
-      readLabelConfig(event.capabilities[0]?.config),
+      config,
+      compact,
     );
+    const printLabel = categoryTemplate ? {
+      ...label, name: null, company: null, lines: [], category: null,
+      orderedContent: categoryBadgeItems(reservation.registrationData, categoryTemplate.fields, categoryTemplate.styles),
+      qr: categoryTemplate.fields.includes('qr')
+        ? issueCheckInCode(event.id, reservation.id, process.env.JWT_SECRET ?? '') : null,
+      barcode: categoryTemplate.fields.includes('barcode')
+        ? compact : null,
+    } : label;
     const scope = { reservationId: reservation.id, eventId: event.id, organizationId: event.organizationId! };
     const created = await this.prisma.$transaction((tx) => recordCheckIn(
       tx,
@@ -206,7 +222,7 @@ export class CheckInService {
       null,
       { source: 'self-service', method: request.method },
     ));
-    return { ...label, checkedInAt: created.checkedInAt.toISOString(), alreadyCheckedIn: created.alreadyCheckedIn };
+    return { ...printLabel, checkedInAt: created.checkedInAt.toISOString(), alreadyCheckedIn: created.alreadyCheckedIn };
   }
 
   private assertTotemAccess(config: unknown, accessToken: string | undefined) {
@@ -239,7 +255,7 @@ export class CheckInService {
       id: true,
       protocol: true,
       registrationData: true,
-      category: { select: { name: true } },
+      category: { select: { id: true, name: true } },
     } as const;
     const scope = { eventId: event.id, organizationId: event.organizationId!, status: RegistrationReservationStatus.CONFIRMED };
     if (method === 'PROTOCOL') {
@@ -251,7 +267,7 @@ export class CheckInService {
       return reservation;
     }
     if (method === 'QR') {
-      const reservationId = verifyCredentialScan(event.id, value, process.env.JWT_SECRET ?? '');
+      const reservationId = await resolveCredentialScan(this.prisma, { eventId: event.id, organizationId: event.organizationId! }, value, process.env.JWT_SECRET ?? '');
       if (!reservationId) throw new BadRequestException('QR Code inválido para este evento.');
       const reservation = await this.prisma.eventRegistrationReservation.findFirst({
         where: { ...scope, id: reservationId },

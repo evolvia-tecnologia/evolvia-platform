@@ -17,6 +17,12 @@ export class ExhibitorController {
     return this.exhibitors.saveCompany(request.user!.id, eventId, input);
   }
 
+  @Get('caex/credentials')
+  credentials(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string,
+    @Query('q') query?: string, @Query('audience') audience?: string, @Query('kind') kind?: string, @Query('page') page?: string) {
+    return this.exhibitors.caexCredentials(request.user!.id, eventId, query, audience, kind, page);
+  }
+
   @Get('caex/companies')
   companies(@Req() request: AuthenticatedRequest, @Param('eventId') eventId: string,
     @Query('q') query?: string, @Query('kind') kind?: string, @Query('page') page?: string, @Query('field') field?: string) {

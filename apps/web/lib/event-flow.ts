@@ -79,6 +79,11 @@ export function showsEntertainmentNavigation(
   return ENTERTAINMENT_EVENT_TYPES.has(eventType ?? '');
 }
 
+/** Formato persistido do evento, nunca inferido de tipo ou capabilities. */
+export function showsTransmissionNavigation(format: string | null | undefined): boolean {
+  return format === 'ONLINE' || format === 'HYBRID';
+}
+
 export function showsExhibitorNavigation(capabilities: readonly string[] | null | undefined): boolean {
   return (capabilities ?? []).includes('exhibitor');
 }
@@ -87,7 +92,53 @@ export function showsScientificNavigation(
   profileCode: string | null | undefined,
   capabilities: readonly string[] | null | undefined,
 ): boolean {
-  return profileCode === 'SCIENTIFIC_EVENT' || (capabilities ?? []).includes('scientific_submission');
+  return showsScientificProgramNavigation(profileCode, capabilities);
+}
+
+export function showsCommunicationNavigation(capabilities: readonly string[] | null | undefined): boolean {
+  return (capabilities ?? []).includes('communication');
+}
+
+export function showsPaymentNavigation(capabilities: readonly string[] | null | undefined): boolean {
+  return (capabilities ?? []).includes('payment');
+}
+
+export function showsCertificateNavigation(capabilities: readonly string[] | null | undefined): boolean {
+  return (capabilities ?? []).includes('certificate');
+}
+
+/** Modelos por papel. Participação usa só certificado; papéis de atividade/convidado
+ *  pedem programação científica; papéis de trabalho pedem submissão. */
+export function showsRoleCertificateNavigation(
+  capabilities: readonly string[] | null | undefined,
+  profileCode?: string | null,
+): boolean {
+  if (!showsCertificateNavigation(capabilities)) return false;
+  return showsScientificWorksNavigation(capabilities)
+    || showsScientificProgramNavigation(profileCode, capabilities);
+}
+
+export function showsWorkRoleCertificateNavigation(capabilities: readonly string[] | null | undefined): boolean {
+  return showsCertificateNavigation(capabilities) && showsScientificWorksNavigation(capabilities);
+}
+
+export function showsProgramRoleCertificateNavigation(
+  capabilities: readonly string[] | null | undefined,
+  profileCode?: string | null,
+): boolean {
+  return showsCertificateNavigation(capabilities)
+    && showsScientificProgramNavigation(profileCode, capabilities);
+}
+
+export function showsScientificWorksNavigation(capabilities: readonly string[] | null | undefined): boolean {
+  return (capabilities ?? []).includes('scientific_submission');
+}
+
+export function showsScientificProgramNavigation(
+  profileCode: string | null | undefined,
+  capabilities: readonly string[] | null | undefined,
+): boolean {
+  return profileCode === 'SCIENTIFIC_EVENT' || showsScientificWorksNavigation(capabilities);
 }
 
 function preparationAnchor(status: string): 'disclosure' | 'release' | 'operation' {
@@ -175,6 +226,19 @@ export function eventTimeZoneLabel(timeZone: string | null | undefined): string 
   };
   return labels[timeZone] ?? timeZone;
 }
+
+export function eventDateReviewHref(eventId: string): string {
+  return `/eventos/${eventId}/configuracao?review=foundation&step=identity`;
+}
+
+export function eventLocationReviewHref(eventId: string): string {
+  return `/eventos/${eventId}/configuracao?review=foundation&step=location`;
+}
+
+export function eventFormatReviewHref(eventId: string): string {
+  return `/eventos/${eventId}/configuracao?review=foundation&step=format`;
+}
+
 
 export function maskTaxId(value: string | null | undefined): string {
   if (!value) return 'documento protegido';

@@ -10,6 +10,7 @@ import EventEvaluationForm from './event-evaluation-form';
 import ScientificAuthorPanel from './scientific-author-panel';
 import ParticipantAgenda from './participant-agenda';
 import ParticipantRegistrationEditor from './participant-registration-editor';
+import RegistrationRefundRequest from './registration-refund-request';
 import { paymentLabel, registrationLabel, sessionDelay } from './participant-status';
 import type { PaymentStatus, RegistrationStatus } from './participant-status';
 import {
@@ -334,7 +335,7 @@ function ParticipantAreaView({
         <h2 id="credential-title">Credencial de acesso</h2>
         <p>Apresente este QR à equipe de credenciamento. Ele é válido apenas para este evento.</p>
         <CredentialQr code={area.credential.code} />
-        <p><small>Código para leitura manual: <code style={{ overflowWrap: 'anywhere' }}>{area.credential.code}</code></small></p>
+        <p data-a11y-speak="off"><small>Código para leitura manual: <code style={{ overflowWrap: 'anywhere' }}>{area.credential.code}</code></small></p>
         {area.credential.checkedInAt && <p role="status">Entrada registrada em {new Date(area.credential.checkedInAt).toLocaleString('pt-BR')}.</p>}
       </section>}
       {area.certificate?.eligible && <section aria-labelledby="certificate-title">
@@ -348,6 +349,7 @@ function ParticipantAreaView({
           }}>Baixar PDF</a></p>
           : <button type="button" onClick={() => void issueCertificate()} disabled={busy}>Emitir certificado</button>}
       </section>}
+      {token && <RegistrationRefundRequest slug={slug} token={token} />}
       {area.roleCertificates && area.roleCertificates.certificates.length > 0 && <section aria-labelledby="role-certificate-title">
         <h2 id="role-certificate-title">Certificados por atividade e papel</h2>
         <p>O download não é cobrado. Cada item depende de presença na atividade ou de papel científico confirmado.</p>
