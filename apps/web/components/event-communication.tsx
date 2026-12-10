@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, getToken } from '../lib/api';
 import { communicationDraftId } from '../lib/event-communication-draft';
+import EvaScreenSupport from './eva-screen-support';
 import EventCommunicationAudience from './event-communication-audience';
 import EventCommunicationBatches, { type BatchRequestKey } from './event-communication-batches';
 import PublicationRichTextField from './publication-rich-text-field';
@@ -132,5 +133,6 @@ function ScopedCommunication({ eventId }: { eventId: string }) {
         draft={ready && !busy && !dirty && draft?.revision ? draft : null} filters={filters} sharedRequestKey={batchRequestKey} />} />
     </div>
     {tab === 'history' && <EventCommunicationBatches eventId={eventId} draft={null} filters={null} history sharedRequestKey={batchRequestKey} />}
+    <EvaScreenSupport guide="communication" />
   </main>;
 }

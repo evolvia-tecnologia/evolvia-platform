@@ -3,6 +3,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { authorizeEmission, decideRetry, decideTransition, emissionWindow, expiredClaim, type EmissionEvent, type EmissionState } from './nfse-emission-engine';
 import { translateInquiry, translateTransportAnswer, type FiscalTransport } from './nfse-emission-transport';
 import { lockEligibleFiscalDraft } from './nfse-sandbox-preparation';
+import { isSandboxFiscalTransportArmed, readSandboxFiscalCredentials } from './nfse-sandbox-registry';
 
 type Db = Pick<PrismaClient, '$transaction'>;
 type Scope = { userId: string; eventId: string; receiptId: string };
@@ -15,10 +16,13 @@ async function clock(tx: Prisma.TransactionClient): Promise<Date> {
 }
 async function prepared(tx: Prisma.TransactionClient, scope: Scope) {
   const draft = await lockEligibleFiscalDraft(tx, scope.userId, scope.eventId, scope.receiptId);
+  const credentials = readSandboxFiscalCredentials();
+  // Mesmo critério do transporte HTTP: credenciais incompletas ou inválidas → 503.
   if (!draft.sandboxPreparedAt || !draft.sandboxProvider ||
-      process.env.EVOLVIA_NFSE_SANDBOX_PROVIDER !== draft.sandboxProvider ||
-      process.env.EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID !== draft.organizationId ||
-      process.env.EVOLVIA_NFSE_SANDBOX_MUNICIPALITY !== draft.municipalityIbgeCode) {
+      !isSandboxFiscalTransportArmed() ||
+      credentials.provider !== draft.sandboxProvider ||
+      credentials.organizationId !== draft.organizationId ||
+      credentials.municipality !== draft.municipalityIbgeCode) {
     throw new ServiceUnavailableException('Emissão fiscal de homologação desabilitada.');
   }
   return draft;
@@ -30,7 +34,7 @@ async function audit(tx: Prisma.TransactionClient, scope: Scope, organizationId:
   } });
 }
 
-/** Internal mutation only. No HTTP mutation or provider adapter is enabled by this store. */
+/** Internal mutation used by a rota HTTP SANDBOX protegida. Sem adaptador PRODUCTION. */
 export function authorizeFiscalEmission(db: Db, scope: Scope, command: {
   confirmation: unknown; environment: string; provider: string; idempotencyKey: string;
 }) {
@@ -263,13 +267,15 @@ export async function readFiscalEmissionStatus(db: Pick<PrismaClient, '$queryRaw
     WHERE r.id = ${scope.receiptId} AND r."eventId" = ${scope.eventId}
       AND o.status = 'ACTIVE' AND m."userId" = ${scope.userId} AND m.status = 'ACTIVE' AND m.role = 'OWNER'`;
   if (!row) throw new NotFoundException('Emissão fiscal indisponível.');
+  const state = row.state ?? 'NOT_AUTHORIZED';
   return {
     environment: 'SANDBOX' as const,
-    state: row.state ?? 'NOT_AUTHORIZED',
+    state,
     prepared: row.prepared,
     attempts: row.attempts ?? 0,
     lastTransitionAt: row.lastTransitionAt,
     recoveryRequired: row.claimExpired || row.state === 'UNKNOWN',
-    documentIssuanceAvailable: false as const,
+    // Documento fiscal só fica disponível após Autorizada no provedor Sandbox.
+    documentIssuanceAvailable: state === 'ISSUED',
   };
 }

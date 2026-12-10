@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { communicationDraftId } from '../lib/event-communication-draft';
+import type { CommunicationBatchFilters } from './event-communication-audience';
 import styles from './event-communication.module.css';
 
 type Batch = { id: string; draftId: string; draftRevision: number; recipientCount: number;
@@ -10,7 +11,7 @@ type Batch = { id: string; draftId: string; draftRevision: number; recipientCoun
 type Listing = { batches: Batch[]; sendingAvailable: boolean; nextCursor?: string | null };
 export type BatchRequestKey = { body: string; id: string } | null;
 type Props = { eventId: string; draft: { id: string; revision: number; subject: string } | null;
-  filters: { categoryIds: string[]; payment: string; filterMode: string } | null; history?: boolean; sharedRequestKey?: { current: BatchRequestKey } };
+  filters: CommunicationBatchFilters | null; history?: boolean; sharedRequestKey?: { current: BatchRequestKey } };
 const statusLabels: Record<string, string> = {
   PREPARED: 'Preparado', SENDING: 'Em processamento', ACCEPTED: 'Aceito pelo transporte',
   RECEIVED: 'Recebido', UNKNOWN: 'A conciliar', PARTIAL: 'Resultados distintos', FAILED: 'Falhou', CANCELLED: 'Cancelado',
@@ -68,8 +69,13 @@ export default function EventCommunicationBatches({ eventId, draft, filters, his
     try {
       let resultMessage: string;
       if (action === 'prepare' && draft && filters) {
-        const payload = { draftId: draft.id, draftRevision: draft.revision,
-          filters: { audience: 'CONFIRMED_REGISTRATIONS', categoryIds: [...filters.categoryIds].sort(), payment: filters.payment, filterMode: filters.filterMode } };
+        const payload = {
+          draftId: draft.id,
+          draftRevision: draft.revision,
+          filters: filters.audience === 'CONFIRMED_REGISTRATIONS'
+            ? { ...filters, categoryIds: [...filters.categoryIds].sort() }
+            : filters,
+        };
         const body = JSON.stringify(payload);
         if (requestKey.current?.body !== body) requestKey.current = { body, id: communicationDraftId() };
         const result = await api<Batch>(endpoint, { method: 'POST', body: JSON.stringify({ ...payload, id: requestKey.current.id }) });
@@ -106,7 +112,7 @@ export default function EventCommunicationBatches({ eventId, draft, filters, his
     <h3>{history ? "Histórico de lotes" : "Preparar lote"}</h3>
     {!history && <>
     <p>{draft ? `Mensagem: ${draft.subject} · versão ${draft.revision}.` : 'Abra ou salve uma mensagem antes de preparar um lote.'}</p>
-    <p>Confira o público de inscrições confirmadas. A preparação inclui apenas contatos com consentimento.</p>
+    <p>Confira o público selecionado. A preparação inclui apenas contatos com consentimento.</p>
     </>}
     <div className={styles.actions}>
       {!history && <button type="button" disabled={busy || !listing || !filters || !draft} onClick={() => void command('prepare')}>Preparar lote</button>}

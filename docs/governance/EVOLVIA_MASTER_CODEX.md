@@ -1,3 +1,26 @@
+## MEGA-FINAL-09 — reconciliação de G6.8 em 9 de dezembro
+
+Implementação **96,9%**; conclusão comprovada **73,0%**; **89/93** unidades integradas; **0/11 Gates encerrados**.
+
+A [#764](https://github.com/evolvia-tecnologia/evolvia-platform/pull/764) publicou o cadastro de consentimento e o despacho controlado de autores em `5700e77e2669206384d56f62cd7c835a15121510`. O [CI do candidato](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/48309621406) aprovou 349 testes PostgreSQL. O [deploy auditado](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/48311869550/job/148336770483) comprovou prontidão da API e do PostgreSQL e HTTPS. A [#770](https://github.com/evolvia-tecnologia/evolvia-platform/pull/770) integrou a ligação dos filtros científicos ao comando de preparação e o acesso ao consentimento em `71f68312a08f8299349917f78532c975de26793c`. [CI do candidato](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/48324868124) e [publicação pós-merge](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/48326883790) aprovados; o [job de publicação](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/48326883790/job/148391367297) comprovou readiness API/PostgreSQL e HTTPS 200. Resta o ensaio com caixa autorizada; os marcos integrais do critério e a pontuação permanecem inalterados.
+
+## MEGA-FINAL-08 — evidências financeiras de 4 de dezembro
+
+Na `develop` em `7073bcd267cebf8d6bc06873101db84dc8eaf666`, a #747 (Pix/JMAP), a #613 (orquestração fiscal) e a #762 (valor por inscrição em pedidos agrupados) estão integradas. A homologação de `b319c587` foi registrada no [run 47197019069](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/47197019069), com os mesmos digests de build da API e Web de `c57aa1e0`. A [validação financeira](https://github.com/evolvia-tecnologia/evolvia-platform/issues/571#issuecomment-7383209062) registrou 82 testes locais, incluindo PostgreSQL e transportes simulados.
+
+A #766 em `0895543a` passou no [CI](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/47310310908) com G08.5, CSV e BI v1. Este candidato aguarda revisão independente e integração. O teste verificou dez inscrições, R$ 1.500 de tabela, R$ 600 de descontos, R$ 900 nominais e recebidos, 80% de presença, sete emissões e seis impressões confirmadas. Painel/PDF na versão integrada seguem para o ensaio em homologação.
+
+G2.11, G2.13 e G2.14 conservam a pontuação da matriz. Faltam estorno Pix integral e parcial conciliados com extrato Sandbox, recebimento em caixa JMAP autorizada e prova fiscal em ambiente autorizado. A emissão fiscal real permanece desabilitada.
+
+
+## Homologação de 2 de dezembro e reconciliação de G6.8
+
+Implementação **96,9%**; conclusão comprovada **73,0%**; **89/93** unidades integradas; **0/11 Gates encerrados**.
+
+A #754 publicou a comunicação em lote para inscrições confirmadas. G6.8 permanece parcial: o envio em lote a autores científicos é bloqueado até existir base legal e consentimento específicos; I/T/D/F integrais não são creditados. A jornada com destinatário autorizado aguarda aceite. [Publicação parcial de G6.8](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/46268837171/job/141367575904).
+
+Em 03/12/2026 às 17h43 BRT, o gateway registrou o deploy de homologação de `b319c587b889ff0975474406abbd2feaf48d602d`. A execução confirmou migrations concluídas, PostgreSQL e Redis saudáveis, prontidão da API e HTTPS 200. O recibo posterior preserva `469c0fecf4353a370fd73c58770e792eee2fc3fa` como SHA do recorte auditado. A verificação independente das imagens ativas e o aceite das jornadas por perfil permanecem pendentes. [Recibo do gateway](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/47197019069/job/144584855296) · [Roteiro de testes](https://github.com/evolvia-tecnologia/evolvia-platform/issues/721#issuecomment-7391386312).
+
 ## Revisão técnica e acessos — 27/11/2026
 
 O fundador autorizou o Copilot Business como revisor técnico automatizado, com teto adicional de US$ 10. Antes de solicitar uma rodada, conferir revisão existente, autor, SHA e escopo. Uma revisão válida no mesmo SHA pode ser reutilizada. Após mudança, concentrar a revisão no diff e nas dependências atingidas; validar os checks exigidos no HEAD candidato. Evitar nova solicitação paga até confirmar saldo e necessidade. O proprietário controla o faturamento e o limite no GitHub. Gemini e Claude cobrem áreas independentes de sua autoria. O Work registra as evidências e integra conforme a política vigente. Aprovação do bot, independência humana e aceite funcional são registrados separadamente. [Decisão #717](https://github.com/evolvia-tecnologia/evolvia-platform/issues/717#issuecomment-7204277421).

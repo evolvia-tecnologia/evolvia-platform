@@ -34,7 +34,7 @@ test('prepara só a versão conferida e reutiliza a chave após resposta perdida
     return { id: requests[0].body.id, status: 'PREPARED' };
   });
   const props = { eventId: 'evento-A', draft: { id: 'draft', revision: 3, subject: 'Aviso' },
-    filters: { categoryIds: ['b','a'], payment: 'PAID', filterMode: 'OR' } };
+    filters: { audience: 'CONFIRMED_REGISTRATIONS', categoryIds: ['b','a'], payment: 'PAID', filterMode: 'OR' } };
   let tree;
   await act(async () => { tree = renderer.create(React.createElement(Component, props)); });
   t.after(() => act(async () => tree.unmount()));
@@ -122,7 +122,7 @@ test('cancelamento confirmado libera nova chave compartilhada; resultado incerto
     return batch;
   });
   const props = { eventId: 'evento-A', draft: { id: 'draft', revision: 1, subject: 'Aviso' },
-    filters: { categoryIds: [], payment: 'ALL', filterMode: 'AND' }, sharedRequestKey };
+    filters: { audience: 'CONFIRMED_REGISTRATIONS', categoryIds: [], payment: 'ALL', filterMode: 'AND' }, sharedRequestKey };
   let prepare, history;
   await act(async () => { prepare = renderer.create(React.createElement(Component, props)); });
   await act(async () => prepare.root.findAllByType('button').find(b => b.children.includes('Preparar lote')).props.onClick());

@@ -11,6 +11,7 @@ async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     bodyParser: false,
   });
+  app.disable('x-powered-by');
   configureTrustedProxy(app, process.env.EVOLVIA_TRUSTED_PROXY_IPS);
   configureHttpBodyParsers(app);
   app.useGlobalFilters(new GlobalExceptionFilter());

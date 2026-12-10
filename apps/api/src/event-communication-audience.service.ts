@@ -5,6 +5,13 @@ import { EVENT_EDITOR_ROLES } from './membership-policy';
 import { readRegistrationEmail } from './registration-confirmation-mail.policy';
 import { PrismaService } from './prisma.service';
 import { COMMUNICATION_SCIENTIFIC_STATUSES, communicationAudienceInput, uniqueCommunicationContacts, hasCommunicationOptIn } from './event-communication-audience.policy';
+import { COMMUNICATION_CONSENT_PURPOSES, selectAuthorizedAuthorRecipients } from './event-communication-consent.policy';
+
+/**
+ * Finalidade unica do consentimento de autores. Vem da politica, e nao de um
+ * literal solto, para que banco, decisao e selecao nao possam divergir.
+ */
+const FINALIDADE_AUTORES = COMMUNICATION_CONSENT_PURPOSES[0];
 
 @Injectable()
 export class EventCommunicationAudienceService {
@@ -22,8 +29,13 @@ export class EventCommunicationAudienceService {
   }
   // Server-side complete audience snapshot for durable outbox preparation. Never
   // expose this full contact list through a public controller.
+  // `lockedIds` sao as linhas que o chamador JA travou na propria transacao, e
+  // o significado segue o publico: inscricoes em `CONFIRMED_REGISTRATIONS`,
+  // TITULARES nos publicos de autor. Um parametro so, posicional, para que o
+  // despacho use o mesmo mecanismo nos dois casos — e porque autor nao tem
+  // inscricao para simular.
   async snapshot(userId: string, eventId: string, raw: unknown, consentOnly = false,
-    transaction?: Prisma.TransactionClient, lockedRegistrationIds?: readonly string[]) {
+    transaction?: Prisma.TransactionClient, lockedIds?: readonly string[]) {
     const client = transaction ?? this.prisma;
     const scope = transaction ? await (async () => {
       const event = await transaction.event.findUnique({ where: { id: eventId }, select: { id: true, organizationId: true } });
@@ -38,7 +50,56 @@ export class EventCommunicationAudienceService {
     let input;
     try { input = communicationAudienceInput(raw); } catch (error) { throw new BadRequestException((error as Error).message); }
     if (input.audience !== 'CONFIRMED_REGISTRATIONS') {
-      if (consentOnly) throw new BadRequestException('Autores exigem base legal e consentimento de comunicação específicos antes do envio em lote.');
+      // DESPACHO DE AUTORES: a recusa cega saiu, e no lugar dela entrou a
+      // conferencia. O que autoriza nao e a autoria — e um registro de
+      // consentimento que case titular, organizacao, evento e finalidade, com
+      // procedencia declarada e sem revogacao. Autoria nao e consentimento,
+      // ter e-mail nao e consentimento, participar do evento nao e
+      // consentimento; sem registro, nega.
+      //
+      // A previa (`consentOnly` falso) continua EXATAMENTE como estava, com a
+      // consulta e a projecao de antes: ela existe para o operador ver quem
+      // sao os autores, e nunca autorizou envio.
+      if (consentOnly) {
+        const autorias = await client.scientificSubmissionAuthor.findMany({
+          where: { ...scope, ...(input.audience === 'CORRESPONDING_AUTHORS' ? { isCorresponding: true } : {}),
+            submission: { is: { ...scope, submittedAt: { not: null }, status: input.submissionStatus === 'ALL' ? { in: [...COMMUNICATION_SCIENTIFIC_STATUSES] } : input.submissionStatus } },
+            person: { is: { ...scope, status: 'ACTIVE' } },
+            // Consultar toda a audiência: um cotitular novo pode compartilhar o endereço.
+          },
+          select: { personId: true, nameSnapshot: true, person: { select: { name: true, email: true } } },
+          orderBy: { id: 'asc' }, take: 5001,
+        });
+        if (autorias.length > 5000) throw new ConflictException('Este lote suporta até 5000 autorias científicas. Restrinja a situação científica. Nenhuma lista parcial foi gerada.');
+        const consentimentos = await client.eventAuthorCommunicationConsent.findMany({
+          where: { ...scope, purpose: FINALIDADE_AUTORES },
+          select: {
+            organizationId: true, eventId: true, personId: true, purpose: true,
+            grantedAt: true, revokedAt: true, expiresAt: true, source: true,
+          },
+          take: 5001,
+        });
+        if (consentimentos.length > 5000) throw new ConflictException('Este evento tem mais de 5000 consentimentos de autor. Nenhuma lista parcial foi gerada.');
+        const selecao = selectAuthorizedAuthorRecipients(
+          autorias.map(autoria => ({
+            ...scope, personId: autoria.personId,
+            nome: autoria.nameSnapshot ?? autoria.person.name, email: autoria.person.email,
+          })),
+          consentimentos, scope, FINALIDADE_AUTORES, new Date(),
+        );
+        // A identidade que o despacho vai travar e RECONFERIR e o titular, nao
+        // uma inscricao inventada para ele.
+        const travados = lockedIds ? new Set(lockedIds) : null;
+        const recipients = selecao.recipients.filter(destinatario =>
+          !travados || (destinatario.personIds.length > 0 && destinatario.personIds.every(id => travados.has(id))));
+        const personIdsByEmail = new Map<string, string[]>();
+        for (const destinatario of recipients) personIdsByEmail.set(destinatario.email, [...destinatario.personIds]);
+        return { eventId, audience: input.audience, filters: input,
+          contacts: recipients.map(destinatario => ({ name: destinatario.name, email: destinatario.email })),
+          personIdsByEmail, matchedAuthors: autorias.length, matchedRegistrations: 0,
+          missingEmail: selecao.excludedByReason.email_ausente_ou_invalido,
+          duplicates: selecao.duplicates, excludedByReason: selecao.excludedByReason };
+      }
       const rows = await client.scientificSubmissionAuthor.findMany({
         where: { ...scope, ...(input.audience === 'CORRESPONDING_AUTHORS' ? { isCorresponding: true } : {}),
           submission: { is: { ...scope, submittedAt: { not: null }, status: input.submissionStatus === 'ALL' ? { in: [...COMMUNICATION_SCIENTIFIC_STATUSES] } : input.submissionStatus } },
@@ -77,7 +138,7 @@ export class EventCommunicationAudienceService {
     if (input.categoryIds.length) filters.push({ categoryId: { in: input.categoryIds } });
     const predicates = input.filterMode === 'OR' && filters.length > 1 ? [{ OR: filters }] : filters;
     const rows = await client.eventRegistrationReservation.findMany({
-      where: { AND: [scope, { status: 'CONFIRMED' }, ...predicates, ...(lockedRegistrationIds ? [{ id: { in: [...lockedRegistrationIds] } }] : [])] },
+      where: { AND: [scope, { status: 'CONFIRMED' }, ...predicates, ...(lockedIds ? [{ id: { in: [...lockedIds] } }] : [])] },
       select: { id: true, registrationData: true }, orderBy: { id: 'asc' }, take: 5001,
     });
     if (rows.length > 5000) throw new ConflictException('Esta prévia suporta até 5000 inscrições. Selecione categorias para reduzir o público. Nenhuma lista parcial foi gerada.');
