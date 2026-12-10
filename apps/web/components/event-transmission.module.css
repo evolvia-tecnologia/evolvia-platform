@@ -4,7 +4,7 @@
 }
 
 .panel :is(a, button, input, select):focus-visible {
-  outline: 3px solid var(--color-focus);
+  outline: 3px solid var(--color-focus-on-light);
   outline-offset: 3px;
 }
 
