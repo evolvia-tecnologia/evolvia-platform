@@ -123,8 +123,9 @@ export default function ScientificStationSearch() {
 
   const requestedPage = searchParams.get('pagina');
   const pageNumber = requestedPage && /^[1-9]\d{0,3}$/u.test(requestedPage) ? Number(requestedPage) : 1;
+  const currentPage = payload?.page ?? pageNumber;
   const pageSize = payload?.pageSize ?? 20;
-  const hasNext = Boolean(payload && pageNumber * pageSize < payload.total);
+  const hasNext = Boolean(payload && currentPage * pageSize < payload.total);
 
   function listHref(nextPage: number) {
     const search = new URLSearchParams(searchParams.toString());
@@ -178,12 +179,12 @@ export default function ScientificStationSearch() {
       </section>
       {error && <p className={styles.error} role="alert">{error}</p>}
       {payload && <p className={styles.meta} role="status">
-        {payload.total} {payload.total === 1 ? copy.publishedOne : copy.publishedMany}. {copy.pageLabel} {payload.page}.
+        {payload.total} {payload.total === 1 ? copy.publishedOne : copy.publishedMany}. {copy.pageLabel} {currentPage}.
         {hasNext ? ` ${copy.more}` : ''}
       </p>}
-      {(pageNumber > 1 || hasNext) && <nav className={styles.pager} aria-label={copy.pages}>
-        {pageNumber > 1 && <Link className={styles.secondary} href={listHref(pageNumber - 1)}>{copy.previous}</Link>}
-        {hasNext && <Link className={styles.secondary} href={listHref(pageNumber + 1)}>{copy.next}</Link>}
+      {payload && (currentPage > 1 || hasNext) && <nav className={styles.pager} aria-label={copy.pages}>
+        {currentPage > 1 && <Link className={styles.secondary} href={listHref(currentPage - 1)}>{copy.previous}</Link>}
+        {hasNext && <Link className={styles.secondary} href={listHref(currentPage + 1)}>{copy.next}</Link>}
       </nav>}
       <div className={styles.list} role="list">
         {payload?.works.map((work) => {
