@@ -122,10 +122,42 @@ test('visão geral carregada oferece edição de informações sem gravar dados 
       assert.equal(link.props.href, foundationHref);
       assert.equal(text(link), 'Editar informações do evento');
       assert.match(text(card), /nome, as datas, o local e o formato/);
+      const headings = tree.root.findAllByType('h2').map((heading) => text(heading));
+      assert.equal(headings.includes('Responsável financeiro'), false);
+      assert.equal(headings.includes('Certificados'), false);
+      const hrefs = tree.root.findAllByType('a').map((link) => link.props.href);
+      assert.equal(hrefs.some((href) => String(href).endsWith('/painel/financeiro')), false);
+      assert.equal(hrefs.some((href) => String(href).endsWith('/painel/show')), false);
       assert.deepEqual(calls, [
         { path: '/event-wizard/evento-qa', method: undefined },
         { path: '/events/evento-qa/operators/me/capabilities', method: undefined },
       ]);
+    });
+});
+
+test('visão geral com show e recursos ativos mostra atalhos condicionais', async () => {
+  await withTree(async (path) => {
+    if (path === '/events/evento-qa/operators/me/capabilities') return { papel: 'OWNER', escopado: false, acoes: [] };
+    return eventPayload('ENTERTAINMENT', 'Show ou entretenimento');
+  }, false,
+    ({ Dashboard }) => React.createElement(Dashboard, { eventId: 'evento-qa', section: 'overview' }),
+    async (tree) => {
+      const hrefs = tree.root.findAllByType('a').map((link) => link.props.href);
+      assert.equal(hrefs.some((href) => String(href).endsWith('/painel/show')), true);
+      assert.equal(hrefs.some((href) => String(href).endsWith('/painel/financeiro')), false);
+      assert.equal(hrefs.some((href) => String(href).endsWith('/painel/certificados')), false);
+    });
+  await withTree(async (path) => {
+    if (path === '/events/evento-qa/operators/me/capabilities') return { papel: 'OWNER', escopado: false, acoes: [] };
+    const payload = eventPayload('CORPORATE_TRAINING', 'Convenção');
+    payload.answers.capabilities = ['payment', 'certificate'];
+    return payload;
+  }, false,
+    ({ Dashboard }) => React.createElement(Dashboard, { eventId: 'evento-qa', section: 'overview' }),
+    async (tree) => {
+      const headings = tree.root.findAllByType('h2').map((heading) => text(heading));
+      assert.equal(headings.includes('Responsável financeiro'), true);
+      assert.equal(headings.includes('Certificados'), true);
     });
 });
 
