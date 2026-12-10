@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { createSmokeTimeline } from './lib/ci-smoke-timeline.mjs';
+
+// Uma única âncora para o evento, o lote e os benefícios do cenário CAE.
+const smokeTimeline = createSmokeTimeline();
 
 const baseUrl = process.env.EVOLVIA_API_URL ?? 'http://127.0.0.1:4000';
 const webBaseUrl = process.env.EVOLVIA_WEB_URL ?? 'http://127.0.0.1:3000';
@@ -317,8 +321,8 @@ const wizardAnswers = {
   name: 'Congresso Automatizado Evolvia',
   estimatedAudience: 1200,
   audiencePending: false,
-  startDate: '2026-10-20T12:00:00.000Z',
-  endDate: '2026-10-22T12:00:00.000Z',
+  startDate: smokeTimeline.eventStart,
+  endDate: smokeTimeline.eventEnd,
   timeZone: 'America/Sao_Paulo',
   datesPending: false,
   venue: 'Centro de Convenções e transmissão online',
@@ -422,8 +426,8 @@ assert.deepEqual(emptyBenefits.benefits, []);
 assert.equal(emptyBenefits.publicRedemptionEnabled, false);
 
 const benefitPeriod = {
-  validFrom: '2026-01-01T00:00:00.000Z',
-  validUntil: '2027-12-31T23:59:59.000Z',
+  validFrom: smokeTimeline.lotStart,
+  validUntil: smokeTimeline.lotEnd,
 };
 
 const savedCommercial = await request(`/events/${wizardEventId}/registration-commercial`, {
@@ -440,8 +444,8 @@ const savedCommercial = await request(`/events/${wizardEventId}/registration-com
       lots: [{
         code: 'lote_unico',
         name: 'Lote único',
-        startsAt: '2026-01-01T00:00:00.000Z',
-        endsAt: '2026-10-22T12:00:00.000Z',
+        startsAt: smokeTimeline.lotStart,
+        endsAt: smokeTimeline.lotEnd,
         quantity: 10,
         priceCents: 10000,
       }],
@@ -456,7 +460,7 @@ await request(`/events/${wizardEventId}/registration-commercial`, {
     expectedRevision: 1,
     categories: savedCommercial.categories.map((category) => ({
       ...category,
-      lots: category.lots.map((lot) => ({ ...lot, endsAt: '2027-12-31T23:59:59.000Z' })),
+      lots: category.lots.map((lot) => ({ ...lot, endsAt: smokeTimeline.afterEventEnd })),
     })),
   },
 });
@@ -676,10 +680,33 @@ assert.deepEqual(publicTerms.bytes, termsPdf);
 assert.match(publicTerms.response.headers.get('content-type') ?? '', /application\/pdf/u);
 assert.equal(publicTerms.response.headers.get('x-content-type-options'), 'nosniff');
 assert.match(publicTerms.response.headers.get('content-security-policy') ?? '', /sandbox/u);
-await request(termsPath, { method: 'POST', token: ownerToken, body: termsBody, expected: 409 });
+const restoredTerms = await request(termsPath, { method: 'POST', token: ownerToken, body: termsBody, expected: 201 });
+assert.equal(restoredTerms.version, termsAttached.version);
+const restoredPdf = await requestBinary(`/public/events/${completedEvent.slug}/registration/terms`);
+assert.deepEqual(restoredPdf.bytes, termsPdf);
+await request(termsPath, {
+  method: 'POST', token: ownerToken, expected: 409,
+  body: { ...termsBody, contentBase64: Buffer.concat([termsPdf, Buffer.from('\n%different-version')]).toString('base64') },
+});
 
 const publicPage = await request(`/public/events/${completedEvent.slug}`);
 assert.equal(publicPage.event.slug, completedEvent.slug);
+// Regressão do relato do fundador: edição da apresentação sem retirar o evento do ar.
+assert.equal(published.permissions.canEdit, true);
+const updatedPublicEditorial = await request(`/events/${wizardEventId}/publication`, {
+  method: 'PATCH', token: ownerToken,
+  body: { revision: published.publication.revision, fullDescription: '## Atualização editorial em evento publicado' },
+});
+assert.equal(updatedPublicEditorial.event.status, 'PUBLISHED');
+assert.equal(updatedPublicEditorial.publication.revision, published.publication.revision + 1);
+const reopenedPublicEditorial = await request(`/events/${wizardEventId}/publication`, { token: ownerToken });
+assert.equal(reopenedPublicEditorial.publication.fullDescription, '## Atualização editorial em evento publicado');
+const updatedPublicPage = await request(`/public/events/${completedEvent.slug}`);
+assert.ok(JSON.stringify(updatedPublicPage).includes('Atualização editorial em evento publicado'));
+await request(`/events/${wizardEventId}/publication`, {
+  method: 'PATCH', token: ownerToken, expected: 409,
+  body: { revision: published.publication.revision, fullDescription: 'Versão obsoleta' },
+});
 
 const registrationOptions = await request(`/public/events/${completedEvent.slug}/registration`);
 assert.equal(registrationOptions.categories.length, 1);
@@ -727,6 +754,19 @@ const replayedReservation = await request(`/public/events/${completedEvent.slug}
 assert.equal(replayedReservation.protocol, reservation.protocol);
 
 const checkoutHeaders = { 'idempotency-key': `ci-checkout-${runId}` };
+// Pagamento sem política publicada deve falhar antes de criar checkout.
+await request(
+  `/public/events/${completedEvent.slug}/registration/reservations/${reservation.protocol}/checkout`,
+  { method: 'POST', headers: checkoutHeaders, body: {}, expected: 409 },
+);
+await request(`/events/${wizardEventId}/refunds/policy`, {
+  method: 'POST', token: ownerToken, body: { window: 'ANYTIME' }, expected: 201,
+});
+const publishedRefundPolicy = await request(`/public/events/${completedEvent.slug}/refund-policy`);
+assert.equal(publishedRefundPolicy.published, true);
+assert.equal(publishedRefundPolicy.version, 1);
+// Reusar a mesma chave comprova que a negativa não prendeu um checkout inválido.
+
 const checkout = await request(`/public/events/${completedEvent.slug}/registration/reservations/${reservation.protocol}/checkout`, {
   method: 'POST',
   headers: checkoutHeaders,
@@ -736,7 +776,7 @@ const checkout = await request(`/public/events/${completedEvent.slug}/registrati
 assert.equal(checkout.reservationStatus, 'PENDING_PAYMENT');
 assert.equal(checkout.checkoutStatus, 'ACTIVE');
 assert.equal(checkout.amountCents, 8000);
-assert.match(checkout.checkoutUrl, /^https:\/\/sandbox\.asaas\.com\/checkoutSession\/show\/ci_[a-f0-9]{32}$/u);
+assert.match(checkout.checkoutUrl, /^http:\/\/127\.0\.0\.1\/evolvia-asaas-stub\/ci_[a-f0-9]{32}$/u);
 
 const replayedCheckout = await request(`/public/events/${completedEvent.slug}/registration/reservations/${reservation.protocol}/checkout`, {
   method: 'POST',
@@ -820,6 +860,54 @@ await request('/participant/links', {
   method: 'POST', expected: 403, token: participantAccount.token,
   body: { identityDocument: reservationBody.answers.identity_document },
 });
+// Reingresso real por conta sem confirmação de e-mail nem protocolo.
+const directEmail = `direct-${runId}@evolvia-ci.local`;
+const directAccount = await request('/auth/participant/register', {
+  method: 'POST', expected: 201, body: { name: 'Participante Acesso Direto', email: directEmail, password },
+});
+await request(`/public/events/${completedEvent.slug}/registration/account-reservations`, {
+  method: 'POST', expected: 401,
+  headers: { 'idempotency-key': `ci-direct-unauth-${runId}` },
+  body: reservationBody,
+});
+const directReservation = await request(`/public/events/${completedEvent.slug}/registration/account-reservations`, {
+  method: 'POST', expected: 201, token: directAccount.token,
+  headers: { 'idempotency-key': `ci-direct-${runId}` },
+  body: { ...reservationBody, benefitCode: undefined,
+    answers: { ...reservationBody.answers, identity_document: `DOC-DIRECT-${runId}`, email: directEmail },
+  },
+});
+const directLogin = await request('/auth/login', {
+  method: 'POST', expected: 201, body: { email: directEmail, password },
+});
+const directDashboard = await request('/participant/me', { token: directLogin.token });
+assert.equal(directDashboard.emailVerified, false);
+assert.equal(directDashboard.linked, true);
+assert.equal(directDashboard.events.length, 1);
+assert.equal(directDashboard.events[0].slug, completedEvent.slug);
+const directSession = await request(`/participant/events/${completedEvent.slug}/sessions`, {
+  method: 'POST', expected: 201, token: directLogin.token, body: {},
+});
+const directArea = await request(`/public/events/${completedEvent.slug}/participant/me`, { token: directSession.accessToken });
+assert.equal(directArea.registration.protocol, directReservation.protocol);
+const directReload = await request('/participant/me', { token: directLogin.token });
+assert.deepEqual(directReload.events, directDashboard.events);
+await request(`/participant/events/${completedEvent.slug}/sessions`, {
+  method: 'POST', expected: 404, token: participantAccount.token, body: {},
+});
+
+const directVerification = createHmac('sha256', process.env.JWT_SECRET ?? '')
+  .update(`email-verification:${directAccount.user.id}`).digest('hex');
+await request('/auth/email-verification/confirm', {
+  method: 'POST', expected: 201, body: { token: directVerification },
+});
+const verifiedDirectDashboard = await request('/participant/me', { token: directLogin.token });
+assert.equal(verifiedDirectDashboard.emailVerified, true);
+assert.deepEqual(verifiedDirectDashboard.events, directDashboard.events);
+await request(`/participant/events/${completedEvent.slug}/sessions`, {
+  method: 'POST', expected: 201, token: directLogin.token, body: {},
+});
+
 const verificationToken = createHmac('sha256', process.env.JWT_SECRET ?? '')
   .update(`email-verification:${participantAccount.user.id}`)
   .digest('hex');

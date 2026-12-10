@@ -32,13 +32,6 @@ export class OperationalReadingsService {
       activityGroups,
       materialReversed,
       checkInReversed,
-      waitlistGroups,
-      activityEnrollments,
-      publishedActivities,
-      reviewStatusGroups,
-      submissions,
-      reviewedGroups,
-      certificatesIssued,
     ] = await Promise.all([
       this.prisma.eventDayPresence.count({ where: { ...scope, reversedAt: null } }),
       this.prisma.eventDayPresence.groupBy({ by: ['day'], where: { ...scope, reversedAt: null } }),
@@ -47,6 +40,16 @@ export class OperationalReadingsService {
       this.prisma.eventActivityAccess.groupBy({ by: ['activityId'], where: scope }),
       this.prisma.eventMaterialDelivery.count({ where: { ...scope, reversedAt: { not: null } } }),
       this.prisma.eventRegistrationCheckIn.count({ where: { ...scope, reversedAt: { not: null } } }),
+    ]);
+    const [
+      waitlistGroups,
+      activityEnrollments,
+      publishedActivities,
+      reviewStatusGroups,
+      submissions,
+      reviewedGroups,
+      certificatesIssued,
+    ] = await Promise.all([
       this.prisma.eventRegistrationWaitlistEntry.groupBy({
         by: ['status'],
         where: { ...scope, status: { in: [RegistrationWaitlistStatus.WAITING, RegistrationWaitlistStatus.OFFERED] } },

@@ -43,6 +43,9 @@ jobs:
           node scripts/validate-readiness-contract.mjs
           npm run validate:gate1-human-evidence
           node --test scripts/validate-gate1-human-accessibility-evidence.test.mjs
+          # Guardrails do seed comercial rodam na raiz; a imagem API tem contexto ./apps/api.
+          node --test scripts/seed-commercial-pilots.test.mjs
+          node --test scripts/event-communication-parser-parity.test.mjs
 
       - name: Instalar o Poppler
         run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
@@ -469,6 +472,8 @@ jobs:
           retention-days: 7
 
       # Depois das provas públicas: as fixtures deste passo não devem entrar nas capturas de /eventos.
+      # Os arquivos compartilham o mesmo schema. O ensaio de rollback executa DDL exclusivo.
+      # As transações simultâneas dentro de cada teste continuam concorrentes.
       - name: Provar área de atuação no PostgreSQL
         run: |
           docker compose \
@@ -476,7 +481,7 @@ jobs:
             -p "$COMPOSE_PROJECT_NAME" \
             run --rm --no-deps \
             -v "$PWD/apps/api/tests-postgres:/app/tests-postgres:ro" \
-            api node --test "tests-postgres/*.test.mjs"
+            api node --test --test-concurrency=1 "tests-postgres/*.test.mjs"
 
       - name: Exibir logs em caso de falha
         if: failure()
@@ -699,15 +704,6 @@ jobs:
           fi
 
           echo "Homologação pública comprovada em ${HOMOLOGATION_URL}."
-
-      - name: Comprovar certificado e redirecionamento do alias dev
-        if: ${{ always() }}
-        continue-on-error: true
-        shell: bash
-        env:
-          EVOLVIA_DEV_EXPECTED_IPV4: 64.181.174.36
-          EVOLVIA_DEV_CANONICAL_DOMAIN: homologacao.evolviatecnologia.com
-        run: bash infra/certbot/diagnose-dev-tls.sh
 
   homologacao_status:
     name: Registrar evidência da homologação
