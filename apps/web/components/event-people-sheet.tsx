@@ -19,10 +19,16 @@ export default function EventPeopleSheet({ eventId }: { eventId: string }) {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    setData(null);
+    setError('');
+    setNotice('');
     if (!eventId) return undefined;
     let active = true;
     api<PeopleList>(`/events/${encodeURIComponent(eventId)}/people`)
-      .then((result) => { if (active) setData(isPeopleList(result) ? result : null); })
+      .then((result) => {
+        if (!isPeopleList(result)) throw new Error('O servidor retornou uma lista de inscritos inválida.');
+        if (active) setData(result);
+      })
       .catch((reason: unknown) => {
         if (active) setError(reason instanceof Error ? reason.message : 'Não foi possível carregar os inscritos.');
       });

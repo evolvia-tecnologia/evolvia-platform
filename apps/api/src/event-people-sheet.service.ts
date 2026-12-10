@@ -16,6 +16,8 @@ import { reportingTimeZone } from './post-event-report-policy';
 import { PrismaService } from './prisma.service';
 import { ESSENTIAL_FIELDS } from './registration-forms.service';
 
+const EXPORT_PAGE_SIZE = 200;
+
 const PEOPLE_SELECT = {
   protocol: true,
   confirmedAt: true,
@@ -60,24 +62,38 @@ export class EventPeopleSheetService {
   async sheet(userId: string, eventId: string) {
     const event = await this.eventFor(userId, eventId);
     const where = this.confirmedWhere(event.id, event.organizationId);
-    const [total, rows, fields] = await Promise.all([
+    const [total, fields] = await Promise.all([
       this.prisma.eventRegistrationReservation.count({ where }),
-      this.prisma.eventRegistrationReservation.findMany({
-        where,
-        orderBy: [{ confirmedAt: 'asc' }, { id: 'asc' }],
-        take: PEOPLE_SHEET_MAX,
-        select: PEOPLE_SELECT,
-      }),
       this.fieldsFor(event.id, event.organizationId),
     ]);
-    const zone = reportingTimeZone(event.timeZone);
+    const formatter = new Intl.DateTimeFormat('pt-BR', {
+      timeZone: reportingTimeZone(event.timeZone),
+      dateStyle: 'short',
+      timeStyle: 'short',
+    });
     const headers = peopleSheetHeaders(fields);
-    const records = rows.map((row) => peopleSheetValues(fields, {
-      protocol: row.protocol,
-      categoryName: row.category.name,
-      confirmedAt: row.confirmedAt,
-      registrationData: row.registrationData,
-    }, this.confirmedLabel(row.confirmedAt, zone)));
+    const records: string[][] = [];
+    let cursor: string | undefined;
+    while (records.length < PEOPLE_SHEET_MAX) {
+      const pageSize = Math.min(EXPORT_PAGE_SIZE, PEOPLE_SHEET_MAX - records.length);
+      const rows = await this.prisma.eventRegistrationReservation.findMany({
+        where,
+        orderBy: [{ confirmedAt: 'asc' }, { id: 'asc' }],
+        take: pageSize,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        select: { ...PEOPLE_SELECT, id: true },
+      });
+      for (const row of rows) {
+        records.push(peopleSheetValues(fields, {
+          protocol: row.protocol,
+          categoryName: row.category.name,
+          confirmedAt: row.confirmedAt,
+          registrationData: row.registrationData,
+        }, row.confirmedAt ? formatter.format(row.confirmedAt) : ''));
+      }
+      if (rows.length < pageSize) break;
+      cursor = rows.at(-1)?.id;
+    }
     const truncated = total > records.length;
     await this.prisma.auditLog.create({
       data: {
@@ -100,11 +116,6 @@ export class EventPeopleSheetService {
 
   private confirmedWhere(eventId: string, organizationId: string) {
     return { eventId, organizationId, status: RegistrationReservationStatus.CONFIRMED };
-  }
-
-  private confirmedLabel(value: Date | null, zone: string): string {
-    if (!value || Number.isNaN(value.getTime())) return '';
-    return new Intl.DateTimeFormat('pt-BR', { timeZone: zone, dateStyle: 'short', timeStyle: 'short' }).format(value);
   }
 
   private async fieldsFor(eventId: string, organizationId: string): Promise<PeopleSheetField[]> {

@@ -78,7 +78,7 @@ export default function PublicEventsPreview() {
 
       {state.status === 'ready' && state.events.length === 0 && <div className={styles.status} role="status">
         <strong>Nenhum evento publicado foi encontrado agora.</strong>
-        <span>Enquanto isso, conheça a Evolvia ou comece a organizar o seu evento.</span>
+        <span>Novos eventos aparecerão aqui quando forem publicados. Enquanto isso, conheça a Evolvia ou comece a organizar o seu evento.</span>
       </div>}
 
       {state.status === 'ready' && state.events.length > 0 && <div className={styles.grid}>
