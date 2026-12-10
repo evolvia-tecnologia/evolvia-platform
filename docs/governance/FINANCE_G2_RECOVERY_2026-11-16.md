@@ -1,7 +1,7 @@
 # Evolvia — reconciliação financeira G2 e execução sem retrabalho
 **Checkpoint:** 16/11/2026 · **Natureza:** documentação de arquitetura, escopo e evidências; **não representa merge, deploy ou crédito automático no Gate**.
 
-**Fontes canônicas:** [AGENTS.md](../../AGENTS.md), [DECISIONS.md](DECISIONS.md) (EVO-018/EVO-022/EVO-023), [GATES_STATUS.md](GATES_STATUS.md), [Evolvia Master Codex](EVOLVIA_MASTER_CODEX.md). **Contratos vivos:** [#571 — coordenação](https://github.com/evolvia-tecnologia/evolvia-platform/issues/571#issuecomment-6903931593), [#679 — processamento de reembolso](https://github.com/evolvia-tecnologia/evolvia-platform/issues/679), [#680 — validação dos formulários](https://github.com/evolvia-tecnologia/evolvia-platform/pull/680), [#491 — PR legado fechado](https://github.com/evolvia-tecnologia/evolvia-platform/pull/491).
+**Fontes canônicas:** [AGENTS.md](../../AGENTS.md), [DECISIONS.md](DECISIONS.md) (EVO-018/EVO-023/EVO-024), [GATES_STATUS.md](GATES_STATUS.md), [Evolvia Master Codex](EVOLVIA_MASTER_CODEX.md). **Contratos vivos:** [#571 — coordenação](https://github.com/evolvia-tecnologia/evolvia-platform/issues/571#issuecomment-6903931593), [#679 — processamento de reembolso](https://github.com/evolvia-tecnologia/evolvia-platform/issues/679), [#680 — validação dos formulários](https://github.com/evolvia-tecnologia/evolvia-platform/pull/680), [#491 — PR legado fechado](https://github.com/evolvia-tecnologia/evolvia-platform/pull/491).
 
 ## 1. Resumo e diagnóstico reproduzível
 O PR legado **#491** permaneceu Draft, com conflitos e sem CI no SHA `af45d9d9da550b4bd29ecc4d4af3d3511531971c`. A comparação GitHub mostrou **27 commits à frente / 78 atrás** de `develop@8741613681c55f60de93f6f6072d7ba1c5c895dc` e **10 threads de revisão** não encerradas. Seus 19 arquivos incluem `schema.prisma`, `app.module.ts` e `asaas-checkout.service.ts`, hoje materialmente evoluídos em `develop`.
@@ -57,13 +57,13 @@ Responsável pelo processamento financeiro: **Codex**, branch própria **origina
 ## 5. Correção de UX segregada — PR #680
 O [#680](https://github.com/evolvia-tecnologia/evolvia-platform/pull/680) modifica somente dois componentes de formulários e o teste Web: normaliza e valida justificativa/motivo entre 10–500 caracteres **antes do POST**, bloqueia segundo clique enquanto uma decisão está em curso e testa a ordem do bloqueio. HEAD conhecido após revisão: `870ac0af1c04c62888eb1f8ed0a41d9bbbf01c75`; CI `43877157993` **estava em execução na consulta**, portanto não inferir aprovação/merge ou deploy. Retorno monetário continua fora deste PR.
 
-## 6. Governança EVO-022: menos retrabalho, mais resultado
+## 6. Governança EVO-023: menos retrabalho, mais resultado
 - **Um dono por branch/path**; compartilhados com ACK explícito e integração serializada pelo Work.
 - **WIP máximo de dois PRs críticos em desenvolvimento**, mais uma revisão documental; concluir antes de abrir novo PR.
 - **Diagnosticar por blob e diff com `develop` antes de repetir desenvolvimento**. Não tomar histórico de issue como estado presente.
 - **Não repetir ordens horárias sem SHA, teste ou bloqueio novo**. Mensagens no GitHub não ligam sessões independentes do Codex, Cursor, Claude ou Gemini.
 - Evidência `CI SUCCESS` do HEAD + revisão independente `APPROVED` + threads resolvidas + proteção respeitada precedem merge. Merge precede homologação; homologação precede crédito EVO-018.
-- A medição permanece no último baseline auditado: **85/93 critérios de implementação (92,9154%)**, com índice I/T/D/F histórico **69,9707%**, sem Go de produção; estes percentuais são **snapshot anterior**, não nova medição do dia.
+- **INDICADORES HISTÓRICOS, VENCIDOS — NÃO SÃO O ESTADO ATUAL.** O baseline auditado *na data deste checkpoint, 16/11/2026* era de **85/93 critérios de implementação (92,9154%)**, com índice I/T/D/F de **69,9707%** e sem Go de produção. Esses números **não valem mais** e ficam aqui apenas como registro do que se sabia em 16/11. A medição vigente é sempre a de [GATES_STATUS.json](GATES_STATUS.json), única fonte do indicador oficial; consulte-a antes de citar qualquer percentual.
 - Documentos `PROJECT_STATE.md`, `BACKLOG.md`, `EVOLVIA_MASTER_CODEX.md` e `GATES_STATUS.md/.json` devem ser reconciliados **após o merge do PR documental #677**, sem abrir edições paralelas aos seus arquivos. Esta página preserva o checkpoint e passa a fonte de atualização para o integrador.
 
 ## 7. Propriedade intelectual e benchmark científico

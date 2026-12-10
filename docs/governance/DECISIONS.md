@@ -23,8 +23,8 @@ status `SUBSTITUÍDA` e aponta para a sucessora.
 | EVO-015 | Modo Lançamento prioriza fatias verticais utilizáveis em `develop` e homologação. | ACEITA em 22/09/2026 | Cada lote reúne tela + API + banco + testes + homologação quando aplicável; segurança, tenant, LGPD, auditoria, idempotência e rollback são incorporados. Abertura pública, `main` e produção continuam dependentes de Go/No-Go explícito. |
 | EVO-016 | Login continua pelo e-mail. CPF ou passaporte é a chave do histórico de participação da própria pessoa. | ACEITA em 04/10/2026 | Documento não autentica. Digitar o documento de outra pessoa não revela o histórico. A organização vê só o evento dela. Contrato em [operacao-do-evento.md](../operacao-do-evento.md). |
 | EVO-017 | A operação do evento incorpora as fatias 1 a 17 de [operacao-do-evento.md](../operacao-do-evento.md). | ACEITA em 04/10/2026 como direção, não como entrega | O Orquestrador incorpora uma fatia por vez, com tela, API, banco e testes. Inclui avisos por e-mail, prazo com hora, fila, científico operacional, programação pública, certificado sem taxa, reembolso visível, o link de transmissão para quem já está inscrito e o complemento do credenciamento. Fora de escopo: doação, assento, anais, DOI, WhatsApp, aplicativo nativo, upload de vídeo, comentário na transmissão, senha compartilhada do evento, grupo como módulo, permissão menu a menu e captcha. |
-| EVO-022 | Coordenação por contrato único, owner exclusivo e handoff por SHA. | ACEITA como direção operacional de 15/11/2026 | Até dois PRs críticos em implementação; um responsável por path; Work integra compartilhados; ACK/commit comprova execução da IA; sem ciclos artificiais. |
-| EVO-023 | Encerrar PR financeiro redundante e trabalhar a lacuna real em branch atual. | ACEITA como direção operacional de 16/11/2026 | #491 fechado como suplantado sem merge após prova por blobs de conteúdo já incorporado; #679 concentra processamento de estorno pendente; #680 é apenas UX; não creditar G2.11 até conciliação/sandbox e homologação. |
+| EVO-023 | Coordenação por contrato único, owner exclusivo e handoff por SHA. | ACEITA como direção operacional de 15/11/2026 | Até dois PRs críticos em implementação; um responsável por path; Work integra compartilhados; ACK/commit comprova execução da IA; sem ciclos artificiais. |
+| EVO-024 | Encerrar PR financeiro redundante e trabalhar a lacuna real em branch atual. | ACEITA como direção operacional de 16/11/2026 | #491 fechado como suplantado sem merge após prova por blobs de conteúdo já incorporado; #679 concentra processamento de estorno pendente; #680 é apenas UX; não creditar G2.11 até conciliação/sandbox e homologação. |
 
 ## Nova decisão
 
@@ -77,7 +77,7 @@ Meta de 100% no dia não dispensa backend deny-by-default, tenant/LGPD, integrid
 Medição EVO-018 preservada: 93 critérios/11 Gates e I/T/D/F somente por prova. Agendamento e comentário de fila não comprovam execução externa. Rodadas aceitas pelo serviço não garantem ativação; sessões Claude/Gemini/Cursor exigem ACK/commit. Sem main/produção/infra/secrets/billing, pagamentos/e-mails reais ou APIs pagas. Compatibilidade, migrations aditivas e rollback permanecem obrigatórios. Rollback desta direção redistribui o próximo corte sem apagar trabalho.
 
 
-## EVO-022 — Contrato único de execução, ownership e evidências (15/11/2026)
+## EVO-023 — Contrato único de execução, ownership e evidências (15/11/2026)
 
 Status: ACEITA pelo fundador na reorganização das frentes, sem alterar a medição EVO-018 nem autorizar merges sem revisão.
 
@@ -87,7 +87,7 @@ Status: ACEITA pelo fundador na reorganização das frentes, sem alterar a medi�
 
 **Riscos e testes:** atrasos por aprovação ou conflito continuam possíveis; limitar WIP não substitui testes. CI, revisão independente e regras do GitHub seguem obrigatórias. Alterar somente documento/fluxo de coordenação não cria migration nem efeitos externos. **Rollback:** substituir a atribuição em novo contrato, preservando o histórico e as branches. IICEE: integração/confiabilidade/experiência, sem sacrificar segurança.
 
-## EVO-023 — Recuperação do G2.11 sem reconstruir implementação já integrada (16/11/2026)
+## EVO-024 — Recuperação do G2.11 sem reconstruir implementação já integrada (16/11/2026)
 
 Status: ACEITA como decisão de escopo e preservação de código após autorização do fundador para destravar e documentar o projeto; **não representa conclusão funcional**.
 
