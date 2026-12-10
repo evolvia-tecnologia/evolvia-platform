@@ -58,14 +58,14 @@ export class ActivityTransmissionService {
       if (error instanceof TransmissionPolicyError) throw new BadRequestException(error.message);
       throw error;
     }
-    const current = await this.stored(event.id);
-    let next: StoredActivityLink[];
-    try { next = replaceActivityLink(current, activity.id, link); }
-    catch (error) {
-      if (error instanceof TransmissionPolicyError) throw new BadRequestException(error.message);
-      throw error;
-    }
     await this.prisma.$transaction(async (tx) => {
+      const current = await this.stored(event.id, tx);
+      let next: StoredActivityLink[];
+      try { next = replaceActivityLink(current, activity.id, link); }
+      catch (error) {
+        if (error instanceof TransmissionPolicyError) throw new BadRequestException(error.message);
+        throw error;
+      }
       await tx.eventCapability.upsert({
         where: { eventId_code: { eventId: event.id, code: CODE } },
         create: {
@@ -91,7 +91,7 @@ export class ActivityTransmissionService {
           metadata: { activityId: activity.id, enabled: Boolean(link), kind: link?.kind ?? null } as Prisma.InputJsonObject,
         },
       });
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     return { transmission: link };
   }
 
@@ -108,8 +108,11 @@ export class ActivityTransmissionService {
     return new Map(wanted.filter((item) => ownedIds.has(item.activityId)).map((item) => [item.activityId, { kind: item.kind, title: item.title, url: item.url }]));
   }
 
-  private async stored(eventId: string): Promise<StoredActivityLink[]> {
-    const row = await this.prisma.eventCapability.findUnique({
+  private async stored(
+    eventId: string,
+    db: PrismaService | Prisma.TransactionClient = this.prisma,
+  ): Promise<StoredActivityLink[]> {
+    const row = await db.eventCapability.findUnique({
       where: { eventId_code: { eventId, code: CODE } },
       select: { status: true, config: true },
     });
