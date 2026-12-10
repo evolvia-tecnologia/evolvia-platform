@@ -152,6 +152,7 @@ export default function PublicEvaSupport(event: PublicEvaSupportProps) {
   const topicRefs = useRef<Partial<Record<EvaTopic, HTMLButtonElement | null>>>({});
   const pendingTopicFocus = useRef<EvaTopic | null>(null);
   const answer = selectedTopic ? answerFor(selectedTopic, event) : null;
+  const announcement = answer ? `Orientação da EVA: ${answer.title}` : '';
 
   useEffect(() => {
     if (!answer) return;
@@ -208,6 +209,7 @@ export default function PublicEvaSupport(event: PublicEvaSupportProps) {
         tabIndex={-1}
         aria-live="polite"
         aria-atomic="true"
+        aria-label={announcement}
       >
         <p className={styles.evaAnswerLabel}>Orientação da EVA</p>
         <h3>{answer.title}</h3>
