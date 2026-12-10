@@ -39,17 +39,17 @@ test('comprova HTTPS 200 e redirecionamento HTTP para o mesmo host', async () =>
     }
     return url.protocol === 'https:'
       ? new Response('', { status: 200, headers: secureHeaders() })
-      : new Response('', { status: 308, headers: { location: 'https://dev.evolviatecnologia.com/' } });
+      : new Response('', { status: 308, headers: { location: 'https://homologacao.evolviatecnologia.com/' } });
   };
 
   const result = await verifyPublicSecurity({
-    httpsUrl: 'https://dev.evolviatecnologia.com/',
-    httpUrl: 'http://dev.evolviatecnologia.com/',
-    readinessUrl: 'https://dev.evolviatecnologia.com/api/health/ready',
+    httpsUrl: 'https://homologacao.evolviatecnologia.com/',
+    httpUrl: 'http://homologacao.evolviatecnologia.com/',
+    readinessUrl: 'https://homologacao.evolviatecnologia.com/api/health/ready',
     fetchImpl,
   });
   assert.deepEqual(result, {
-    host: 'dev.evolviatecnologia.com',
+    host: 'homologacao.evolviatecnologia.com',
     httpsStatus: 200,
     httpStatus: 308,
     readinessStatus: 200,
@@ -59,9 +59,9 @@ test('comprova HTTPS 200 e redirecionamento HTTP para o mesmo host', async () =>
 test('recusa host divergente, credenciais e readiness em outra origem', async () => {
   await assert.rejects(
     verifyPublicSecurity({
-      httpsUrl: 'https://dev.evolviatecnologia.com/',
+      httpsUrl: 'https://homologacao.evolviatecnologia.com/',
       httpUrl: 'http://outro.example/',
-      readinessUrl: 'https://dev.evolviatecnologia.com/api/health/ready',
+      readinessUrl: 'https://homologacao.evolviatecnologia.com/api/health/ready',
       fetchImpl: async () => new Response(),
     }),
     /mesmo host/u,
@@ -69,17 +69,17 @@ test('recusa host divergente, credenciais e readiness em outra origem', async ()
 
   await assert.rejects(
     verifyPublicSecurity({
-      httpsUrl: 'https://user:secret@dev.evolviatecnologia.com/',
-      httpUrl: 'http://dev.evolviatecnologia.com/',
-      readinessUrl: 'https://dev.evolviatecnologia.com/api/health/ready',
+      httpsUrl: 'https://user:secret@homologacao.evolviatecnologia.com/',
+      httpUrl: 'http://homologacao.evolviatecnologia.com/',
+      readinessUrl: 'https://homologacao.evolviatecnologia.com/api/health/ready',
       fetchImpl: async () => new Response(),
     }),
     /credenciais/u,
   );
   await assert.rejects(
     verifyPublicSecurity({
-      httpsUrl: 'https://dev.evolviatecnologia.com/',
-      httpUrl: 'http://dev.evolviatecnologia.com/',
+      httpsUrl: 'https://homologacao.evolviatecnologia.com/',
+      httpUrl: 'http://homologacao.evolviatecnologia.com/',
       readinessUrl: 'https://api.example.net/health/ready',
       fetchImpl: async () => new Response(),
     }),
@@ -98,9 +98,9 @@ test('recusa redirecionamento externo e readiness não saudável', async () => {
   };
   await assert.rejects(
     verifyPublicSecurity({
-      httpsUrl: 'https://dev.evolviatecnologia.com/',
-      httpUrl: 'http://dev.evolviatecnologia.com/',
-      readinessUrl: 'https://dev.evolviatecnologia.com/api/health/ready',
+      httpsUrl: 'https://homologacao.evolviatecnologia.com/',
+      httpUrl: 'http://homologacao.evolviatecnologia.com/',
+      readinessUrl: 'https://homologacao.evolviatecnologia.com/api/health/ready',
       fetchImpl,
     }),
     /preservar o host/u,

@@ -4,9 +4,9 @@ O comando abaixo valida, sem modificar o ambiente, o contrato público mínimo d
 
 ```bash
 node scripts/verify-public-security-contract.mjs \
-  https://dev.evolviatecnologia.com/ \
-  http://dev.evolviatecnologia.com/ \
-  https://dev.evolviatecnologia.com/api/health/ready
+  https://homologacao.evolviatecnologia.com/ \
+  http://homologacao.evolviatecnologia.com/ \
+  https://homologacao.evolviatecnologia.com/api/health/ready
 ```
 
 Ele exige HTTPS com status 200, redirecionamento HTTP para o mesmo host e os cabeçalhos HSTS, `nosniff`, política de referência e proteção contra enquadramento. Também comprova que o readiness da mesma origem retorna JSON limitado a 16 KiB, com API e PostgreSQL prontos. Recusa `X-Powered-By`, versões tecnológicas no cabeçalho `Server`, URLs locais, credenciais embutidas e redirecionamentos externos.
