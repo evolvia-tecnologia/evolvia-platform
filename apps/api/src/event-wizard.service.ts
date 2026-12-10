@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -18,9 +19,10 @@ import { SaveEventWizardDto, StartEventWizardDto } from './dto';
 import { EventMutationPolicy } from './event-mutation-policy.service';
 import { EVENT_EDITOR_ROLES } from './membership-policy';
 import { PrismaService } from './prisma.service';
-import { slugify } from './slug';
+import { eventPublicSlug } from './slug';
 import {
   CAPABILITY_CATALOG,
+  CANONICAL_EVENT_TYPE_PROFILES,
   WIZARD_FLOW_VERSION,
   capabilityStatus,
   getRecommendedCapabilities,
@@ -31,6 +33,13 @@ import {
   publicWizardSession,
   type WizardAnswers,
 } from './wizard-policy';
+import {
+  agendaResultante,
+  getAgendaSaveIssues,
+  getWizardSaveIssues,
+  subjectAreasToPersist,
+  type AgendaResultante,
+} from './wizard-save-policy';
 
 @Injectable()
 export class EventWizardService {
@@ -42,7 +51,10 @@ export class EventWizardService {
 
   async start(userId: string, dto: StartEventWizardDto) {
     const organizationId = await this.resolveOrganization(userId, dto.organizationId);
-    const eventType = dto.eventType.trim();
+    const eventType = dto.eventType?.trim();
+    if (!eventType || !CANONICAL_EVENT_TYPE_PROFILES.some((profile) => profile.eventType === eventType)) {
+      throw new BadRequestException('Escolha um tipo de evento disponível.');
+    }
     const answers = normalizeWizardAnswers({
       organizationId,
       eventType,
@@ -56,7 +68,7 @@ export class EventWizardService {
           createdById: userId,
           organizationId,
           name: 'Novo evento',
-          slug: `rascunho-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+          slug: `rascunho-${randomBytes(12).toString('hex')}`,
           eventType,
           profileCode: answers.profileCode,
           format: EventFormat.IN_PERSON,
@@ -104,7 +116,21 @@ export class EventWizardService {
 
     if (!session) session = await this.bootstrapExistingEvent(userId, event);
 
-    const answers = normalizeWizardAnswers(session.answers);
+    const stored = session.answers && typeof session.answers === 'object' && !Array.isArray(session.answers)
+      ? session.answers as Record<string, unknown>
+      : {};
+    // Datas/local/fuso e áreas vêm do Event quando gravados: o rascunho parcial
+    // na sessão não pode apagar o que o organizador já confirmou no banco.
+    const answers = normalizeWizardAnswers({
+      ...stored,
+      startDate: event.startDate?.toISOString() ?? stored.startDate ?? null,
+      endDate: event.endDate?.toISOString() ?? stored.endDate ?? null,
+      timeZone: event.timeZone ?? stored.timeZone,
+      datesPending: event.startDate ? false : stored.datesPending,
+      venue: event.venue ?? stored.venue ?? null,
+      venuePending: event.venue ? false : stored.venuePending,
+      subjectAreas: event.subjectAreas.length > 0 ? event.subjectAreas : stored.subjectAreas,
+    });
     const selected = new Set(answers.capabilities ?? []);
 
     return {
@@ -114,6 +140,7 @@ export class EventWizardService {
         slug: event.slug,
         status: event.status,
         profileCode: event.profileCode,
+        format: event.format,
         organizationId: event.organizationId,
         organization: event.organization,
         updatedAt: event.updatedAt,
@@ -126,6 +153,7 @@ export class EventWizardService {
         recommended: getRecommendedCapabilities(
           answers.profileCode,
           answers.registrationMode,
+          answers.eventType,
         ).includes(item.code),
       })),
     };
@@ -136,10 +164,14 @@ export class EventWizardService {
 
     const event = await this.requireReadableEvent(userId, eventId);
     this.mutationPolicy.assertFoundationMutable(event.status);
-    const answers = normalizeWizardAnswers(dto.answers);
+    const answers = this.normalizeAnswersForEvent(event, dto.answers);
+    // Corpo parcial: validar e gravar o intervalo RESULTANTE, não só o pedido.
+    const agenda = agendaResultante(answers, event);
+    const saveIssues = getAgendaSaveIssues(agenda);
+    if (saveIssues.length > 0) throw new BadRequestException(saveIssues);
 
     await this.prisma.$transaction(async (tx) => {
-      await this.persistEventData(tx, event.id, answers);
+      const sessionAnswers = await this.persistEventData(tx, event.id, answers, agenda);
       await this.auditTimeZoneChange(tx, userId, event, answers);
       await this.syncCapabilities(tx, event.id, answers.capabilities ?? []);
 
@@ -152,8 +184,8 @@ export class EventWizardService {
         },
         data: {
           currentStep: dto.currentStep,
-          answers: answers as Prisma.InputJsonValue,
-          completionPercent: getWizardCompletion(answers),
+          answers: sessionAnswers as Prisma.InputJsonValue,
+          completionPercent: getWizardCompletion(sessionAnswers),
           status: WizardSessionStatus.ACTIVE,
           lastSavedAt: new Date(),
           revision: { increment: 1 },
@@ -174,12 +206,16 @@ export class EventWizardService {
   async complete(userId: string, eventId: string, dto: SaveEventWizardDto) {
     const event = await this.requireReadableEvent(userId, eventId);
     const nextStatus = this.mutationPolicy.statusAfterFoundationCompletion(event.status);
-    const answers = normalizeWizardAnswers(dto.answers);
-    const issues = getWizardCompletionIssues(answers);
+    const answers = this.normalizeAnswersForEvent(event, dto.answers);
+    const agenda = agendaResultante(answers, event);
+    const issues = [...new Set([
+      ...getWizardCompletionIssues(answers),
+      ...getWizardSaveIssues(agenda),
+    ])];
     if (issues.length > 0) throw new BadRequestException(issues);
 
     await this.prisma.$transaction(async (tx) => {
-      await this.persistEventData(tx, event.id, answers);
+      const sessionAnswers = await this.persistEventData(tx, event.id, answers, agenda, true);
       await this.auditTimeZoneChange(tx, userId, event, answers);
       await this.syncCapabilities(tx, event.id, answers.capabilities ?? []);
 
@@ -192,7 +228,7 @@ export class EventWizardService {
         },
         data: {
           currentStep: 'review',
-          answers: answers as Prisma.InputJsonValue,
+          answers: sessionAnswers as Prisma.InputJsonValue,
           completionPercent: 100,
           status: WizardSessionStatus.COMPLETED,
           lastSavedAt: new Date(),
@@ -231,6 +267,27 @@ export class EventWizardService {
     });
 
     return this.get(userId, eventId);
+  }
+
+  private normalizeAnswersForEvent(
+    event: Awaited<ReturnType<EventWizardService['requireReadableEvent']>>,
+    value: unknown,
+  ): WizardAnswers {
+    const requested = normalizeWizardAnswers(value);
+    const canonical = CANONICAL_EVENT_TYPE_PROFILES.find(
+      (profile) => profile.eventType === requested.eventType,
+    );
+    if (!canonical && requested.eventType !== event.eventType) {
+      throw new BadRequestException('Escolha um tipo de evento disponível.');
+    }
+
+    return normalizeWizardAnswers({
+      ...requested,
+      organizationId: event.organizationId ?? undefined,
+      profileCode: canonical?.profileCode ?? event.profileCode ?? undefined,
+      // Corpo sem áreas NÃO pede apagamento (rota dedicada /subject-areas).
+      subjectAreas: subjectAreasToPersist(requested.subjectAreas, event.subjectAreas),
+    });
   }
 
   private async resolveOrganization(userId: string, requestedId?: string) {
@@ -293,11 +350,18 @@ export class EventWizardService {
       datesPending: !event.startDate,
       venue: event.venue,
       venuePending: !event.venue,
+      estimatedAudience: event.estimatedAudience,
+      audiencePending: !event.estimatedAudience,
       registrationMode: event.registrationMode,
       capabilities: existingCodes.length > 0
         ? existingCodes
-        : getRecommendedCapabilities(event.profileCode ?? undefined, event.registrationMode),
+        : getRecommendedCapabilities(
+          event.profileCode ?? undefined,
+          event.registrationMode,
+          event.eventType ?? undefined,
+        ),
       capabilitiesCustomized: existingCodes.length > 0,
+      subjectAreas: event.subjectAreas,
     });
     const completed = event.status !== EventStatus.DRAFT;
 
@@ -335,23 +399,47 @@ export class EventWizardService {
     });
   }
 
-  private async persistEventData(tx: Prisma.TransactionClient, eventId: string, answers: WizardAnswers) {
+  private async persistEventData(
+    tx: Prisma.TransactionClient,
+    eventId: string,
+    answers: WizardAnswers,
+    agenda: AgendaResultante,
+    publishSlug = false,
+  ): Promise<WizardAnswers> {
     const data: Prisma.EventUpdateInput = {};
     if (answers.eventType) data.eventType = answers.eventType;
     if (answers.profileCode) data.profileCode = answers.profileCode;
     if (answers.format) data.format = answers.format;
     if (answers.name) {
       data.name = answers.name;
-      const base = slugify(answers.name) || 'evento';
-      const current = await tx.event.findUnique({ where: { id: eventId }, select: { slug: true } });
-      if (current?.slug.startsWith('rascunho-')) data.slug = `${base}-${eventId.slice(-7).toLowerCase()}`;
+      if (publishSlug) {
+        const current = await tx.event.findUnique({ where: { id: eventId }, select: { slug: true } });
+        if (current?.slug.startsWith('rascunho-')) {
+          data.slug = eventPublicSlug(answers.name, randomBytes(6).toString('hex'));
+        }
+      }
     }
-    if (answers.startDate || answers.datesPending) data.startDate = answers.startDate ? new Date(answers.startDate) : null;
-    if (answers.endDate || answers.datesPending) data.endDate = answers.endDate ? new Date(answers.endDate) : null;
+    if (agenda.gravaStartDate) data.startDate = agenda.startDate ? new Date(agenda.startDate) : null;
+    if (agenda.gravaEndDate) data.endDate = agenda.endDate ? new Date(agenda.endDate) : null;
     if (answers.timeZone) data.timeZone = answers.timeZone;
     if (answers.venue !== undefined || answers.venuePending) data.venue = answers.venue ?? null;
+    if (answers.estimatedAudience !== undefined || answers.audiencePending) {
+      data.estimatedAudience = answers.estimatedAudience ?? null;
+    }
     if (answers.registrationMode) data.registrationMode = answers.registrationMode;
-    await tx.event.update({ where: { id: eventId }, data });
+    data.subjectAreas = answers.subjectAreas ?? [];
+    // Sessão Wizard deve espelhar as datas efetivas do Event (omitir no PATCH não apaga o JSON).
+    const effective = await tx.event.update({
+      where: { id: eventId },
+      data,
+      select: { startDate: true, endDate: true },
+    });
+    return {
+      ...answers,
+      startDate: effective.startDate?.toISOString() ?? null,
+      endDate: effective.endDate?.toISOString() ?? null,
+      datesPending: answers.datesPending === true,
+    };
   }
 
   private async auditTimeZoneChange(

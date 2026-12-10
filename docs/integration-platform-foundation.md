@@ -1,5 +1,7 @@
 # Fundação da plataforma de integrações do Evolvia
 
+> Registro histórico da proposta de 28/08/2026. A situação operacional é mantida na implementação e nos registros de cada entrega. A #397 integrou a fundação de API, webhooks e presença em sites. A #726 integrou o filtro de disponibilidade do Hub. Consulte essas entregas para o escopo publicado de cada integração.
+
 Status: arquitetura candidata; implementação bloqueada pelos critérios e dependências abaixo.  
 Referência: issue #112.  
 Idioma canônico: Português do Brasil (`pt-BR`).

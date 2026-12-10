@@ -1,14 +1,22 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { formatEventDate } from '../lib/event-time-zone';
+import {
+  formatEstimatedAudience,
+  publicEventTypeLabel,
+  type PublicEventProfileCode,
+} from '../lib/public-event-profile';
 import styles from '../app/evento/[slug]/page.module.css';
 
-type EvaTopic = 'WHEN' | 'FORMAT' | 'PLACE' | 'ACCESSIBILITY' | 'CONTACT';
+type EvaTopic = 'PROFILE' | 'WHEN' | 'FORMAT' | 'PLACE' | 'ACCESSIBILITY' | 'CONTACT';
 type EventFormat = 'IN_PERSON' | 'ONLINE' | 'HYBRID';
 
 type PublicEvaSupportProps = {
   eventName: string;
+  eventType: string;
+  profileCode: PublicEventProfileCode | null;
+  estimatedAudience: number | null;
   format: EventFormat;
   startDate: string | null;
   endDate: string | null;
@@ -27,6 +35,7 @@ type EvaAnswer = {
 };
 
 const topics: Array<{ id: EvaTopic; label: string }> = [
+  { id: 'PROFILE', label: 'Que tipo de evento é?' },
   { id: 'WHEN', label: 'Quando acontece?' },
   { id: 'FORMAT', label: 'Como será?' },
   { id: 'PLACE', label: 'Onde será?' },
@@ -35,6 +44,17 @@ const topics: Array<{ id: EvaTopic; label: string }> = [
 ];
 
 function answerFor(topic: EvaTopic, event: PublicEvaSupportProps): EvaAnswer {
+  if (topic === 'PROFILE') {
+    const eventType = publicEventTypeLabel(event.eventType, event.profileCode);
+    const estimatedAudience = formatEstimatedAudience(event.estimatedAudience);
+    return {
+      title: 'Tipo e público estimado',
+      text: estimatedAudience
+        ? `A organização publicou este evento como ${eventType} e informou uma estimativa de ${estimatedAudience} pessoas. A estimativa orienta o porte esperado, mas não representa inscrição confirmada.`
+        : `A organização publicou este evento como ${eventType}. O público estimado ainda não foi informado; a EVA não deduz nem inventa esse dado.`,
+    };
+  }
+
   if (topic === 'WHEN') {
     const startsAt = formatEventDate(event.startDate, event.timeZone);
     const endsAt = formatEventDate(event.endDate, event.timeZone);
@@ -129,11 +149,37 @@ function answerFor(topic: EvaTopic, event: PublicEvaSupportProps): EvaAnswer {
 export default function PublicEvaSupport(event: PublicEvaSupportProps) {
   const [selectedTopic, setSelectedTopic] = useState<EvaTopic | null>(null);
   const answerRef = useRef<HTMLElement>(null);
+  const topicRefs = useRef<Partial<Record<EvaTopic, HTMLButtonElement | null>>>({});
+  const pendingTopicFocus = useRef<EvaTopic | null>(null);
   const answer = selectedTopic ? answerFor(selectedTopic, event) : null;
+  const announcement = answer ? `Orientação da EVA: ${answer.title}` : '';
 
   useEffect(() => {
-    if (answer) answerRef.current?.focus();
+    if (!answer) return;
+    if (pendingTopicFocus.current) {
+      const topic = pendingTopicFocus.current;
+      pendingTopicFocus.current = null;
+      topicRefs.current[topic]?.focus?.();
+      return;
+    }
+    answerRef.current?.focus?.();
   }, [selectedTopic, answer]);
+
+  function moveTopic(keyboardEvent: ReactKeyboardEvent<HTMLDivElement>) {
+    const order = topics.map((topic) => topic.id);
+    const index = selectedTopic ? order.indexOf(selectedTopic) : -1;
+    const last = order.length - 1;
+    const next = keyboardEvent.key === 'Home' ? 0
+      : keyboardEvent.key === 'End' ? last
+        : keyboardEvent.key === 'ArrowDown' || keyboardEvent.key === 'ArrowRight' ? (index < 0 ? 0 : (index + 1) % order.length)
+          : keyboardEvent.key === 'ArrowUp' || keyboardEvent.key === 'ArrowLeft' ? (index < 0 ? last : (index - 1 + order.length) % order.length)
+            : -1;
+    if (next < 0) return;
+    keyboardEvent.preventDefault();
+    const topic = order[next];
+    pendingTopicFocus.current = topic;
+    setSelectedTopic(topic);
+  }
 
   return <aside className={styles.evaSupport} aria-labelledby="eva-support-title">
     <div className={styles.evaIntro}>
@@ -144,10 +190,12 @@ export default function PublicEvaSupport(event: PublicEvaSupportProps) {
     </div>
 
     <div>
-      <div className={styles.evaTopics} role="group" aria-label="Dúvidas que a EVA pode orientar">
-        {topics.map((topic) => <button
+      <div className={styles.evaTopics} role="group" aria-label="Dúvidas que a EVA pode orientar" onKeyDown={moveTopic}>
+        {topics.map((topic, index) => <button
           type="button"
           key={topic.id}
+          ref={(node) => { topicRefs.current[topic.id] = node; }}
+          tabIndex={selectedTopic === null ? (index === 0 ? 0 : -1) : (selectedTopic === topic.id ? 0 : -1)}
           aria-pressed={selectedTopic === topic.id}
           onClick={() => setSelectedTopic(topic.id)}
         >
@@ -161,6 +209,7 @@ export default function PublicEvaSupport(event: PublicEvaSupportProps) {
         tabIndex={-1}
         aria-live="polite"
         aria-atomic="true"
+        aria-label={announcement}
       >
         <p className={styles.evaAnswerLabel}>Orientação da EVA</p>
         <h3>{answer.title}</h3>

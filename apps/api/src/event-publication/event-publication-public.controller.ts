@@ -1,5 +1,5 @@
-import { Controller, Get, NotFoundException, Param, Query, Res } from '@nestjs/common';
-import { EventFormat } from '@prisma/client';
+import { Controller, Get, NotFoundException, Param, Post, Query, Res } from '@nestjs/common';
+import { EventFormat, EventProfileCode } from '@prisma/client';
 import { EventPublicationPublicService } from './event-publication-public.service';
 import { EVENT_MEDIA_USAGES, EventMediaUsageValue } from './event-publication-media.policy';
 import { EventPublicationMediaService } from './event-publication-media.service';
@@ -11,10 +11,18 @@ export class EventPublicationPublicController {
     private readonly media: EventPublicationMediaService,
   ) {}
 
+  @Post(':slug/visit')
+  recordVisit(@Param('slug') slug: string) {
+    return this.publication.recordVisit(slug);
+  }
+
   @Get()
   discover(
     @Query('q') query?: string,
     @Query('format') format?: string,
+    @Query('profile') profile?: string,
+    @Query('area') area?: string,
+    @Query('region') region?: string,
     @Query('from') from?: string,
     @Query('until') until?: string,
     @Query('page') page?: string,
@@ -24,9 +32,16 @@ export class EventPublicationPublicController {
       ? format as EventFormat
       : undefined;
 
+    const normalizedProfile = profile && Object.values(EventProfileCode).includes(profile as EventProfileCode)
+      ? profile as EventProfileCode
+      : undefined;
+
     return this.publication.discover({
       query,
       format: normalizedFormat,
+      profileCode: normalizedProfile,
+      area,
+      region,
       from,
       until,
       page: page ? Number(page) : undefined,

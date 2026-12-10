@@ -7,11 +7,14 @@ const canonicalEvent = {
   name: 'Congresso Evolvia',
   slug: 'congresso-evolvia',
   status: 'PUBLISHED',
+  eventType: 'Congresso ou evento científico',
+  profileCode: 'SCIENTIFIC_EVENT',
   format: 'HYBRID',
   startDate: new Date('2026-10-10T12:00:00.000Z'),
   endDate: new Date('2026-10-12T21:00:00.000Z'),
   timeZone: 'America/Sao_Paulo',
   venue: 'Centro de Convenções',
+  estimatedAudience: 1200,
 };
 
 const publication = {
@@ -108,8 +111,11 @@ test('preview pode representar rascunho autorizado sem relaxar a trava do contra
   assert.equal(preview.sections.length, 2);
   assert.deepEqual(Object.keys(preview.event).sort(), [
     'endDate',
+    'estimatedAudience',
+    'eventType',
     'format',
     'name',
+    'profileCode',
     'slug',
     'startDate',
     'timeZone',
@@ -128,8 +134,11 @@ test('DTO público não contém tenant, IDs internos, revisão, auditoria nem da
 
   assert.deepEqual(Object.keys(dto.event).sort(), [
     'endDate',
+    'estimatedAudience',
+    'eventType',
     'format',
     'name',
+    'profileCode',
     'slug',
     'startDate',
     'timeZone',
@@ -138,6 +147,7 @@ test('DTO público não contém tenant, IDs internos, revisão, auditoria nem da
 
   assert.deepEqual(Object.keys(dto.publication).sort(), [
     'accessibilitySummary',
+    'catalogListed',
     'fullDescription',
     'publicContactEmail',
     'publicContactPhone',
@@ -189,11 +199,18 @@ test('contrato público filtra seções desabilitadas e preserva ordem editorial
   assert.deepEqual(Object.keys(dto.sections[0]).sort(), ['content', 'kind', 'sortOrder', 'title']);
 });
 
+test('evento fora da vitrine permanece no contrato público com a marca desligada', () => {
+  const dto = buildPublicEventDto(canonicalEvent, { ...publication, catalogListed: false }, []);
+  assert.equal(dto.publication.catalogListed, false);
+  assert.equal(dto.event.slug, canonicalEvent.slug);
+});
+
 test('evento publicado sem agregado editorial continua retornando somente a base canônica pública', () => {
   const dto = buildPublicEventDto(canonicalEvent, null);
   assert.ok(dto);
   assert.equal(dto.event.slug, canonicalEvent.slug);
   assert.equal(dto.publication.shortDescription, null);
+  assert.equal(dto.publication.catalogListed, true);
   assert.equal(dto.publication.accessibilitySummary, null);
   assert.deepEqual(dto.sections, []);
   assert.deepEqual(dto.media, { logo: null, cover: null, socialShare: null });
@@ -207,4 +224,7 @@ test('preview e público preservam o mesmo timezone canônico sem alterar os ins
   assert.equal(preview.event.timeZone, 'America/Sao_Paulo');
   assert.equal(published.event.timeZone, preview.event.timeZone);
   assert.equal(published.event.startDate.toISOString(), '2026-10-10T12:00:00.000Z');
+  assert.equal(published.event.eventType, 'Congresso ou evento científico');
+  assert.equal(published.event.profileCode, 'SCIENTIFIC_EVENT');
+  assert.equal(published.event.estimatedAudience, 1200);
 });

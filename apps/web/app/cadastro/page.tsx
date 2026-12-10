@@ -3,12 +3,14 @@
 import Link from 'next/link';
 import { FormEvent, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import PublicSiteHeader from '../../components/public-site-header';
 import { ApiError, api, saveSession } from '../../lib/api';
 import styles from '../auth-layout.module.css';
 
 type AuthResponse = {
   token: string;
   user: { id: string; name: string; email: string };
+  emailVerificationSent?: boolean;
 };
 
 type TouchedFields = {
@@ -22,6 +24,9 @@ const PASSWORD_MIN_LENGTH = 8;
 const PASSWORD_MAX_BCRYPT_BYTES = 72;
 const NAME_MAX_LENGTH = 120;
 const EMAIL_MAX_LENGTH = 254;
+const PUBLIC_AUTH_ERROR_MAX_LENGTH = 180;
+const UNSAFE_PUBLIC_AUTH_ERROR = /[{}\[\]<>]|traceId|stack|ECONN|Failed to fetch|NetworkError|Internal Server|statusCode|at \//iu;
+const SAFE_PUBLIC_AUTH_ERROR = /^[\p{L}\p{N}\s.,;:!?()'’"%+\-–—/]+$/u;
 const NAME_PATTERN = /^[\p{L}\p{M}'’.\-\s]+$/u;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 const UPPERCASE_PATTERN = /\p{Lu}/u;
@@ -57,12 +62,28 @@ function emailValidationMessage(value: string): string {
   return '';
 }
 
+function isSafePublicAuthMessage(message: string): boolean {
+  const normalized = message.trim();
+  if (!normalized || normalized.length > PUBLIC_AUTH_ERROR_MAX_LENGTH) return false;
+  if (!/\s/u.test(normalized) || UNSAFE_PUBLIC_AUTH_ERROR.test(normalized)) return false;
+  return SAFE_PUBLIC_AUTH_ERROR.test(normalized);
+}
+
+function toPublicAuthError(reason: unknown, fallback: string): string {
+  if (reason instanceof ApiError && isSafePublicAuthMessage(reason.message)) {
+    return reason.message.trim();
+  }
+  return fallback;
+}
+
 export default function CadastroPage() {
   const router = useRouter();
   const nameRef = useRef<HTMLInputElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const confirmationRef = useRef<HTMLInputElement>(null);
+  const alertRef = useRef<HTMLDivElement>(null);
+  const submittingRef = useRef(false);
 
   const [error, setError] = useState('');
   const [serverEmailError, setServerEmailError] = useState('');
@@ -121,6 +142,8 @@ export default function CadastroPage() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (loading || submittingRef.current) return;
+
     setError('');
     setServerEmailError('');
     setTouched({ name: true, email: true, password: true, passwordConfirmation: true });
@@ -131,6 +154,7 @@ export default function CadastroPage() {
       return;
     }
 
+    submittingRef.current = true;
     setLoading(true);
 
     try {
@@ -143,40 +167,34 @@ export default function CadastroPage() {
         }),
       });
       saveSession(response.token, response.user);
-      router.push('/painel');
+      router.push(response.emailVerificationSent === false ? '/acesso?verificacao=envio-indisponivel' : '/acesso');
     } catch (reason) {
       if (reason instanceof ApiError && reason.status === 409) {
-        const message = reason.message || 'Este e-mail já está vinculado a uma conta.';
+        const message = toPublicAuthError(reason, 'Este e-mail já está vinculado a uma conta.');
         setServerEmailError(message);
         setError('Não foi possível criar a conta. Revise o e-mail informado.');
         requestAnimationFrame(() => emailRef.current?.focus());
       } else {
-        setError(reason instanceof Error ? reason.message : 'Não foi possível criar a conta.');
+        setError(toPublicAuthError(reason, 'Não foi possível criar a conta.'));
+        requestAnimationFrame(() => alertRef.current?.focus());
       }
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   }
 
   return (
-    <main className={styles.page}>
-      <header className={styles.header}>
-        <div className={styles.brandGroup}>
-          <Link className={styles.brand} href="/" aria-label="Evolvia — página inicial">
-            <span className={styles.brandMark} aria-hidden="true"><span /></span>
-            EVOLVIA
-          </Link>
-          <span className={styles.tagline}>Tecnologia que conecta eventos<br />a pessoas e grandes ideias.</span>
-        </div>
-        <Link className={styles.headerLink} href="/login">Já tenho conta</Link>
-      </header>
+    <div className={styles.page}>
+      <a className="skip-link" href="#main-content">Pular para o conteúdo principal</a>
+      <PublicSiteHeader current="cadastro" />
 
-      <div className={styles.workspace}>
+      <main id="main-content" className={styles.workspace} tabIndex={-1}>
         <section className={styles.hero} aria-labelledby="cadastro-hero-title">
           <p className={styles.eyebrow}>COMECE SUA JORNADA NA EVOLVIA</p>
           <h1 id="cadastro-hero-title">Seu próximo evento começa com uma experiência <strong>mais inteligente.</strong></h1>
           <p className={styles.heroText}>
-            Crie sua conta de organizador e avance com uma plataforma que acompanha cada etapa, do planejamento ao pós-evento.
+            A conta Evolvia é única. Você pode organizar eventos e participar de outros usando o mesmo e-mail e senha.
           </p>
 
           <div className={styles.benefits} aria-label="Benefícios da Evolvia">
@@ -209,14 +227,24 @@ export default function CadastroPage() {
         <section className={styles.panel} aria-labelledby="cadastro-title">
           <div className={styles.card}>
             <div className={styles.cardHeader}>
-              <p className={styles.status}>CONTA DO ORGANIZADOR</p>
-              <h1 id="cadastro-title">Crie sua conta</h1>
-              <p>Leva menos de um minuto. Use um e-mail ao qual você tenha acesso.</p>
+              <p className={styles.status}>CADASTRO EVOLVIA</p>
+              <h1 id="cadastro-title">Como você quer começar?</h1>
+              <p>Escolha seu primeiro caminho. Depois, a mesma conta poderá acessar os dois ambientes.</p>
             </div>
 
-            {error && <div className={styles.alert} role="alert">{error}</div>}
+            <nav className={styles.accountChoices} aria-label="Tipo de cadastro">
+              <span aria-current="step">Organizar um evento</span>
+              <Link href="/participante?cadastro=1">Acompanhar minhas inscrições</Link>
+            </nav>
+            <p className={styles.choiceHelp}>Para organizar, crie sua conta abaixo. Para participar, confirme sua primeira inscrição no cadastro de participante.</p>
 
-            <form className={styles.form} onSubmit={submit} noValidate>
+            {error && (
+              <div ref={alertRef} className={styles.alert} id="cadastro-form-error" role="alert" tabIndex={-1}>
+                {error}
+              </div>
+            )}
+
+            <form className={styles.form} onSubmit={submit} noValidate aria-busy={loading}>
               <div className={styles.field}>
                 <label htmlFor="name">Seu nome</label>
                 <input
@@ -281,7 +309,7 @@ export default function CadastroPage() {
                     minLength={PASSWORD_MIN_LENGTH}
                     autoComplete="new-password"
                     aria-invalid={touched.password && Boolean(passwordError)}
-                    aria-describedby="password-requirements password-progress"
+                    aria-describedby={touched.password && passwordError ? 'password-error password-requirements password-progress' : 'password-requirements password-progress'}
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
                     onBlur={() => markTouched('password')}
@@ -296,6 +324,7 @@ export default function CadastroPage() {
                     <span aria-hidden="true">{showPassword ? '◉' : '◎'}</span>
                   </button>
                 </div>
+                {touched.password && passwordError && <span className={styles.errorText} id="password-error">{passwordError}</span>}
               </div>
 
               <div className={styles.field}>
@@ -331,11 +360,13 @@ export default function CadastroPage() {
                   id="password-confirmation-status"
                   aria-live="polite"
                 >
-                  {passwordConfirmation.length === 0
-                    ? 'Digite novamente a senha para confirmar.'
-                    : confirmationMatches
-                      ? 'As senhas correspondem.'
-                      : 'As senhas ainda não correspondem.'}
+                  {touched.passwordConfirmation && confirmationError
+                    ? confirmationError
+                    : passwordConfirmation.length === 0
+                      ? 'Digite novamente a senha para confirmar.'
+                      : confirmationMatches
+                        ? 'As senhas correspondem.'
+                        : 'As senhas ainda não correspondem.'}
                 </span>
               </div>
 
@@ -367,7 +398,7 @@ export default function CadastroPage() {
             </div>
           </div>
         </section>
-      </div>
+      </main>
 
       <footer className={styles.footer}>
         <span>Evolvia — tecnologia para eventos.</span>
@@ -376,6 +407,6 @@ export default function CadastroPage() {
           <Link href="/privacidade">Privacidade</Link>
         </nav>
       </footer>
-    </main>
+    </div>
   );
 }
