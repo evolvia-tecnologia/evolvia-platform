@@ -19,6 +19,9 @@ export default function RegistrationLotDisplay({ eventId }: { eventId: string })
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
+    setLoading(true);
+    setError('');
+    setNotice('');
     let active = true;
     api<{ mode: Mode }>(`/events/${encodeURIComponent(eventId)}/registration-lot-display`)
       .then((payload) => { if (active && (payload.mode === 'CURRENT' || payload.mode === 'LADDER')) setMode(payload.mode); })

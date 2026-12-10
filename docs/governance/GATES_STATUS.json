@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "baseline": "Gates v1 — 93 unidades e pesos preservados; reconciliação do Git em 08/10/2026",
-  "sourceSha": "38bfc29e4576ca182f84285ba21b2b91dd6758fc",
-  "ciRun": 37910142297,
-  "deployJob": 113756729603,
+  "sourceSha": "469c0fecf4353a370fd73c58770e792eee2fc3fa",
+  "ciRun": 46803100550,
+  "deployJob": 143197827613,
   "gateStatus": "0/11 encerrados; sem Go de produção",
   "publicAcceptance": {
     "passed": 1,
@@ -22,7 +22,7 @@
           "ci": true,
           "deployed": true,
           "accepted": false,
-          "evidence": "apps/api/src/event-wizard.service.ts; #380; #475 valida etapa e persistência das áreas; #478 defaults de corrida",
+          "evidence": "apps/api/src/event-wizard.service.ts; #380; #475 valida etapa e persistência das áreas; #478 defaults de corrida; #605/7c059cfb corrige fila de autosave e estado dirty atual, integrado/publicado em27/10; refinamento sem novo marco.",
           "next": "Teste autenticado da criação nos seis perfis",
           "deployedSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2",
           "implementationState": "Integrado",
@@ -48,8 +48,8 @@
           "ci": true,
           "deployed": true,
           "accepted": false,
-          "evidence": "#375/#398; apps/web/components/publication-editor.tsx",
-          "next": "Upload e reflow autenticados",
+          "evidence": "#375/#398; apps/web/components/publication-editor.tsx; #584 publication-media-editor aguarda onChanged após POST/DELETE.",
+          "next": "Upload e reflow autenticados no SHA implantado",
           "deployedSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2",
           "implementationState": "Integrado",
           "ciSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2"
@@ -87,8 +87,8 @@
           "ci": true,
           "deployed": true,
           "accepted": false,
-          "evidence": "#388/#402; PR #405 comentário 04/10 18:31 UTC; ensaio público da feira",
-          "next": "Ensaio público parcial de abertura; localização e ações por perfil ainda não foram integralmente exercitadas",
+          "evidence": "#388/#402; PR #405 comentário 04/10 18:31 UTC; ensaio público da feira; #584 alinha CTA/ingresso: ENTERTAINMENT ou (OTHER/null + Festival/Show); NON_TICKET_PROFILES nunca ingresso. Em 21/11 o catálogo filtrado levou a páginas HTTPS 200 de corporativo, feira e científico, com local e links de participação. As consultas de entretenimento, social e outro perfil não forneceram amostra de evento para o mesmo ensaio.",
+          "next": "Work deve completar as ações por perfil e o aceite funcional em homologação.",
           "deployedSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2",
           "implementationState": "Integrado",
           "ciSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2"
@@ -100,8 +100,8 @@
           "ci": true,
           "deployed": true,
           "accepted": true,
-          "evidence": "#403; PR #405 comentário 04/10 18:31 UTC; catálogo recarregado com dois eventos; #481/#495 correções de hidratação do catálogo; F histórico, sem novo aceite",
-          "next": "Prova de listagem no SHA implantado",
+          "evidence": "#403; PR #405 comentário 04/10 18:31 UTC; catálogo recarregado com dois eventos; #481/#495 correções de hidratação; #584 HTML inicial idêntico CURRENT/PAST/ALL, currentSearch no servidor sem useSearchParams/Suspense; prova /eventos × 1366/768/390/320. F histórico, sem novo aceite",
+          "next": "Prova de listagem no SHA implantado; sem novo F",
           "deployedSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2",
           "acceptedSourceSha": "b36829b29d5e543b3c0c7c936e9ab4a8ab52bd9a",
           "acceptedEvidenceKind": "Histórica; nenhum novo ensaio funcional humano neste corte",
@@ -115,7 +115,7 @@
           "ci": true,
           "deployed": true,
           "accepted": false,
-          "evidence": "#399/#403; runtime, espaçamento e árvore acessível CI; #461 tipos na EVA; #494/#498 ainda não integrados",
+          "evidence": "#399/#403; runtime, espaçamento e árvore acessível CI; #461 tipos na EVA; #578 prova pública SC 1.4.12 integrada; #584 hidratação sem React 418 em PAST 320. #494/#498 ainda não integrados",
           "next": "WCAG humana completa e leitor de tela ainda pendentes",
           "deployedSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2",
           "implementationState": "Integrado",
@@ -138,8 +138,8 @@
           "ci": true,
           "deployed": true,
           "accepted": false,
-          "evidence": "#323/#325/#387; registration-commercial",
-          "next": "Testar abertura e encerramento",
+          "evidence": "#323/#325/#387; registration-commercial; #584 oculta lote R$0 só em entretenimento pago quando existe lote pago; científico/corporativo/feira/comunidade + Festival mantêm cortesia",
+          "next": "Testar abertura e encerramento nos seis perfis",
           "deployedSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2",
           "implementationState": "Integrado",
           "ciSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2"
@@ -177,8 +177,8 @@
           "ci": true,
           "deployed": true,
           "accepted": false,
-          "evidence": "#329; registration-reservations",
-          "next": "Fixture completa com expiração e repetição",
+          "evidence": "#329; registration-reservations; #584 isPublicTicketOffer + NON_TICKET_PROFILES em registration-reservations-policy",
+          "next": "Fixture completa com expiração e repetição no SHA implantado",
           "deployedSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2",
           "implementationState": "Integrado",
           "ciSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2"
@@ -203,7 +203,7 @@
           "ci": true,
           "deployed": true,
           "accepted": false,
-          "evidence": "#331; asaas-checkout; CI funcional",
+          "evidence": "#331; asaas-checkout; CI funcional; #584 isAsaasStubMode nunca em production; isAsaasCheckoutReady exige token não sentinela; publicCheckoutNextStep({ ticketEvent })",
           "next": "Sandbox do provedor, webhooks e conciliação; sem cobrança real",
           "deployedSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2",
           "implementationState": "Integrado",
@@ -251,14 +251,15 @@
         {
           "id": "G2.10",
           "criterion": "Compra com várias entradas e ficha por comprador",
-          "integrated": false,
-          "ci": false,
-          "deployed": false,
+          "integrated": true,
+          "ci": true,
+          "deployed": true,
           "accepted": false,
-          "evidence": "operacao-do-evento.md, fatia 10",
-          "next": "Implementar sem duplicar identidade",
-          "implementationState": "Pendente",
-          "ciSourceSha": null
+          "evidence": "PR #471. CI pós-merge aprovou qualidade, migration/integração e ARM64. O job registrou o SHA implantado e a prontidão de API e PostgreSQL antes da falha no cabeçalho Server. https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/42683330025/job/129390430705",
+          "next": "Validar a compra múltipla na jornada autenticada em homologação.",
+          "implementationState": "Integrado",
+          "ciSourceSha": "838d2ad839acb10a92e41f1e15d5e3f4e2f87016",
+          "deployedSourceSha": "838d2ad839acb10a92e41f1e15d5e3f4e2f87016"
         },
         {
           "id": "G2.11",
@@ -267,22 +268,23 @@
           "ci": false,
           "deployed": false,
           "accepted": false,
-          "evidence": "operacao-do-evento.md, fatia 14",
-          "next": "Implementar política e compensação explícita",
-          "implementationState": "Pendente",
+          "evidence": "A #747 foi integrada em 913483d2 com processamento Pix restrito ao Sandbox e verificador de conciliação. A suíte PostgreSQL confirmou estorno integral/parcial, replay e recuperação com transporte local.",
+          "next": "Executar no Asaas Sandbox autorizado e conferir operações integral/parcial, replay e extrato do provedor.",
+          "implementationState": "Entrega parcial publicada",
           "ciSourceSha": null
         },
         {
           "id": "G2.12",
           "criterion": "Troca de categoria de inscrição paga",
-          "integrated": false,
-          "ci": false,
-          "deployed": false,
+          "integrated": true,
+          "ci": true,
+          "deployed": true,
           "accepted": false,
-          "evidence": "operacao-do-evento.md, fatia 8",
-          "next": "Preço equivalente e auditoria; diferenças bloqueadas",
-          "implementationState": "Pendente",
-          "ciSourceSha": null
+          "evidence": "#589 integrado86d66596; HEAD602cd42c CI1762/run40061298212 aprovado. Troca com preço recalculado igual ao valor pago, snapshots/checkout preservados, Serializable/concorrência e auditoria sem PII. Publicação do descendente da289784 no run40154762958/job121056008408 com readinessAPI/PG+HTTPS200.",
+          "next": "Ensaio autenticado de troca paga com duas organizações/eventos; diferenças de preço permanecem bloqueadas; F pendente.",
+          "implementationState": "Integrado",
+          "ciSourceSha": "602cd42cde709507878c8e24d8117f9ef1c3f8d4",
+          "deployedSourceSha": "da289784e180aad811b4dd2cd0351245ca560774"
         },
         {
           "id": "G2.13",
@@ -291,9 +293,9 @@
           "ci": false,
           "deployed": false,
           "accepted": false,
-          "evidence": "#376; envio real ainda sem evidência conclusiva",
-          "next": "Provar entrega, repetição/falha e privacidade",
-          "implementationState": "Pendente",
+          "evidence": "A #747 foi integrada em 913483d2 com o verificador JMAP na imagem da API. O teste PostgreSQL comprovou correlação da inscrição e persistência idempotente com transporte simulado.",
+          "next": "Ler a mensagem na caixa de teste autorizada e correlacionar com a inscrição.",
+          "implementationState": "Entrega parcial publicada",
           "ciSourceSha": null
         },
         {
@@ -303,16 +305,16 @@
           "ci": false,
           "deployed": false,
           "accepted": false,
-          "evidence": "BACKLOG.md; responsável/comprovante não emite nota",
-          "next": "Adaptador e homologação fiscal próprios",
-          "implementationState": "Pendente",
+          "evidence": "A #613 foi integrada em ec8d7fb4. Testes HTTP/PostgreSQL comprovaram prévia idempotente, escopo, autorização e reconciliação interna. Emissão fiscal real desabilitada.",
+          "next": "Confirmar emissor, provedor e município de homologação autorizados e obter prova fiscal externa nesse ambiente.",
+          "implementationState": "Orquestração interna publicada",
           "ciSourceSha": null
         }
       ],
-      "points": 27,
+      "points": 33,
       "total": 56,
-      "percent": 48.214285714285715,
-      "implementationPercent": 64.28571428571429
+      "percent": 58.92857142857143,
+      "implementationPercent": 78.57142857142857
     },
     {
       "id": 3,
@@ -399,14 +401,15 @@
         {
           "id": "G3.7",
           "criterion": "Histórico por CPF/passaporte após troca de e-mail",
-          "integrated": false,
-          "ci": false,
-          "deployed": false,
+          "integrated": true,
+          "ci": true,
+          "deployed": true,
           "accepted": false,
-          "evidence": "EVO-016; operação fatia 1",
-          "next": "Recuperação com vínculo verificado e sem revelar histórico",
-          "implementationState": "Pendente",
-          "ciSourceSha": null
+          "evidence": "#588 integrado6344d8d7; CI1759/run40059484960 PostgreSQL57/57 + API/Web/ARM64; consentimento restrito ao e-mail do confirmante, concorrência de concessões novas/existentes, ACL e replay. Sem envio externo nem aceite funcional. Publicação comprovada no descendente da289784, run40154762958/job121056008408, readinessAPI/PG+HTTPS200 às2026-10-25T02:45:35Z. F continua pendente.",
+          "next": "Jornada autenticada de recuperação com consentimento e duas organizações/eventos; aliases legados e canal externo pendentes.",
+          "implementationState": "Integrado",
+          "ciSourceSha": "39c009abdc551badcdcf6fc1ce31d1fe5e476ab6",
+          "deployedSourceSha": "da289784e180aad811b4dd2cd0351245ca560774"
         },
         {
           "id": "G3.8",
@@ -422,10 +425,10 @@
           "ciSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2"
         }
       ],
-      "points": 21,
+      "points": 24,
       "total": 32,
-      "percent": 65.625,
-      "implementationPercent": 87.5
+      "percent": 75,
+      "implementationPercent": 100
     },
     {
       "id": 4,
@@ -525,20 +528,21 @@
         {
           "id": "G4.8",
           "criterion": "Blocos de resumo e janelas completas por modalidade",
-          "integrated": false,
-          "ci": false,
-          "deployed": false,
+          "integrated": true,
+          "ci": true,
+          "deployed": true,
           "accepted": false,
-          "evidence": "Configuração científica existe; blocos de resumo e janelas completas por modalidade ainda não comprovados.",
-          "next": "Modelo operacional completo com regras efetivas",
-          "implementationState": "Parcial",
-          "ciSourceSha": null
+          "evidence": "#565 integrado em f1a91f093d2bbb8fdbbf2b999c3d52feab627748; HEAD 77fdcfad5b7c982f0124d7bf06dc8a669a7b60d7; CI 38150531939 verde (Node22, PostgreSQL/migration, hidratação/acessibilidade runtime e ARM64); revisão Gemini sem achados abertos. Janelas e até quatro blocos por modalidade, round-trip de correção, validação unit-aware e preservação do PDF. Deploy do SHA badd9ff0 comprovado no run39375902865/job118476843359: Commit às 05:51:56 UTC e readiness API/PostgreSQL/HTTPS200 às 05:51:58 UTC em 20/10/2026; gate público falhou depois por Nginx/alias.",
+          "next": "Ensaio autenticado desktop/mobile, duas organizações/eventos, teclado/leitor; aceite funcional pendente.",
+          "implementationState": "Integrado",
+          "ciSourceSha": "77fdcfad5b7c982f0124d7bf06dc8a669a7b60d7",
+          "deployedSourceSha": "badd9ff097c7b3856a2f4141d39a5fccc19065d5"
         }
       ],
-      "points": 21,
+      "points": 24,
       "total": 32,
-      "percent": 65.625,
-      "implementationPercent": 87.5
+      "percent": 75,
+      "implementationPercent": 100
     },
     {
       "id": 5,
@@ -612,44 +616,47 @@
         {
           "id": "G5.6",
           "criterion": "Upload de PDF na submissão",
-          "integrated": false,
-          "ci": false,
-          "deployed": false,
+          "integrated": true,
+          "ci": true,
+          "deployed": true,
           "accepted": false,
-          "evidence": "#467 integra compensação do PDF na API; formulário atual não envia PDF inicial. #497 (f546b8df) oferece interface e CI verde, ainda draft/sem merge e sem deploy.",
-          "next": "Revisar #497, integrar após checks e ensaiar PDF inicial em homologação; não pontuar código em branch.",
-          "implementationState": "Parcial",
-          "ciSourceSha": null
+          "evidence": "#497 integrado em 041f83b4 (HEAD 2d139026); CI pós-merge 38001809029: qualidade/PostgreSQL/ARM64 verdes. Publicação job 114064573887, Commit 041f83b4 em 09/10 23:10:11UTC e readiness API/PostgreSQL às 23:10:13 UTC; gate público falha Nginx/alias. PDF privado por versão, contexto assíncrono/anexo e compensação cobertos. Sem aceite autenticado.",
+          "next": "Ensaiar envio/download PDF privado com duas contas/eventos; não inferir F de mocks ou deploy.",
+          "implementationState": "Integrado",
+          "ciSourceSha": "041f83b490573e5828a97d917c2d18c2fdf50f83",
+          "deployedSourceSha": "041f83b490573e5828a97d917c2d18c2fdf50f83"
         },
         {
           "id": "G5.7",
           "criterion": "Rascunho, correção e nova versão pelo autor",
-          "integrated": false,
-          "ci": false,
-          "deployed": false,
+          "integrated": true,
+          "ci": true,
+          "deployed": true,
           "accepted": false,
-          "evidence": "Correção e novas versões integradas; rascunho persistente completo continua pendente.",
-          "next": "Versão imutável e trilha de correção",
-          "implementationState": "Parcial",
-          "ciSourceSha": null
+          "evidence": "#567 integrado em fb8f991e5775de5e7810414f4484f4331cc28cbf; HEAD c45f4a7a3b902b5bb31754682b62a9aa9ff3a062; CI #1678/run39418005077 aprovado em qualidade, API/Web, PostgreSQL/fluxo funcional, migration idempotente, hidratação/acessibilidade runtime e ARM64 API/Web. Rascunhos persistentes, retomada/exclusão escopada, snapshots de autoria e trilha de versões; retry P2034 limitado na exclusão. Publicação do merge e aceite autenticado ainda sem comprovação. Deploy herdado comprovado no descendente c92853d6bcb463b1bbb24d3c40b933c53752ff34: run39705487242/job119587988438, Commit 22/10/2026 01:39:07 UTC, readiness API/PostgreSQL/HTTPS200 01:39:09 UTC. Compare GitHub ahead4/behind0 desde fb8f991e. Gate público falhou por Nginx/alias; F pendente.",
+          "next": "Ensaiar salvar, retomar, excluir, submeter e corrigir com duas contas/eventos em desktop/mobile e teclado/leitor; aceite pendente.",
+          "implementationState": "Integrado",
+          "ciSourceSha": "c45f4a7a3b902b5bb31754682b62a9aa9ff3a062",
+          "deployedSourceSha": "c92853d6bcb463b1bbb24d3c40b933c53752ff34"
         },
         {
           "id": "G5.8",
           "criterion": "Aviso ao autor após submissão/correção",
-          "integrated": false,
-          "ci": false,
-          "deployed": false,
+          "integrated": true,
+          "ci": true,
+          "deployed": true,
           "accepted": false,
-          "evidence": "#406 explicitamente exclui envio de e-mail",
-          "next": "Provar entrega e idempotência",
-          "implementationState": "Pendente",
-          "ciSourceSha": null
+          "evidence": "PR #610 integrada em develop@71cb31fef5ae32cfe75e35ddee9a31c458ebbb38; claim PostgreSQL concorrente PR #708 integrado por squash em develop@393ab9930d205dcb592cbf283b55c3fd1d2d86e3; CI #45105953160 COMPLETED/SUCCESS (qualidade, PostgreSQL, ARM64), 0 threads. Evidência I/T de código e CI, não de envio externo, deploy ou aceite. Atualização de 23/11 BRT: deploy da fonte 99a041a128ac6d8d3cd35c908d5e6e5bf01b1204 confirmado na tentativa 2. https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/45259500761/job/138127736334",
+          "next": "Comprovar o aviso de submissão/correção com opt-in, destinatário autorizado e recebimento em caixa controlada.",
+          "implementationState": "Integrado, testado e publicado em homologação. Aceite pendente.",
+          "ciSourceSha": "393ab9930d205dcb592cbf283b55c3fd1d2d86e3",
+          "deployedSourceSha": "99a041a128ac6d8d3cd35c908d5e6e5bf01b1204"
         }
       ],
-      "points": 15,
+      "points": 24,
       "total": 32,
-      "percent": 46.875,
-      "implementationPercent": 62.5
+      "percent": 75,
+      "implementationPercent": 100
     },
     {
       "id": 6,
@@ -736,14 +743,15 @@
         {
           "id": "G6.7",
           "criterion": "Retomar/reabrir parecer e rubrica versionada",
-          "integrated": false,
-          "ci": false,
-          "deployed": false,
+          "integrated": true,
+          "ci": true,
+          "deployed": true,
           "accepted": false,
-          "evidence": "operação fatia 11",
-          "next": "Não zerar banca e auditar revisões",
-          "implementationState": "Pendente",
-          "ciSourceSha": null
+          "evidence": "#517 integrado em develop@7963de7770827cfaba048647076198a578774674 (HEAD 24c901f7bb6c54f6cf25eb513420b741ea9a5be0); CI 38114993838: qualidade, PostgreSQL/migration e ARM64 verdes, sem threads abertas. Publicação run 38115506278 / job 114401032327: Commit 7963de77 às 05:53:20 UTC e readiness API/PostgreSQL às 05:53:21 UTC; gate público falhou depois por Nginx/alias. Retomada transacional preserva banca/notas, histórico e rubrica por versão, com isolamento organização/evento/avaliador e concorrência 409. Sem aceite autenticado.",
+          "next": "Ensaiar em homologação com comissão e dois avaliadores de organizações/eventos distintos; validar leitor de tela e decisão de produto sobre retomar trabalho já decidido.",
+          "implementationState": "Integrado",
+          "ciSourceSha": "24c901f7bb6c54f6cf25eb513420b741ea9a5be0",
+          "deployedSourceSha": "7963de7770827cfaba048647076198a578774674"
         },
         {
           "id": "G6.8",
@@ -752,16 +760,15 @@
           "ci": false,
           "deployed": false,
           "accepted": false,
-          "evidence": "operação fatia 11/benchmark",
-          "next": "Comunicação real e ações auditáveis",
-          "implementationState": "Pendente",
-          "ciSourceSha": null
+          "evidence": "#551: distribuição assistida integrada em 8bea955c; #754: lote de inscrições confirmadas integrado em 3218a395 e publicado. #764 integrou consentimento e despacho controlado de autores em 5700e77e2669206384d56f62cd7c835a15121510. CI 48309621406 validou 349 testes PostgreSQL, incluindo revogação, isolamento e cotitular sem consentimento. Deploy 48311869550/job 148336770483 confirmou o SHA auditado, readiness e HTTPS. #770 integrou a preparação de lotes de autores pelo painel em 71f68312a08f8299349917f78532c975de26793c; CI 48324868124 e publicação 48326883790/job 148391367297 SUCCESS, com readiness API/PostgreSQL e HTTPS 200. Sem aceite externo de recebimento.",
+          "next": "Executar a jornada científica publicada com caixa de teste autorizada e registrar comprovante de recebimento do lote; reconciliar os marcos integrais segundo a EVO-018.",
+          "implementationState": "Entrega parcial publicada"
         }
       ],
-      "points": 18,
+      "points": 21,
       "total": 32,
-      "percent": 56.25,
-      "implementationPercent": 75
+      "percent": 65.625,
+      "implementationPercent": 87.5
     },
     {
       "id": 7,
@@ -809,14 +816,15 @@
         {
           "id": "G7.4",
           "criterion": "Carta de aceite e comunicação ao autor",
-          "integrated": false,
-          "ci": false,
-          "deployed": false,
+          "integrated": true,
+          "ci": true,
+          "deployed": true,
           "accepted": false,
-          "evidence": "Cartas configuráveis de aceite/recusa com editor, tags e consulta pelo próprio autor; envio e entrega de comunicação não comprovados.",
-          "next": "Documento e entrega real",
-          "implementationState": "Parcial",
-          "ciSourceSha": null
+          "evidence": "#518 merged por squash na develop e46268121378b77343231366922fd6a6b723830d; CI PR 44958147485 success; PG 137012174728 passou 255/255, inclusive testes 220 (aceite/recusa VIEWED e isolamento) e 221 (download DOWNLOADED + sessão); CI pós-merge 45086466534: qualidade, ARM64, migração/integração success. Publicação executada, mas prova pública reprovou por Server: nginx/1.24.0 (Ubuntu); sem aceite humano nem SHA servido correlacionado. Atualização de 23/11 BRT: deploy da fonte 99a041a128ac6d8d3cd35c908d5e6e5bf01b1204 confirmado na tentativa 2. https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/45259500761/job/138127736334",
+          "next": "Validar a carta de aceite/recusa na sessão do autor, negativa de acesso de terceiro e de outra organização, VIEWED e DOWNLOADED. Obter aceite humano.",
+          "implementationState": "Integrado, testado e publicado em homologação. Aceite pendente.",
+          "ciSourceSha": "e46268121378b77343231366922fd6a6b723830d",
+          "deployedSourceSha": "99a041a128ac6d8d3cd35c908d5e6e5bf01b1204"
         },
         {
           "id": "G7.5",
@@ -845,10 +853,10 @@
           "ciSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2"
         }
       ],
-      "points": 15,
+      "points": 18,
       "total": 24,
-      "percent": 62.5,
-      "implementationPercent": 83.33333333333334
+      "percent": 75,
+      "implementationPercent": 100
     },
     {
       "id": 8,
@@ -1023,14 +1031,15 @@
         {
           "id": "G9.7",
           "criterion": "Programação publicada com sessão/trabalho confirmado",
-          "integrated": false,
-          "ci": false,
-          "deployed": false,
+          "integrated": true,
+          "ci": true,
+          "deployed": true,
           "accepted": false,
-          "evidence": "Programação pública integrada em #442; vínculo completo de sessão/trabalho confirmado ainda não comprovado.",
-          "next": "Publicação explícita e vínculo científico",
-          "implementationState": "Parcial",
-          "ciSourceSha": null
+          "evidence": "#521 integrado em develop@3c8a625e95415b99b615c681caffb5754c52178d (HEAD 6c2edc471e360db063cf898095fda659a6900ed1); CI 38117629140 verde em qualidade, PostgreSQL/migration, hidratação, acessibilidade runtime e ARM64 API/Web. Vínculo de trabalho aceito/aceito com alterações à atividade usa locks de evento/atividade/trabalho, escrita condicional, auditoria e isolamento organização/evento; projeção pública omite e-mail, instituição e arquivo. Publicação run 38118548732 / job 114410043257: Commit 3c8a625e às 06:49 UTC e readiness API/PostgreSQL; gate público falhou depois por Nginx/alias. Sem aceite autenticado.",
+          "next": "Ensaiar em homologação o vínculo, retirada e publicação com duas organizações/eventos e trabalho recusado concorrente; validar teclado/leitor de tela e aceite humano.",
+          "implementationState": "Integrado",
+          "ciSourceSha": "6c2edc471e360db063cf898095fda659a6900ed1",
+          "deployedSourceSha": "3c8a625e95415b99b615c681caffb5754c52178d"
         },
         {
           "id": "G9.8",
@@ -1046,10 +1055,10 @@
           "ciSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2"
         }
       ],
-      "points": 21,
+      "points": 24,
       "total": 32,
-      "percent": 65.625,
-      "implementationPercent": 87.5
+      "percent": 75,
+      "implementationPercent": 100
     },
     {
       "id": 10,
@@ -1175,14 +1184,15 @@
         {
           "id": "G10.10",
           "criterion": "Atribuição granular do operador por evento/função",
-          "integrated": false,
-          "ci": false,
-          "deployed": false,
+          "integrated": true,
+          "ci": true,
+          "deployed": true,
           "accepted": false,
-          "evidence": "Posto básico integrado; ACL granular do operador ainda no #368, com conflitos.",
-          "next": "Reconciliar com posto integrado; não recriar",
-          "implementationState": "Bloqueado",
-          "ciSourceSha": null
+          "evidence": "PR #642. CI pós-merge aprovou qualidade, migration/integração e ARM64. O job registrou o SHA implantado e a prontidão de API e PostgreSQL antes da falha no cabeçalho Server. https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/42715129263/job/129500945850",
+          "next": "Validar em homologação operador com acesso concedido e acesso revogado por evento.",
+          "implementationState": "Integrado",
+          "ciSourceSha": "707781c635106d3f974bb5e678a8c3e913357372",
+          "deployedSourceSha": "707781c635106d3f974bb5e678a8c3e913357372"
         },
         {
           "id": "G10.11",
@@ -1213,20 +1223,21 @@
         {
           "id": "G10.13",
           "criterion": "Área do expositor/prestador e serviços",
-          "integrated": false,
-          "ci": false,
-          "deployed": false,
+          "integrated": true,
+          "ci": true,
+          "deployed": true,
           "accepted": false,
-          "evidence": "#490 integrado em d7287eb; central administrativa em /eventos/{id}/painel/expositores, empresas, cotas, credenciais, formulários, catálogo, pedidos e CSV. #520 integrou bloco próprio, consulta organizada e menu lateral recolhível; #527 reduziu a carga visual com navegação progressiva, teclado e estado vazio. UI/API/migration administrativas publicadas em develop@3c97223e; acesso externo da empresa/prestador do #408 não integrado por identidade.",
-          "next": "#486: ensaio administrativo autenticado, 320/390/desktop/zoom, leitor real e negativos cross-org/evento; #408: prova de posse e acesso externo. Não marcar I completo enquanto faltar a área externa.",
-          "implementationState": "Parcial",
-          "ciSourceSha": null
+          "evidence": "Central administrativa #490/#520/#527 preservada. Portal externo e CAEX #537 integrados em badd9ff097c7b3856a2f4141d39a5fccc19065d5; conta com e-mail confirmado e ACL por representante/empresa/evento/org; CI1670/run39373910161 aprovado em API/Web, ARM64 API/Web, PostgreSQL/fluxo funcional e migration idempotente; 13/13 threads resolvidas, Gemini sem novos bloqueios. Deploy do SHA badd9ff0 comprovado no run39375902865/job118476843359: Commit às 05:51:56 UTC e readiness API/PostgreSQL/HTTPS200 às 05:51:58 UTC em 20/10/2026; gate público falhou depois por Nginx/alias.",
+          "next": "Ensaio autenticado desktop/mobile, duas organizações/eventos, teclado/leitor; aceite funcional pendente.",
+          "implementationState": "Integrado",
+          "ciSourceSha": "ab4c0b7ae990cea4c99a32f15e0a873c28408204",
+          "deployedSourceSha": "badd9ff097c7b3856a2f4141d39a5fccc19065d5"
         }
       ],
-      "points": 33,
+      "points": 39,
       "total": 52,
-      "percent": 63.46153846153846,
-      "implementationPercent": 84.61538461538461
+      "percent": 75,
+      "implementationPercent": 100
     },
     {
       "id": 11,
@@ -1235,38 +1246,41 @@
         {
           "id": "G11.1",
           "criterion": "Templates, tags e emissão de certificado por presença/papel",
-          "integrated": false,
-          "ci": false,
-          "deployed": false,
+          "integrated": true,
+          "ci": true,
+          "deployed": true,
           "accepted": false,
-          "evidence": "#455 emite participação de evento com presença, arte, título, tags e carga horária. Atividade, trabalho e papéis científicos pendentes.",
-          "next": "Sem taxa de download",
-          "implementationState": "Parcial",
-          "ciSourceSha": null
+          "evidence": "#548 integrado em develop@2f6087bc99c99a256248a0b7343fc8b63fbbd017; HEAD 0c58c0b055d1b2c1a3d57bb1b33778ae47c219ac; CI1722/run39705597229 success. Templates/tags e emissão sem taxa por atividade, trabalho aprovado, apresentação, convidado e avaliador; elegibilidade revalidada em transação Serializable, idempotência e recuperação GET após escrita. Publicação comprovada no run39707553563/job119594505568: Commit 2f6087bc às 02:01:06 UTC e readiness API/PostgreSQL/HTTPS200 às 02:01:08 UTC em 22/10/2026; gate público falhou depois por Nginx/alias. Sem F.",
+          "next": "Ensaiar configuração, elegibilidade, emissão, segunda via, autenticidade, falha de atualização e isolamento com duas contas/orgs/eventos; aceite pendente.",
+          "implementationState": "Integrado",
+          "ciSourceSha": "0c58c0b055d1b2c1a3d57bb1b33778ae47c219ac",
+          "deployedSourceSha": "2f6087bc99c99a256248a0b7343fc8b63fbbd017"
         },
         {
           "id": "G11.2",
           "criterion": "Pacotes/lotes, verso e carga horária",
-          "integrated": false,
-          "ci": false,
-          "deployed": false,
+          "integrated": true,
+          "ci": true,
+          "deployed": true,
           "accepted": false,
-          "evidence": "Carga horária de participação existe; pacotes/lotes/verso não completados.",
-          "next": "Emissão auditável e dados canônicos",
-          "implementationState": "Parcial",
-          "ciSourceSha": null
+          "evidence": "#549/ac376be3 e #601/4337c99c: participação e cinco papéis científicos com pacotes/lotes auditáveis, verso e carga horária canônicos congelados, replay idempotente e PDF histórico. CI40272157015 do HEADe0fbd9fc: 892 API,632 Web,84 PostgreSQL, migration e ARM64; Gemini5647622754 triado, threads resolvidas. Publicação40273335894/job121414197364 comprovou Commit4337c99c em26/10/2026 às05:33:22UTC e readiness API/PostgreSQL/HTTPS200 às05:33:23UTC. Gate público falhou depois por Nginx/alias. I/T/D comprovados; F pendente.",
+          "next": "Jornada autenticada com duas organizações/eventos, mobile320/390px, teclado, emissão/retry/download, fidelidade da impressão e aceite humano. Histórico paginado #602 já integrado/publicado; não reiniciar a entrega.",
+          "implementationState": "Integrado",
+          "ciSourceSha": "e0fbd9fce5e95f9a03cac2e8391c57cdec3b3625",
+          "deployedSourceSha": "4337c99cd83cec1939b3744910032165c370cd85"
         },
         {
           "id": "G11.3",
           "criterion": "Download/segunda via e autenticidade",
-          "integrated": false,
-          "ci": false,
-          "deployed": false,
+          "integrated": true,
+          "ci": true,
+          "deployed": true,
           "accepted": false,
-          "evidence": "Consulta por código e impressão existentes; PDF gerado para download e fluxo completo de segunda via ainda não comprovados.",
-          "next": "Consulta e entrega segura",
-          "implementationState": "Parcial",
-          "ciSourceSha": null
+          "evidence": "#522 integrado em c18fb511 após CI 38005789849 do HEAD 66d82138: 663 API / 466 Web, PostgreSQL/integração e ARM64 verdes. Threads Gemini satisfeitas. Segunda via idempotente e lote 40 com ACL por evento/organização; fonte Unicode embutida, paginação integral/Poppler; sem glifo retorna 422 sem auditoria. Publicação no job 114389232356 comprovou Commit c18fb511 em 11/10 04:37:37 UTC e readiness API/PostgreSQL às 04:37:39 UTC; gate público falhou depois por Nginx/alias. Sem F.",
+          "next": "Ensaiar download e negativos autenticados com duas contas, organizações e eventos; CJK exige fallback imprimível.",
+          "implementationState": "Integrado",
+          "ciSourceSha": "66d82138b92d34ffb020a39350bd0df0165f6894",
+          "deployedSourceSha": "c18fb5118c6ccd823244842efde0581c875c3a97"
         },
         {
           "id": "G11.4",
@@ -1284,14 +1298,15 @@
         {
           "id": "G11.5",
           "criterion": "Relatórios consolidados de resultados e exportação",
-          "integrated": false,
-          "ci": false,
-          "deployed": false,
+          "integrated": true,
+          "ci": true,
+          "deployed": true,
           "accepted": false,
-          "evidence": "#415/#424/#428: indicadores financeiros, inscritos, presença, ciência e CSV/campos; cobertura completa de visitas/resultados ainda pendente.",
-          "next": "Visitas/vendas/recebido/submissões e campos da ficha",
-          "implementationState": "Parcial",
-          "ciSourceSha": null
+          "evidence": "#525 integrado em db766978; CI pós-merge 38000947075 qualidade/PostgreSQL/ARM64 verdes. Publicação job 114060762594: Commit db766978 em 09/10 22:56:56UTC, readiness API/PostgreSQL às 22:56:58 UTC; gate público falha Nginx/alias. Visitas limitadas por processo, slugs inexistentes não ocupam cotas; vendas sem paidAt conciliam; CSV e métrica explícita. Sem aceite autenticado.; #606/d0493a74 integra catálogo recolhível e API BI GET agregada com Bearer no cabeçalho, ACL org/evento e DTO mínimo. CI40475151905 verde, Gemini5664728098 triado, publicação40479956349/job122112460724 em27/10 às09:34:54UTC; prontidãoAPI/PostgreSQL e HTTPS200 às09:34:56UTC, antes da falha pública Nginx/alias. Não comprova conexão/refreshPowerBI ou F.",
+          "next": "Ensaiar relatórios/exportação e isolamento entre duas organizações/eventos; limite por instância não é orçamento distribuído. Conexão/renovação/refresh no PowerBI e ensaio humano do catálogo ainda não comprovados.",
+          "implementationState": "Integrado",
+          "ciSourceSha": "db7669785e5f91a81da591392c85c985f988a40d",
+          "deployedSourceSha": "db7669785e5f91a81da591392c85c985f988a40d"
         },
         {
           "id": "G11.6",
@@ -1307,37 +1322,66 @@
           "deployedSourceSha": "38bfc29e4576ca182f84285ba21b2b91dd6758fc"
         }
       ],
-      "points": 6,
+      "points": 18,
       "total": 24,
-      "percent": 25,
-      "implementationPercent": 33.33333333333333
+      "percent": 75,
+      "implementationPercent": 100
     }
   ],
-  "globalPercent": 59.30007492507493,
-  "globalImplementationPercent": 78.68797868797868,
-  "ciSourceSha": "38bfc29e4576ca182f84285ba21b2b91dd6758fc",
-  "sourceTreeSha": "88207ea34a8abab948d1cb1f3a24cabd845e7fcb",
-  "auditedAtUtc": "2026-10-09T12:24:00.000Z",
+  "globalPercent": 72.97077922077922,
+  "globalImplementationPercent": 96.9155844155844,
+  "ciSourceSha": "469c0fecf4353a370fd73c58770e792eee2fc3fa",
+  "sourceTreeSha": "029dbb69a28a53f4ac9497b1460afb58b462cf5f",
+  "auditedAtUtc": "2026-12-03T10:00:19.523Z",
   "deploymentOfCurrentSourceConfirmed": true,
-  "deployRun": 37910142297,
+  "deployRun": 46803100550,
   "previousSnapshot": {
-    "sourceSha": "42256f46c29a39f55cb77bf1b199e05169fd6667",
-    "globalPercent": 58.921287046287055,
-    "globalImplementationPercent": 78.68797868797868
+    "sourceSha": "99a041a128ac6d8d3cd35c908d5e6e5bf01b1204",
+    "ciRun": 45259500761,
+    "globalPercent": 72.97077922077922,
+    "path": "docs/governance/history/GATES_STATUS_pre_G68_2026-12-03.json"
   },
-  "integratedCriteria": 73,
+  "integratedCriteria": 89,
   "criteriaCount": 93,
-  "methodNote": "Índice do escopo ativo, não da visão integral. I/T/D/F separados. F de G1.7 preserva ensaio histórico em b36829b; não houve novo aceite humano. CI de PR não é implantação; aprovação de step do alias não equivale a TLS conforme quando o diagnóstico informa erro. Parciais e branches não recebem I completo. Entrega posterior em 09/10/2026: #541 integrado em 7a8d4d39657e12b7624ab6e62b5221e49e20b1be, HEAD da609eb1316127b0f78d4802f0e9042698d83249 validado pelo CI37966032162; publicação do merge comprovada no run37967190612/job113947839793 com Commit e readiness API/PostgreSQL; gate público falhou depois por nginx/1.24.0 e log do alias dev registra hostname mismatch; jornada filtrada retornou502 neste navegador. #542 consolida a evidência de G11.6 e foi integrado/publicado em1496df79, run37937702677/job113847881323. Sem novos marcos por critério, sem alteração de percentuais ou fonte da medição. Detalhes e bloqueio #525/#532 em GATES_STATUS.md. #536 integrado em5cd9392abfd88af84e0dcb57ea7661e678b4716a após CI37967721576 no HEAD68b2b8dd; publicação comprovada no run37969826699/job113957185095 com Commit5cd9392a e readiness API/PostgreSQL, seguida de gate vermelho por nginx/1.24.0 e hostname mismatch do alias dev; ensaio autenticado ainda pendente, sem novo crédito de G10.13.",
-  "integrationCiRun": 37910142297,
+  "methodNote": "Reconciliação de 19/11 validada novamente após a integração #680 em 20/11. G2.10 (#471) e G10.10 (#642) sustentam I/T/D. #680 melhora UX e declara que não conclui G2.11; #694 somente simulação (moneyReturned:false). Não dar novo crédito a G2.11/G2.13/G2.14/G5.8/G6.8 nem a refinamentos de critérios existentes; para G7.4 vale a reconciliação pontual comprovada após #518. Revisão do HEAD develop e evidências não equivale a homologação/Go de produção.\nReconciliação pontual após merge #518: G7.4 recebeu SOMENTE I e T por código integrado + CI PostgreSQL/ARM64. D=0/F=0 porque gate público #108 falhou após publicação e não há jornada autenticada/aceite do autor. Evidências PR #518 e workflows 44958147485 / 45086466534. 0/11 Gates encerrados; sem Go.\nReconciliação de 23/11 após merge da #708: a restrição histórica de NÃO creditar G5.8 foi superada exclusivamente para I/T. O serviço de avisos científicos e claim durável PostgreSQL de #610/#708 passaram no CI 45105953160; D/F continuam sem evidência de entrega real ou aceite. Permanecem sem crédito adicional G2.11, G2.13, G2.14, G6.8. Histórico acima mantido.\nReconciliação de 27/11: publicação histórica de G5.8 e G7.4 confirmada na tentativa 2 de 45259500761. Os dois critérios receberam D e seguem com aceite funcional pendente. O registro lastConfirmedDeployment preserva a publicação posterior de ab02d8d8.\nReconciliação G6.8 baseada na publicação da #754. Aceite humano pendente.\nCorreção da reconciliação G6.8: a #754 é entrega parcial publicada; I/T/D/F integrais permanecem falsos enquanto públicos científicos de autores não puderem ser enviados sob base legal e consentimento específicos. G6.7 mantém I/T/D e aceite pendente.\nEscopo da auditoria de 03/12: reconciliação pontual de G6.7/G6.8 e registro da publicação de 02/12, não auditoria integral do sourceSha 469c0fec. Os demais critérios e seus marcos são herdados do snapshot histórico previousSnapshot (sourceSha 99a041a128ac6d8d3cd35c908d5e6e5bf01b1204), com as evidências individuais preservadas. Os percentuais foram recalculados sobre esse conjunto de 93 critérios e 11 Gates, sem crédito integral adicional. Entregas posteriores ainda exigem reconciliação própria; a publicação permanece separada em lastConfirmedDeployment.\nReconciliação pontual de 09/12: API de consentimento e despacho de autores da #764 integrada, testada e publicada. O recorte auditado ainda não permite preparar lote científico pelo painel. A evidência parcial e o receipt de deploy foram atualizados, sem novo crédito integral para G6.8.\nReconciliação pontual pós-#770 em 09/12: ligação Web integrada e publicada em 71f68312, com readiness e HTTPS 200; G6.8 permanece sem crédito integral até a prova funcional prevista. Sem mudança de pontuação ou auditoria global.",
+  "lastCrossCheck": {
+    "localDate": "2026-11-23",
+    "developSha": "99a041a128ac6d8d3cd35c908d5e6e5bf01b1204",
+    "latestMergeNumber": 700,
+    "integratedCriteria": 89,
+    "criteriaCount": 93,
+    "implementationPercent": 96.9155844155844,
+    "verifiedPercent": 72.97077922077922,
+    "gateClosure": "0/11",
+    "noAdditionalCredit": [
+      680,
+      694,
+      693,
+      675,
+      678,
+      696,
+      689,
+      706
+    ],
+    "limitation": "D confirmado para G5.8 e G7.4. Recebimento controlado e jornada autenticada da carta com aceite permanecem pendentes."
+  },
+  "integrationCiRun": null,
   "technicalValidation": {
-    "run": 37910142297,
-    "quality": "success",
-    "migrationIntegration": "success",
-    "arm64Api": "success",
-    "arm64Web": "success",
+    "sourceSha": "877ee94e4236580f99376f9399c1513b70b3c2af",
+    "ciRun": 40475151905,
+    "arm64Passed": true,
+    "migrationPassed": true,
+    "geminiReview": 5664728098,
+    "focusedLocalTests": 18,
+    "apiTypecheck": true,
+    "httpLocalSmoke": "Nest + JWT assinado, AuthorizationService/serviço/leitor reais; DB fixture em memória. Não é ensaio homologação/PostgreSQL/PowerBI.",
+    "note": "Árvore606 idêntica ao HEAD validado; CI aplicável verde, revisão triada e zero threads antes do squash esperado. Publicação comprovada separadamente; F pendente.",
+    "postMergeRun": 40479956349,
+    "apiTests": 919,
+    "webTests": 656,
+    "postgresTests": 89,
     "deploymentStep": "success",
-    "publicGate": "failure",
-    "reason": "Homologação publicada com readiness de API/PostgreSQL; gate público falhou depois pela versão nginx/1.24.0 exposta e pelo alias dev sem certificado/redirect conformes."
+    "publicGate": "failure after successful deployment/readiness: Nginx version and dev alias TLS/redirect"
   },
   "reconciledPullRequests": [
     458,
@@ -1355,9 +1399,221 @@
     527,
     541,
     542,
-    536
+    536,
+    547,
+    497,
+    525,
+    522,
+    517,
+    521,
+    565,
+    537,
+    567,
+    578,
+    584,
+    548,
+    587,
+    588,
+    589,
+    579,
+    591,
+    593,
+    595,
+    480,
+    549,
+    596,
+    597,
+    598,
+    599,
+    600,
+    601,
+    602,
+    603,
+    604,
+    605,
+    551,
+    606,
+    471,
+    642,
+    688,
+    764,
+    770
   ],
   "openPullRequests": [
+    {
+      "number": 582,
+      "title": "Inscrição: botões de categoria, lote e salvar no fluxo da tela",
+      "base": "develop",
+      "draft": false
+    },
+    {
+      "number": 568,
+      "title": "Fila de espera da atividade",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 585,
+      "title": "docs: reconciliar certificados e prontidão de lançamento",
+      "base": "develop",
+      "draft": false
+    },
+    {
+      "number": 583,
+      "title": "Divulgação: tipografia alinhada à escala do painel",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 581,
+      "title": "Aviso operacional para inscrições confirmadas",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 580,
+      "title": "Contas do evento: quinze somas sem identificar pessoas",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 494,
+      "title": "Acessibilidade global: leitura no dispositivo e modo de leitura",
+      "base": "develop",
+      "draft": false
+    },
+    {
+      "number": 477,
+      "title": "Segurança: sanitizar respostas e logs de erros internos",
+      "base": "develop",
+      "draft": false
+    },
+    {
+      "number": 572,
+      "title": "Foto https do palestrante na programação pública",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 561,
+      "title": "Limite e confirmação de atividades",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 560,
+      "title": "Quinze contas operacionais do evento",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 559,
+      "title": "Leitura eliminatória e classificatória dos trabalhos",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 558,
+      "title": "Aviso operacional para inscrições confirmadas",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 557,
+      "title": "E-mail de confirmação da inscrição, só com entrega aceita",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 556,
+      "title": "Prazo configurável da reserva paga",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 555,
+      "title": "Inscrição: cupons em quantidade para um patrocinador",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 554,
+      "title": "Inscrição: lote atual ou escada de preços com hora",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 553,
+      "title": "feat(transmissão): link visível por atividade para o inscrito confirmado",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 552,
+      "title": "feat(ciencia): pacote zip dos PDFs enviados, sem nome de autor",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 550,
+      "title": "feat(inscricoes): planilha dos confirmados, um campo por coluna",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 515,
+      "title": "Ciência: prazo e blocos de resumo por modalidade",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 516,
+      "title": "Ciência: rascunho persistente e trilha de versões enviadas",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 546,
+      "title": "Totem: exigir o link quando ele estiver configurado",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 524,
+      "title": "Inscrição: trocar categoria só quando o preço pago é o mesmo",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 518,
+      "title": "Ciência: registrar a entrega da carta na área do autor",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 471,
+      "title": "Gate 2 G2.10: compra múltipla com identidade por entrada",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 368,
+      "title": "feat(credenciamento): estação de check-in e busca assistida por operador",
+      "base": "develop",
+      "draft": false
+    },
+    {
+      "number": 526,
+      "title": "Divulgação: evento publicado só pelo link direto",
+      "base": "develop",
+      "draft": true
+    },
+    {
+      "number": 519,
+      "title": "Ciência: paginar a estação pública de ePosters",
+      "base": "develop",
+      "draft": true
+    },
     {
       "number": 498,
       "title": "Acessibilidade: controles locais em todas as páginas",
@@ -1365,14 +1621,8 @@
       "draft": true
     },
     {
-      "number": 497,
-      "title": "Ciência: PDF inicial no formulário do autor",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 494,
-      "title": "Acessibilidade global: leitura no dispositivo e modo de leitura",
+      "number": 514,
+      "title": "Histórico do documento só depois da prova",
       "base": "develop",
       "draft": true
     },
@@ -1389,24 +1639,6 @@
       "draft": true
     },
     {
-      "number": 480,
-      "title": "Controlar estoque de kits e camisas por tamanho",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 477,
-      "title": "Segurança: sanitizar respostas e logs de erros internos",
-      "base": "develop",
-      "draft": false
-    },
-    {
-      "number": 471,
-      "title": "Gate 2 G2.10: compra múltipla com identidade por entrada",
-      "base": "develop",
-      "draft": true
-    },
-    {
       "number": 472,
       "title": "Ajustar o campo único de CPF ou passaporte no totem",
       "base": "develop",
@@ -1417,12 +1649,6 @@
       "title": "Alinhar título do fluxo de Trabalhos à sequência configuração, submissão, avaliação e decisão",
       "base": "develop",
       "draft": true
-    },
-    {
-      "number": 368,
-      "title": "feat(credenciamento): estação de check-in e busca assistida por operador",
-      "base": "develop",
-      "draft": false
     },
     {
       "number": 151,
@@ -1802,5 +2028,15 @@
       "base": "develop",
       "draft": true
     }
-  ]
+  ],
+  "lastConfirmedDeployment": {
+    "sourceSha": "71f68312a08f8299349917f78532c975de26793c",
+    "run": 48326883790,
+    "job": 148391367297,
+    "commitAtUtc": "2026-12-09T14:53:19.792Z",
+    "readinessAtUtc": "2026-12-09T14:53:21.287Z",
+    "httpsStatus": 200,
+    "publicGatePassed": true,
+    "note": "Publicação confirmada pelo workflow e evidência pós-merge (job 148393340287). Aceite do lote científico em caixa autorizada pendente."
+  }
 }

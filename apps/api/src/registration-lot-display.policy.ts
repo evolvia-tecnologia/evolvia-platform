@@ -20,9 +20,9 @@ export function normalizeLotDisplayMode(input: unknown): LotDisplayMode {
   return raw.mode;
 }
 
-export function lotDisplayName(value: string): string {
+export function lotDisplayName(value: string, fallback = 'Lote'): string {
   const text = value.replace(/[\u0000-\u001f\u007f]/gu, ' ').replace(/\s+/gu, ' ').trim();
-  if (text.length < 1 || text.length > 80 || /[<>]/u.test(text)) return 'Lote';
+  if (text.length < 1 || text.length > 80 || /[<>]/u.test(text)) return fallback;
   return text;
 }
 
