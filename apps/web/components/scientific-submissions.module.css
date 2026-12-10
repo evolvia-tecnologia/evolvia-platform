@@ -104,6 +104,14 @@
   .formatList li { padding: var(--space-12); }
 }
 
-.page :is([id="regras"], [id="conteudo"], [id="autoria"], [id="areas"], [id="formas"], [id="cegamento"], [id="cartas"], [id="lista"], [id="estacao"]) {
-  scroll-margin-top: calc(var(--event-header-height, 72px) + var(--event-navigation-controls-height, 56px) + var(--space-8));
+:global(#regras),
+:global(#conteudo),
+:global(#autoria),
+:global(#areas),
+:global(#formas),
+:global(#cegamento),
+:global(#cartas),
+:global(#lista),
+:global(#estacao) {
+  scroll-margin-top: calc(var(--event-header-height, var(--space-72)) + var(--event-navigation-controls-height, var(--space-56)) + var(--space-8));
 }

@@ -22,8 +22,10 @@
 .rubricTable th, .rubricTable td { padding: var(--space-8); border-bottom: 1px solid var(--color-border); text-align: left; overflow-wrap: anywhere; }
 .rubricTable caption { text-align: left; font-weight: var(--font-weight-semibold); padding-block: var(--space-8); }
 
-.page :is([id="criterios"], [id="distribuicao"], [id="acompanhamento"], [id="decisao"]),
-.page ~ [id="distribuicao-assistida"],
-:global([data-shell="panel"]) [id="distribuicao-assistida"] {
-  scroll-margin-top: calc(var(--event-header-height, 72px) + var(--event-navigation-controls-height, 56px) + var(--space-8));
+:global(#criterios),
+:global(#distribuicao),
+:global(#distribuicao-assistida),
+:global(#acompanhamento),
+:global(#decisao) {
+  scroll-margin-top: calc(var(--event-header-height, var(--space-72)) + var(--event-navigation-controls-height, var(--space-56)) + var(--space-8));
 }
