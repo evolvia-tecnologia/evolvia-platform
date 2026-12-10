@@ -407,7 +407,6 @@ export default function ScientificGuests({ eventId }: { eventId: string }) {
                   <span className={styles.fieldHelp}>Use quando essa informação deve aparecer no perfil ou ajudar a identificar o convidado. Ex.: Professora Titular de Cardiologia.</span>
                   <input placeholder="Ex.: Professora Titular de Cardiologia" value={guest.professionalTitle} onChange={(e) => setGuest({ ...guest, professionalTitle: e.target.value })} />
                 </label>
-<<<<<<< HEAD
                 <PublicationPlainTextField
                   id="guest-mini-bio"
                   label="Minibiografia"
@@ -418,16 +417,10 @@ export default function ScientificGuests({ eventId }: { eventId: string }) {
                   rows={3}
                   optional
                 />
-=======
-                <label>Mini bio <small>opcional</small>
-                  <span className={styles.fieldHelp}>Use para apresentar o membro ao público. Prefira 2 a 4 frases objetivas. Ex.: Cardiologista, pesquisadora em insuficiência cardíaca e professora da UFMG.</span>
-                  <textarea placeholder="Ex.: Cardiologista, pesquisadora em insuficiência cardíaca e professora da UFMG." value={guest.miniBio} onChange={(e) => setGuest({ ...guest, miniBio: e.target.value })} />
-                </label>
                 <label>Foto pública <small>opcional</small>
                   <span className={styles.fieldHelp}>Informe um endereço https da foto. Ela aparece na programação quando o convite estiver confirmado. Link de rede social não entra aqui.</span>
                   <input type="url" inputMode="url" autoComplete="off" maxLength={300} placeholder="https://exemplo.org/foto.jpg" value={guest.portraitUrl} onChange={(e) => setGuest({ ...guest, portraitUrl: e.target.value })} />
                 </label>
->>>>>>> ea4d7af2 (feat(programacao): publicar foto https do palestrante confirmado)
                 <div className={styles.row}>
                   <PublicationPlainTextField
                     id="guest-accessibility-notes"
