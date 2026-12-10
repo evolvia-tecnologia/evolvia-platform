@@ -16,6 +16,9 @@ export default function RegistrationHold({ eventId }: { eventId: string }) {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    setSaved(null);
+    setError('');
+    setNotice('');
     let active = true;
     api<HoldSetting>(`/events/${encodeURIComponent(eventId)}/registration-hold`)
       .then((result) => {
@@ -31,6 +34,7 @@ export default function RegistrationHold({ eventId }: { eventId: string }) {
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (saved === null || busy) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -59,7 +63,7 @@ export default function RegistrationHold({ eventId }: { eventId: string }) {
       </p>
       {saved !== null ? <p>Em uso agora: {saved} minutos.</p> : null}
       <form className={styles.form} onSubmit={onSubmit}>
-        <fieldset className={styles.choices}>
+        <fieldset className={styles.choices} disabled={saved === null || busy}>
           <legend>Minutos da reserva</legend>
           {OPTIONS.map((option) => (
             <label key={option} className={styles.choice}>
@@ -74,7 +78,7 @@ export default function RegistrationHold({ eventId }: { eventId: string }) {
             </label>
           ))}
         </fieldset>
-        <button className={styles.primary} type="submit" disabled={busy}>
+        <button className={styles.primary} type="submit" disabled={saved === null || busy}>
           {busy ? 'Salvando…' : 'Salvar tempo da reserva'}
         </button>
       </form>

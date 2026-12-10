@@ -39,6 +39,10 @@ test('busca por objetivo e detalhes locais reduzem texto sem prometer conexão',
   assert.match(hub, /item\.recipes\?\.flatMap/u);
   assert.match(hub, /integrations-category/u);
   assert.match(hub, /integrations-objective/u);
+  assert.match(hub, /integrations-availability/u);
+  assert.match(hub, /Disponíveis agora/u);
+  assert.match(hub, /disponível\(is\) neste evento/u);
+  assert.match(hub, /AVAILABILITY_RANK/u);
   assert.match(hub, /aria-expanded=\{expanded\}/u);
   assert.match(hub, /integration-detail-\$\{item\.code\}/u);
   assert.match(hub, /\{expanded && <div/u);
@@ -48,6 +52,10 @@ test('busca por objetivo e detalhes locais reduzem texto sem prometer conexão',
   assert.match(hub, /NFS-e exige regras do município/u);
   assert.match(hub, /item\.foundation/u);
   assert.match(hub, /Criar endpoint/u);
+  assert.match(hub, /Endpoint ativo não comprova entrega validada/u);
+  assert.match(hub, /lastUsedAt/u);
+  assert.match(hub, /Último uso em|Ainda sem uso registrado/u);
+  assert.match(hub, /Diagnóstico somente leitura/u);
   assert.match(hub, /Emitir chave/u);
   assert.match(hub, /Copiar trecho/u);
   assert.match(hub, /Desativar/u);
@@ -75,5 +83,11 @@ test('hub recebe categorias, objetivos e disponibilidade da API', () => {
   assert.match(hub, /payload\.objectives\?\.map/u);
   assert.match(hub, /payload\.items\.filter/u);
   assert.match(hub, /item\.availabilityLabel/u);
-  assert.doesNotMatch(hub, /HubSpot|Mailchimp|MemberKit|Asaas|Ploomes/u);
+  assert.doesNotMatch(hub, /HubSpot|Mailchimp|MemberKit|Ploomes/u);
+  // Asaas has a read-only diagnostic; its catalogue card still comes from the API.
+  assert.match(hub, /payload\.asaas && <section/u);
+  assert.match(hub, /\{payload\.asaas\.message\}/u);
+  assert.match(hub, /não comprova criação de cobrança, pagamento ou recebimento de webhook/u);
+  assert.doesNotMatch(hub, /availability:\s*['"]READY['"]|code:\s*['"]asaas['"]/u);
 });
+

@@ -17,7 +17,9 @@
 
 .heading h2 {
   margin: 0 0 var(--space-12);
-  font-size: var(--font-size-title-responsive);
+  font-size: var(--font-size-xl);
+  line-height: var(--line-height-compact);
+  font-weight: var(--font-weight-medium);
   text-wrap: balance;
 }
 
@@ -142,6 +144,14 @@
   margin: 0 0 var(--space-12);
   color: var(--color-text-muted);
   line-height: var(--line-height-spacious);
+}
+
+.work {
+  max-width: 72ch;
+  margin: 0 0 var(--space-12);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-body);
 }
 
 .people {
