@@ -105,6 +105,9 @@ async function verificarBypass(page: Page): Promise<string> {
     + 'A navegacao de paginacao do catalogo pode ficar dentro do main -- esta '
     + 'assercao mira a navegacao principal pelo nome acessivel.').toHaveCount(0);
 
+  await page.keyboard.press('Enter');
+  await expect(alvo, 'Enter no skip-link deve mover o foco ao conteúdo').toBeFocused();
+
   return destino;
 }
 
