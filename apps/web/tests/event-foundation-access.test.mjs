@@ -148,7 +148,11 @@ test('visão geral carregada mostra prorrogação, local, imagens e lotes sem gr
         assert.equal(headings.includes('Certificados'), false);
         const hrefs = tree.root.findAllByType('a').map((link) => link.props.href);
         assert.equal(hrefs.some((href) => String(href).endsWith('/painel/financeiro')), false);
-        assert.equal(hrefs.some((href) => String(href).endsWith('/painel/show')), false);
+        assert.equal(
+          hrefs.some((href) => String(href).endsWith('/painel/show')),
+          profile === 'ENTERTAINMENT',
+          profile,
+        );
         assert.deepEqual(calls, [
           { path: '/event-wizard/evento-qa', method: undefined },
           { path: '/events/evento-qa/operators/me/capabilities', method: undefined },
