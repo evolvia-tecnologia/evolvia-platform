@@ -107,10 +107,27 @@ export function showsCertificateNavigation(capabilities: readonly string[] | nul
   return (capabilities ?? []).includes('certificate');
 }
 
-/** Modelos por papel científico. Participação usa só a capacidade de certificado. */
-export function showsRoleCertificateNavigation(capabilities: readonly string[] | null | undefined): boolean {
-  const selected = capabilities ?? [];
-  return selected.includes('certificate') && selected.includes('scientific_submission');
+/** Modelos por papel. Participação usa só certificado; papéis de atividade/convidado
+ *  pedem programação científica; papéis de trabalho pedem submissão. */
+export function showsRoleCertificateNavigation(
+  capabilities: readonly string[] | null | undefined,
+  profileCode?: string | null,
+): boolean {
+  if (!showsCertificateNavigation(capabilities)) return false;
+  return showsScientificWorksNavigation(capabilities)
+    || showsScientificProgramNavigation(profileCode, capabilities);
+}
+
+export function showsWorkRoleCertificateNavigation(capabilities: readonly string[] | null | undefined): boolean {
+  return showsCertificateNavigation(capabilities) && showsScientificWorksNavigation(capabilities);
+}
+
+export function showsProgramRoleCertificateNavigation(
+  capabilities: readonly string[] | null | undefined,
+  profileCode?: string | null,
+): boolean {
+  return showsCertificateNavigation(capabilities)
+    && showsScientificProgramNavigation(profileCode, capabilities);
 }
 
 export function showsScientificWorksNavigation(capabilities: readonly string[] | null | undefined): boolean {

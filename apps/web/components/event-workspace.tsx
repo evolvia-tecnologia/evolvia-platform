@@ -33,7 +33,12 @@ import {
 import styles from './event-admin-dashboard.module.css';
 import AccessibilityPanel from './accessibility-panel';
 
-export const EventCapabilityContext = createContext<readonly string[]>([]);
+export type EventCapabilityValue = {
+  capabilities: readonly string[];
+  profileCode?: string | null;
+};
+
+export const EventCapabilityContext = createContext<EventCapabilityValue>({ capabilities: [] });
 
 type WorkspacePayload = {
   event: {
@@ -654,7 +659,7 @@ export default function EventWorkspace({
             <p>Este atalho não está entre os recursos ativos. A visão geral mostra só o que foi escolhido para o evento.</p>
             <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel`}>Voltar à visão geral</Link>
           </section>
-        ) : <EventCapabilityContext.Provider value={capabilities ?? []}>{children}</EventCapabilityContext.Provider>}</div>
+        ) : <EventCapabilityContext.Provider value={{ capabilities: capabilities ?? [], profileCode: payload.event.profileCode }}>{children}</EventCapabilityContext.Provider>}</div>
       </Content>
     </div>
   </div>;

@@ -304,7 +304,7 @@ export default function EventAdminDashboard({ eventId, section }: { eventId: str
           </section>}
           {hasCertificate && <section className={styles.card} aria-labelledby="certificate-dashboard-title">
             <h2 id="certificate-dashboard-title">Certificados</h2>
-            <p>Prepare o certificado de participação. Modelos por papel só aparecem quando o evento tem trabalhos científicos.</p>
+            <p>Prepare o certificado de participação. Modelos por papel seguem a programação e a submissão científica ativas.</p>
             <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel/certificados`}>Abrir certificados</Link>
           </section>}
 

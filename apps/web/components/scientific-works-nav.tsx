@@ -2,7 +2,9 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
+import { showsCommunicationNavigation } from '../lib/event-flow';
+import { EventCapabilityContext } from './event-workspace';
 import styles from './scientific-works-nav.module.css';
 
 type NavItem = { href: string; label: string; match?: RegExp };
@@ -40,6 +42,11 @@ function resolveHref(eventId: string, item: NavItem): string {
   return `/eventos/${eventId}/cientifico/${item.href}`;
 }
 
+function hashFromHref(href: string): string {
+  const hash = href.split('#')[1] ?? '';
+  return hash;
+}
+
 function isActive(pathname: string, hash: string, item: NavItem): boolean {
   if (item.match) return item.match.test(pathname);
   if (item.href.startsWith('painel/')) return false;
@@ -52,7 +59,11 @@ function isActive(pathname: string, hash: string, item: NavItem): boolean {
 
 export default function ScientificWorksNav({ eventId }: { eventId: string }) {
   const pathname = usePathname() || '';
+  const { capabilities } = useContext(EventCapabilityContext);
   const [hash, setHash] = useState('');
+  const managementItems = MANAGEMENT.filter((item) => (
+    !item.href.includes('painel/comunicacao') || showsCommunicationNavigation(capabilities)
+  ));
 
   useEffect(() => {
     const read = () => setHash(window.location.hash.replace(/^#/u, ''));
@@ -61,6 +72,10 @@ export default function ScientificWorksNav({ eventId }: { eventId: string }) {
     return () => window.removeEventListener('hashchange', read);
   }, []);
 
+  function rememberHash(item: NavItem) {
+    setHash(hashFromHref(item.href));
+  }
+
   return <nav className={styles.nav} aria-label="Trabalhos científicos">
     <div className={styles.group}>
       <p className={styles.groupLabel}>Visão geral</p>
@@ -68,6 +83,7 @@ export default function ScientificWorksNav({ eventId }: { eventId: string }) {
         className={isActive(pathname, hash, OVERVIEW) ? styles.linkActive : styles.link}
         href={resolveHref(eventId, OVERVIEW)}
         aria-current={isActive(pathname, hash, OVERVIEW) ? 'page' : undefined}
+        onClick={() => rememberHash(OVERVIEW)}
       >
         {OVERVIEW.label}
       </Link>
@@ -78,7 +94,12 @@ export default function ScientificWorksNav({ eventId }: { eventId: string }) {
         {CONFIG.map((item) => {
           const active = isActive(pathname, hash, item);
           return <li key={item.href}>
-            <Link className={active ? styles.linkActive : styles.link} href={resolveHref(eventId, item)} aria-current={active ? 'page' : undefined}>
+            <Link
+              className={active ? styles.linkActive : styles.link}
+              href={resolveHref(eventId, item)}
+              aria-current={active ? 'page' : undefined}
+              onClick={() => rememberHash(item)}
+            >
               {item.label}
             </Link>
           </li>;
@@ -88,7 +109,7 @@ export default function ScientificWorksNav({ eventId }: { eventId: string }) {
     <div className={styles.group}>
       <p className={styles.groupLabel}>Gerenciamento</p>
       <ul className={styles.list}>
-        {MANAGEMENT.map((item) => {
+        {managementItems.map((item) => {
           const active = isActive(pathname, hash, item);
           const externalNote = item.href.startsWith('painel/')
             ? item.href.includes('comunicacao')
@@ -96,7 +117,12 @@ export default function ScientificWorksNav({ eventId }: { eventId: string }) {
               : ' (pós-evento)'
             : '';
           return <li key={item.href}>
-            <Link className={active ? styles.linkActive : styles.link} href={resolveHref(eventId, item)} aria-current={active ? 'page' : undefined}>
+            <Link
+              className={active ? styles.linkActive : styles.link}
+              href={resolveHref(eventId, item)}
+              aria-current={active ? 'page' : undefined}
+              onClick={() => rememberHash(item)}
+            >
               {item.label}{externalNote}
             </Link>
           </li>;
@@ -112,7 +138,20 @@ export function useScientificHashScroll(ready: boolean) {
     if (!ready) return;
     const id = window.location.hash.replace(/^#/u, '');
     if (!id) return;
-    const node = document.getElementById(id);
-    if (node) node.scrollIntoView({ block: 'start', behavior: 'smooth' });
+
+    let cancelled = false;
+    let attempts = 0;
+    const scrollToTarget = () => {
+      if (cancelled) return;
+      const node = document.getElementById(id);
+      if (node) {
+        node.scrollIntoView({ block: 'start' });
+        return;
+      }
+      attempts += 1;
+      if (attempts < 40) window.setTimeout(scrollToTarget, 50);
+    };
+    scrollToTarget();
+    return () => { cancelled = true; };
   }, [ready]);
 }
