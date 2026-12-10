@@ -245,6 +245,55 @@ test('resposta tardia da atualização não substitui diagnóstico nem estado de
 
 
 
+
+test('disponibilidade ordena e filtra estados reais do catálogo, combina filtros e limpa seleção', async () => {
+  const item = (code, name, availability, category, objective) => ({
+    code, name, summary: name, category, categoryLabel: category,
+    availability, availabilityLabel: availability, availabilityHint: 'Detalhes',
+    objectives: [{ code: objective, label: objective }], recipes: [], useCases: [], requirements: [], dataShared: [],
+  });
+  const mixed = [
+    item('planned', 'Alfa planejado', 'PLANNED', 'FINANCE', 'FINANCE_TEST'),
+    item('ready-z', 'Zulu disponível', 'READY', 'PLATFORM', 'PUBLISH_TEST'),
+    item('preparing', 'Beta preparação', 'PREPARING', 'FINANCE', 'FINANCE_TEST'),
+    item('ready-a', 'Alfa disponível', 'READY', 'PLATFORM', 'PUBLISH_TEST'),
+  ];
+  const calls = [];
+  const renderer = await mount('A', async (url, options) => {
+    calls.push({ url, options });
+    if (url.endsWith('/integrations')) return { ...catalog('A'), items: mixed,
+      categories: [{ code: 'PLATFORM', label: 'Plataforma' }, { code: 'FINANCE', label: 'Financeiro' }],
+      objectives: [{ code: 'PUBLISH_TEST', label: 'Publicar' }, { code: 'FINANCE_TEST', label: 'Financeiro' }] };
+    return url.endsWith('/presence') ? { snippet: null } : { items: [] };
+  });
+  const names = () => {
+    const grid = renderer.root.findAllByProps({ 'aria-label': 'Integrações do evento' })[0];
+    return grid ? grid.findAllByType('strong').map(node => text(node.children)) : [];
+  };
+  const change = (id, value) => act(async () => renderer.root.findByProps({ id }).props.onChange({ target: { value } }));
+  try {
+    assert.deepEqual(names(), ['Alfa disponível', 'Zulu disponível', 'Beta preparação', 'Alfa planejado']);
+    assert.match(view(renderer), /2 disponível\(is\) neste evento · 1 em preparação · 1 planejada\(s\)/u);
+    for (const [status, expected] of [
+      ['READY', ['Alfa disponível', 'Zulu disponível']],
+      ['PREPARING', ['Beta preparação']],
+      ['PLANNED', ['Alfa planejado']],
+    ]) {
+      await change('integrations-availability', status);
+      assert.deepEqual(names(), expected);
+    }
+    await change('integrations-category', 'FINANCE');
+    await change('integrations-objective', 'FINANCE_TEST');
+    await change('integrations-search', 'alfa');
+    assert.deepEqual(names(), ['Alfa planejado']);
+    await change('integrations-availability', 'READY');
+    assert.deepEqual(names(), []);
+    await act(async () => button(renderer, 'Limpar filtros').props.onClick());
+    assert.deepEqual(names(), ['Alfa disponível', 'Zulu disponível', 'Beta preparação', 'Alfa planejado']);
+    assert.equal(renderer.root.findByProps({ id: 'integrations-availability' }).props.value, 'ALL');
+    assert.equal(renderer.root.findByProps({ id: 'integrations-search' }).props.value, '');
+    assert.ok(calls.every(call => call.options === undefined));
+
 test('falha ao consultar preparações bloqueia novo registro sem interpretar erro como lista vazia', async () => {
   const calls = [];
   const preparing = { ...items[0], code: 'hubspot', name: 'HubSpot', foundation: 'preparation', availability: 'PREPARING' };

@@ -2,8 +2,14 @@ import { ScientificReviewDistributionController } from './scientific-review-dist
 import { ScientificReviewDistributionService } from './scientific-review-distribution.service';
 import { EventCommunicationAudienceController } from './event-communication-audience.controller';
 import { EventCommunicationAudienceService } from './event-communication-audience.service';
+import { EventAuthorCommunicationConsentController } from './event-author-communication-consent.controller';
+import { EventAuthorCommunicationConsentService } from './event-author-communication-consent.service';
 import { EventCommunicationController } from './event-communication.controller';
 import { EventCommunicationService } from './event-communication.service';
+import { EventCommunicationReceiptController } from './event-communication-receipt.controller';
+import { EventCommunicationDispatchService } from './event-communication-dispatch.service';
+import { EventCommunicationBatchService } from './event-communication-batch.service';
+import { EventCommunicationBatchController } from './event-communication-batch.controller';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { JWT_SIGN_OPTIONS, jwtSecret } from './access-shield';
@@ -110,6 +116,7 @@ import { ActivityWaitlistService } from './activity-waitlist.service';
 import { ParticipantAreaService } from './participant-area.service';
 import { ScientificAuthorController } from './scientific-author.controller';
 import { ScientificAuthorService } from './scientific-author.service';
+import { ScientificAuthorNoticeMailService } from './scientific-author-notice-mail.service';
 import { ScientificEventCentralController } from './scientific-event-central.controller';
 import { ScientificEventCentralService } from './scientific-event-central.service';
 import { ScientificGuestsController, ScientificInvitationController } from './scientific-guests.controller';
@@ -189,7 +196,10 @@ import { TransmissionService } from './transmission.service';
     ExhibitorCompanyController,
     ExhibitorIdentityController,
     EventCommunicationAudienceController,
+    EventAuthorCommunicationConsentController,
     EventCommunicationController,
+    EventCommunicationBatchController,
+    EventCommunicationReceiptController,
     EventEvaluationOrganizerController,
     EventEvaluationParticipantController,
     ShowOperationsController,
@@ -276,11 +286,15 @@ import { TransmissionService } from './transmission.service';
       inject: [PrismaService],
     },
     EventCommunicationAudienceService,
+    EventAuthorCommunicationConsentService,
     EventCommunicationService,
+    EventCommunicationBatchService,
+    EventCommunicationDispatchService,
     EventEvaluationService,
     ShowOperationsService,
     TurnstileService,
     ScientificAuthorService,
+    ScientificAuthorNoticeMailService,
     ScientificEventCentralService,
     ScientificStructureService,
     ScientificGuestsService,

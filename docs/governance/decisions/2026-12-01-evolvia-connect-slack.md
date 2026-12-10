@@ -1,0 +1,7 @@
+# Evolvia Connect — primeira entrega técnica (01/12/2026)
+
+Estado: candidato de fundação, NÃO disponível ao organizador.
+
+Decisão: primeiro adaptador Slack Incoming Webhooks, envio somente de confirmação de inscrição, sem acesso a conversas. Referência: https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/ . URL do webhook é credencial, nunca registrar ou devolver. Restringir ao host e formato canônicos, reaproveitar transporte HTTPS com DNS validado, sem redirects e timeout. Criptografar credenciais com AES-256-GCM e contexto autenticado organização/evento/conector. EVOLVIA_CONNECT_KEY exige chave aleatória de 32 bytes em base64url provisionada fora do código. Antes de ativação: gestão de rotação de chave e migração de envelopes; autorização e auditoria; persistência de configuração e outbox transacional; worker com leases e isolamento; UX de teste e revogação; rate limit e tratamento de 429. Não reenviar automaticamente resultados ambíguos sem garantia de idempotência do provedor. Não incluir dados pessoais ou financeiros no payload; protocolo é identificador pseudônimo, sujeito a minimização e autorização do organizador. Nenhuma transferência externa ocorreu neste lote.
+
+Aceite: testes de regressão, CI no SHA exato, integração revisada, deploy de homologação, teste em canal autorizado e evidência de entrega. Não alterar catálogo para disponível antes de atender esses critérios. Não interfere na #740 nem nos conectores financeiros.

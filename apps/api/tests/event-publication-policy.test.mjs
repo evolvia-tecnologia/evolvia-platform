@@ -8,14 +8,13 @@ import {
 
 const mutatingRoles = ['OWNER', 'ADMIN', 'MANAGER'];
 const nonMutatingRoles = ['OPERATOR', 'VIEWER'];
-const editableStatuses = ['DRAFT', 'SETUP'];
+const editableStatuses = ['DRAFT', 'SETUP', 'PUBLISHED', 'SUSPENDED', 'FINISHED', 'CANCELLED'];
 const frozenStatuses = ['HOMOLOGATION', 'READY_TO_PUBLISH'];
-const lockedStatuses = ['PUBLISHED', 'SUSPENDED', 'FINISHED', 'CANCELLED'];
 const editorialMutations = ['UPDATE_EDITORIAL', 'UPDATE_SECTIONS', 'UPDATE_THEME'];
 
 test('nega por padrão papéis sem permissão editorial', () => {
   for (const role of nonMutatingRoles) {
-    for (const eventStatus of [...editableStatuses, ...frozenStatuses, ...lockedStatuses]) {
+    for (const eventStatus of [...editableStatuses, ...frozenStatuses]) {
       for (const mutation of [...editorialMutations, 'PREPARE_PREVIEW']) {
         assert.equal(
           canMutateEventPublication({ role, eventStatus, mutation }),
@@ -27,7 +26,7 @@ test('nega por padrão papéis sem permissão editorial', () => {
   }
 });
 
-test('OWNER, ADMIN e MANAGER editam somente DRAFT e SETUP', () => {
+test('OWNER, ADMIN e MANAGER editam Divulgação inclusive após o evento', () => {
   for (const role of mutatingRoles) {
     for (const eventStatus of editableStatuses) {
       for (const mutation of editorialMutations) {
@@ -39,7 +38,7 @@ test('OWNER, ADMIN e MANAGER editam somente DRAFT e SETUP', () => {
       }
     }
 
-    for (const eventStatus of [...frozenStatuses, ...lockedStatuses]) {
+    for (const eventStatus of [...frozenStatuses]) {
       for (const mutation of editorialMutations) {
         assert.equal(
           canMutateEventPublication({ role, eventStatus, mutation }),
@@ -143,4 +142,8 @@ test('repetição idempotente preserva a mesma ACL do destino', () => {
   assert.equal(canRepeatEventPublicationTransition({ role: 'OWNER', status: 'PUBLISHED' }), true);
   assert.equal(canRepeatEventPublicationTransition({ role: 'VIEWER', status: 'SETUP' }), false);
   assert.equal(canRepeatEventPublicationTransition({ role: 'OWNER', status: 'CANCELLED' }), false);
+});
+
+test('estado desconhecido não concede edição editorial', () => {
+  for (const mutation of editorialMutations) assert.equal(canMutateEventPublication({ role: 'OWNER', eventStatus: 'UNKNOWN', mutation }), false);
 });

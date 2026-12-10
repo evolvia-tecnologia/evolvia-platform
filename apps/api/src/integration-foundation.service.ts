@@ -150,28 +150,30 @@ export class IntegrationFoundationService {
     let accountLabel: string;
     try { accountLabel = normalizePreparationAccountLabel(input.accountLabel); }
     catch (error) { this.policy(error); }
-    const existing = await this.prisma.eventIntegrationPreparation.findFirst({
-      where: { eventId: event.id, organizationId: event.organizationId, code },
-      select: { id: true, accountLabel: true, withdrawnAt: true },
-    });
-    const reopened = Boolean(existing);
-    const previousLabelKept = existing ? existing.accountLabel === accountLabel : false;
-    await this.prisma.eventIntegrationPreparation.upsert({
-      where: { eventId_code: { eventId: event.id, code } },
-      create: {
-        organizationId: event.organizationId,
-        eventId: event.id,
+    await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.eventIntegrationPreparation.findFirst({
+        where: { eventId: event.id, organizationId: event.organizationId, code },
+        select: { id: true, accountLabel: true, withdrawnAt: true },
+      });
+      const reopened = Boolean(existing);
+      const previousLabelKept = existing ? existing.accountLabel === accountLabel : false;
+      await tx.eventIntegrationPreparation.upsert({
+        where: { eventId_code: { eventId: event.id, code } },
+        create: {
+          organizationId: event.organizationId,
+          eventId: event.id,
+          code,
+          accountLabel,
+          createdByUserId: userId,
+        },
+        update: { accountLabel, withdrawnAt: null, createdByUserId: userId },
+      });
+      await this.audit(event, userId, 'integration.preparation_opened', event.id, {
         code,
-        accountLabel,
-        createdByUserId: userId,
-      },
-      update: { accountLabel, withdrawnAt: null, createdByUserId: userId },
-    });
-    await this.audit(event, userId, 'integration.preparation_opened', event.id, {
-      code,
-      reopened,
-      labelChanged: reopened ? !previousLabelKept : false,
-      wasWithdrawn: Boolean(existing?.withdrawnAt),
+        reopened,
+        labelChanged: reopened ? !previousLabelKept : false,
+        wasWithdrawn: Boolean(existing?.withdrawnAt),
+      }, tx);
     });
     return { code, accountLabel, ...refuseProviderDelivery(), message: 'Preparação registrada. Nenhum dado é enviado ao provedor.' };
   }
@@ -179,16 +181,14 @@ export class IntegrationFoundationService {
   async withdrawPreparation(userId: string, eventId: string, rawCode: string) {
     const event = await this.requireEvent(userId, eventId);
     const code = this.preparationCode(rawCode);
-    const current = await this.prisma.eventIntegrationPreparation.findFirst({
-      where: { eventId: event.id, organizationId: event.organizationId, code, withdrawnAt: null },
-      select: { id: true },
+    await this.prisma.$transaction(async (tx) => {
+      const result = await tx.eventIntegrationPreparation.updateMany({
+        where: { eventId: event.id, organizationId: event.organizationId, code, withdrawnAt: null },
+        data: { withdrawnAt: new Date() },
+      });
+      if (result.count !== 1) throw new NotFoundException('Preparação não encontrada.');
+      await this.audit(event, userId, 'integration.preparation_withdrawn', event.id, { code }, tx);
     });
-    if (!current) throw new NotFoundException('Preparação não encontrada.');
-    await this.prisma.eventIntegrationPreparation.update({
-      where: { id: current.id },
-      data: { withdrawnAt: new Date() },
-    });
-    await this.audit(event, userId, 'integration.preparation_withdrawn', event.id, { code });
     return { code, withdrawn: true, ...refuseProviderDelivery() };
   }
 
@@ -346,8 +346,9 @@ export class IntegrationFoundationService {
     action: string,
     entityId: string,
     metadata: Prisma.InputJsonObject,
+    db: Prisma.TransactionClient = this.prisma,
   ) {
-    await this.prisma.auditLog.create({
+    await db.auditLog.create({
       data: {
         organizationId: event.organizationId,
         eventId: event.id,

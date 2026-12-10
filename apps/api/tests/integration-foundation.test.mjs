@@ -313,12 +313,15 @@ test('preparação externa guarda o nome da conta e recusa qualquer envio', asyn
         });
         return match ?? null;
       },
-      update: async ({ where, data }) => {
-        const row = rows.find((entry) => entry.id === where.id);
+      updateMany: async ({ where, data }) => {
+        const row = rows.find((entry) => entry.eventId === where.eventId
+          && entry.organizationId === where.organizationId && entry.code === where.code && !entry.withdrawnAt);
+        if (!row) return { count: 0 };
         Object.assign(row, data, { updatedAt: tick() });
-        return row;
+        return { count: 1 };
       },
     },
+    $transaction: async (work) => work(prisma),
     auditLog: { create: async ({ data }) => { audits.push(data); return data; } },
   };
   const service = new IntegrationFoundationService(prisma, { requireRole: async () => {} });
