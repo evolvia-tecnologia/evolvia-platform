@@ -77,6 +77,11 @@ PADRAO_PX = re.compile(r'(-?\d+(?:\.\d+)?)px')
 def strip_comments(css):
     return re.sub(r'/\*.*?\*/', '', css, flags=re.S)
 
+def normalizar_cor(valor):
+    espacos_normalizados = ' '.join(valor.lower().split())
+    return re.sub(r'\s*([,/])\s*', r'\1', espacos_normalizados)
+
+
 def load_tokens(root):
     """Canonicos vem de design-tokens.css. Tokens definidos em qualquer outro
     arquivo sao 'vocabulario paralelo': existem em runtime, mas competem com o
@@ -90,8 +95,10 @@ def load_tokens(root):
     if canon_path.exists():
         texto_canon = strip_comments(canon_path.read_text(encoding='utf-8'))
         canon = set(re.findall(r'--([a-zA-Z0-9-]+)\s*:', texto_canon))
-        for name, val in re.findall(r'--([a-zA-Z0-9-]+)\s*:\s*(#[0-9a-fA-F]{3,8})\s*[;}]', texto_canon):
-            colors[val.lower()] = name
+        for name, valor in re.findall(r'--([a-zA-Z0-9-]+)\s*:\s*([^;}]+)', texto_canon):
+            valor = valor.strip()
+            if PADRAO_COR.fullmatch(valor):
+                colors[normalizar_cor(valor)] = name
     parallel = {}
     for p in pathlib.Path(root).rglob('*.css'):
         if p == canon_path or 'node_modules' in str(p):
@@ -195,7 +202,7 @@ def audit_file(path, token_names, token_colors, canon, parallel, escala):
     for m in PADRAO_COR.finditer(css):
         val = m.group(0)
         line = css[:m.start()].count('\n') + 1
-        tok = token_colors.get(val.lower())
+        tok = token_colors.get(normalizar_cor(val))
         add('desvio-cor',
             f'{val} literal' + (f' — equivale a var(--{tok})' if tok else ' — sem token equivalente'),
             line)
