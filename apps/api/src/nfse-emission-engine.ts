@@ -38,7 +38,12 @@ export const TERMINAL_STATES: readonly EmissionState[] = ['ISSUED', 'REJECTED', 
 export const ENVIRONMENTS = ['SANDBOX'] as const;
 export type Environment = (typeof ENVIRONMENTS)[number];
 
-export const PROVIDERS = ['enotas', 'notazz'] as const;
+/**
+ * Somente `enotas` (Nota Gateway) tem transporte SANDBOX registrado e contrato
+ * autorizado. `notazz` permanece no catálogo/prévia, mas não autoriza emissão:
+ * autorizar um provedor sem adaptador abriria um caminho sem fail-closed no envio.
+ */
+export const PROVIDERS = ['enotas'] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
 /**

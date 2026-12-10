@@ -32,7 +32,8 @@ function sandboxPreparation(db: FiscalDatabase, userId: string, eventId: string,
       return preparationView({ provider: row.sandboxProvider, preparedAt: row.sandboxPreparedAt, idempotencyKey: row.idempotencyKey });
     }
     const provider = process.env.EVOLVIA_NFSE_SANDBOX_PROVIDER;
-    if ((provider !== 'enotas' && provider !== 'notazz') ||
+    // Somente enotas tem transporte SANDBOX; notazz fica na prévia/catálogo, sem preparar emissão.
+    if (provider !== 'enotas' ||
         process.env.EVOLVIA_NFSE_SANDBOX_ORGANIZATION_ID !== row.organizationId ||
         process.env.EVOLVIA_NFSE_SANDBOX_MUNICIPALITY !== row.municipalityIbgeCode) {
       throw new ServiceUnavailableException('Preparação fiscal de homologação desabilitada.');
