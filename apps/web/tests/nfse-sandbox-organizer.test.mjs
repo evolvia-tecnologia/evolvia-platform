@@ -55,4 +55,6 @@ test('503 de transporte vira orientação fail-closed', () => {
   assert.match(organizer, /status === 503/u);
   assert.match(organizer, /Homologação fiscal indisponível/u);
   assert.match(organizer, /transportAvailable/u);
+  // Após a prévia, sem transporte armado a UI não dispara preparação/emissão.
+  assert.match(organizer, /selected\.draftReady\) && page !== null && !page\.transportAvailable/u);
 });
