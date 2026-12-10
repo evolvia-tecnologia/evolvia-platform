@@ -104,14 +104,6 @@
   .formatList li { padding: var(--space-12); }
 }
 
-:global(#regras),
-:global(#conteudo),
-:global(#autoria),
-:global(#areas),
-:global(#formas),
-:global(#cegamento),
-:global(#cartas),
-:global(#lista),
-:global(#estacao) {
+.anchor {
   scroll-margin-top: calc(var(--event-header-height, var(--space-72)) + var(--event-navigation-controls-height, var(--space-56)) + var(--space-8));
 }

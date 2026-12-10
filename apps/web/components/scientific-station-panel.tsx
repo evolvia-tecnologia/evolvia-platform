@@ -52,7 +52,7 @@ export default function ScientificStationPanel({ eventId }: { eventId: string })
   }
 
   const url = station ? `${origin}${station.path}` : '';
-  return <section className={`${styles.card} ${styles.cardWide}`} id="estacao" aria-busy={!station && !error ? true : undefined}>
+  return <section className={`${styles.card} ${styles.cardWide} ${styles.anchor}`} id="estacao" aria-busy={!station && !error ? true : undefined}>
     <span className={styles.eyebrow}>ESTAÇÃO CIENTÍFICA</span>
     <h2>Anais e sessão e-poster</h2>
     <p>Os trabalhos aprovados entram nesta publicação quando você libera o resumo, o e-poster ou os dois. O mesmo link pode ser aberto no totem.</p>
