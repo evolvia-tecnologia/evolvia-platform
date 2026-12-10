@@ -34,7 +34,7 @@
  *
  * A URL canonica de homologacao esta registrada na issue #332:
  *     https://homologacao.evolviatecnologia.com
- * O alias legado dev.evolviatecnologia.com tem certificado invalido
+ * O alias legado desativado tinha certificado invalido
  * (NET::ERR_CERT_COMMON_NAME_INVALID) e deveria redirecionar 308 para a
  * canonica; enquanto nao redirecionar, nao serve para rodar a suite.
  */
