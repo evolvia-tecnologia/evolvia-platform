@@ -37,6 +37,7 @@ const modules = {
   './publication-rich-text-field': data('export default function Field(props){return {type:"textarea",props};}'),
   './event-communication-audience': data(audienceSource),
   './event-communication.module.css': css,
+  './eva-screen-support': data('export default function EvaScreenSupport(){return null;}'),
 };
 
 // Use the actual batch component, not an inert replacement of its controls.
@@ -52,7 +53,10 @@ modules['./event-communication-batches'] = data(
 
 const parentSource = compile('../components/event-communication.tsx').replace(
   /from ['"]([^'"]+)['"]/g,
-  (_, key) => `from ${JSON.stringify(modules[key])}`,
+  (_, key) => {
+    assert.ok(Object.hasOwn(modules, key), `Unknown communication import: ${key}`);
+    return `from ${JSON.stringify(modules[key])}`;
+  },
 );
 
 const { default: View } = await import(data(parentSource));
