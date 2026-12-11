@@ -4,6 +4,7 @@ import { ACOES, decidirModeracao } from '../src/platform-moderation-policy.ts';
 import {
   LIMITE_DA_CORRELACAO,
   LIMITE_DO_STATUS,
+  ModeracaoDesatualizadaError,
   ModeracaoNaoGravavelError,
   acaoNoBanco,
   aplicarPlano,
@@ -36,20 +37,28 @@ const entrada = (extra = {}) => ({
   ...extra,
 });
 
-/** Cliente transacional de mentira: registra a ORDEM das escritas. */
-function clienteFalso(falharEm = '') {
+/**
+ * Cliente transacional de mentira: registra a ORDEM das escritas.
+ *
+ * `contagens` existe para simular plano desatualizado: as escritas
+ * condicionais decidem por contagem de linhas afetadas, e contagem zero é o
+ * caso que importa — é por ele que uma moderação concorrente é recusada em vez
+ * de sobrescrever a outra.
+ */
+function clienteFalso(falharEm = '', contagens = {}) {
   const chamadas = [];
-  const registrar = (nome) => async (args) => {
+  const registrar = (nome, retorno = {}) => async (args) => {
     if (falharEm === nome) throw new Error(`falha injetada em ${nome}`);
     chamadas.push({ nome, args });
-    return {};
+    return retorno;
   };
+  const conta = (nome) => registrar(nome, { count: contagens[nome] ?? 1 });
   return {
     chamadas,
     tx: {
-      platformEventModeration: { upsert: registrar('moderacao') },
+      platformEventModeration: { create: registrar('moderacao'), updateMany: conta('moderacao') },
       platformEventModerationEvent: { create: registrar('trilha') },
-      event: { update: registrar('evento') },
+      event: { updateMany: conta('evento') },
     },
   };
 }
@@ -304,7 +313,7 @@ test('aplicarPlano escreve estado, depois status do evento, depois trilha', asyn
   await aplicarPlano(tx, plano);
   assert.deepEqual(chamadas.map((c) => c.nome), ['moderacao', 'evento', 'trilha'],
     'a trilha descreve o que as outras duas fizeram: escrevê-la antes registraria fato não ocorrido');
-  assert.equal(chamadas[0].args.where.eventId, 'evt-1');
+  assert.equal(chamadas[0].args.data.eventId, 'evt-1');
   assert.equal(chamadas[1].args.data.status, 'SUSPENDED');
   assert.equal(chamadas[2].args.data.correlationId, 'corr-1');
 });
@@ -323,24 +332,27 @@ test('a criação da linha nunca deixa a fotografia implícita', async () => {
   const plano = planejarGravacao(entrada({ veredito, statusDoEvento: 'DRAFT' }));
   const { tx, chamadas } = clienteFalso();
   await aplicarPlano(tx, plano);
-  const upsert = chamadas[0].args;
-  assert.equal(upsert.create.originalEventStatus, 'DRAFT',
+  const criacao = chamadas[0].args;
+  assert.equal(criacao.data.originalEventStatus, 'DRAFT',
     'sem linha anterior não há o que preservar, e a CHECK exige valor fora de ATIVO');
-  assert.equal(upsert.create.eventId, 'evt-1');
-  assert.equal(upsert.create.organizationId, 'org-1');
+  assert.equal(criacao.data.eventId, 'evt-1');
+  assert.equal(criacao.data.organizationId, 'org-1');
 });
 
-// Este caso existe por causa de uma medição contra PostgreSQL 16 real, e não por
-// simetria: o banco avalia as CHECK sobre a tupla do INSERT ANTES de arbitrar o
-// conflito do upsert. Logo, no caminho que PRESERVA a fotografia — remover vindo
-// de SUSPENSO, em que o payload de update a omite de propósito —, o ramo `create`
-// precisa carregá-la mesmo sabendo que o conflito vai acontecer. Sem ela o
-// PostgreSQL recusa com "fotografia_obrigatoria" e a remoção não grava.
+// HISTÓRICO, e o registro fica porque explica por que o caso mudou de forma.
 //
-// Nenhum teste com cliente falso enxerga isso, porque cliente falso não avalia
-// constraint. Eu havia classificado essa linha como mutante equivalente; era
-// engano meu, desfeito pela execução contra banco.
-test('o create carrega a fotografia mesmo quando o update a preserva por omissão', async () => {
+// Com `upsert`, PostgreSQL 16 real avaliava as CHECK sobre a tupla do INSERT
+// ANTES de arbitrar o conflito. No caminho que PRESERVA a fotografia — remover
+// vindo de SUSPENSO, em que o payload de update a omite de propósito — o ramo
+// `create` precisava carregá-la mesmo sabendo que o conflito aconteceria, ou a
+// remoção não gravava.
+//
+// A escrita condicional dissolveu o problema em vez de contorná-lo: linha que
+// já existe agora é SÓ `updateMany`, não há tupla de INSERT, e a CHECK do
+// INSERT não tem o que avaliar. O caso continua aqui afirmando as duas coisas
+// que seguem importando: a fotografia não é sobrescrita, e nenhuma criação é
+// tentada.
+test('ao preservar a fotografia, a linha existente é atualizada e nada é criado', async () => {
   const veredito = decidirModeracao(pedido({
     acao: 'remover', estadoAtual: 'SUSPENSO', statusOriginal: 'PUBLISHED',
     statusDoEvento: 'SUSPENDED', segundaAprovacaoPor: 'master-2',
@@ -352,10 +364,76 @@ test('o create carrega a fotografia mesmo quando o update a preserva por omissã
   }));
   const { tx, chamadas } = clienteFalso();
   await aplicarPlano(tx, plano);
-  const upsert = chamadas[0].args;
+  const escrita = chamadas[0].args;
 
-  assert.equal(Object.prototype.hasOwnProperty.call(upsert.update, 'originalEventStatus'), false,
-    'o update deixou de preservar: mandar a coluna aqui sobrescreveria a fotografia');
-  assert.equal(upsert.create.originalEventStatus, 'PUBLISHED',
-    'sem a fotografia no create, o INSERT do upsert viola a CHECK no PostgreSQL antes de detectar o conflito');
+  assert.equal(Object.prototype.hasOwnProperty.call(escrita.data, 'originalEventStatus'), false,
+    'mandar a coluna aqui sobrescreveria a fotografia que a restauração vai ler');
+  assert.equal(escrita.where.eventId, 'evt-1');
+  assert.equal(escrita.where.state, 'SUSPENSO',
+    'sem o estado no `where`, o plano velho se aplica sobre estado novo');
+});
+
+// --- concorrência: o plano só se aplica ao estado de que partiu -------------
+
+test('linha existente só é escrita se ainda estiver no estado de partida', async () => {
+  const veredito = decidirModeracao(pedido({ estadoAtual: 'SUSPENSO', acao: 'liberar', statusOriginal: 'PUBLISHED', statusDoEvento: 'SUSPENDED' }));
+  const plano = planejarGravacao(entrada({
+    acao: 'liberar', veredito, statusDoEvento: 'SUSPENDED',
+    linhaAtual: { state: 'SUSPENSO', originalEventStatus: 'PUBLISHED' },
+  }));
+  assert.equal(plano.gravar, true);
+  assert.equal(plano.linhaExistia, true);
+
+  const { tx, chamadas } = clienteFalso();
+  await aplicarPlano(tx, plano);
+
+  assert.deepEqual(chamadas.map((c) => c.nome), ['moderacao', 'evento', 'trilha']);
+  assert.deepEqual(chamadas[0].args.where, { eventId: 'evt-1', state: 'SUSPENSO' });
+  assert.deepEqual(chamadas[1].args.where, { id: 'evt-1', status: 'SUSPENDED' },
+    'o status do evento também é condicional: a trilha afirma `eventStatusBefore`');
+});
+
+test('plano desatualizado é recusado e a trilha não registra o que não houve', async () => {
+  // O caso da revisão: `liberar` e `remover` planejados do mesmo SUSPENSO. Se a
+  // remoção grava primeiro, a liberação atrasada encontra REMOVIDO, a contagem
+  // vem zero, e ela precisa FALHAR — antes, devolvia o evento ao ar e ainda
+  // registrava `fromState: SUSPENSO`, que já não era o estado da linha.
+  const veredito = decidirModeracao(pedido({ estadoAtual: 'SUSPENSO', acao: 'liberar', statusOriginal: 'PUBLISHED', statusDoEvento: 'SUSPENDED' }));
+  const plano = planejarGravacao(entrada({
+    acao: 'liberar', veredito, statusDoEvento: 'SUSPENDED',
+    linhaAtual: { state: 'SUSPENSO', originalEventStatus: 'PUBLISHED' },
+  }));
+
+  const { tx, chamadas } = clienteFalso('', { moderacao: 0 });
+  await assert.rejects(() => aplicarPlano(tx, plano), ModeracaoDesatualizadaError);
+
+  assert.deepEqual(chamadas.map((c) => c.nome), ['moderacao'],
+    'houve escrita depois da recusa: o estado do evento ou a trilha registraria um fato que não ocorreu');
+});
+
+test('status do evento mudado entre leitura e escrita também recusa', async () => {
+  const veredito = decidirModeracao(pedido());
+  const plano = planejarGravacao(entrada({ veredito }));
+
+  const { tx, chamadas } = clienteFalso('', { evento: 0 });
+  await assert.rejects(() => aplicarPlano(tx, plano), ModeracaoDesatualizadaError);
+
+  assert.deepEqual(chamadas.map((c) => c.nome), ['moderacao', 'evento'],
+    'a trilha foi escrita afirmando um `eventStatusBefore` que já não era verdade');
+});
+
+test('a recusa por desatualização nomeia o alvo e o estado esperado', async () => {
+  const veredito = decidirModeracao(pedido({ estadoAtual: 'SUSPENSO', acao: 'liberar', statusOriginal: 'PUBLISHED', statusDoEvento: 'SUSPENDED' }));
+  const plano = planejarGravacao(entrada({
+    acao: 'liberar', veredito, statusDoEvento: 'SUSPENDED',
+    linhaAtual: { state: 'SUSPENSO', originalEventStatus: 'PUBLISHED' },
+  }));
+  const { tx } = clienteFalso('', { moderacao: 0 });
+  await assert.rejects(() => aplicarPlano(tx, plano), (erro) => {
+    assert.equal(erro.name, 'ModeracaoDesatualizadaError');
+    assert.equal(erro.eventId, 'evt-1');
+    assert.equal(erro.estadoEsperado, 'SUSPENSO');
+    assert.equal(erro.alvo, 'moderacao');
+    return true;
+  });
 });

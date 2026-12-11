@@ -61,9 +61,14 @@ function clienteFalso() {
   return {
     chamadas,
     tx: {
-      platformEventModeration: { upsert: registrar('moderacao') },
+      platformEventModeration: {
+        create: registrar('moderacao'),
+        updateMany: async (args) => { chamadas.push({ nome: 'moderacao', args }); return { count: 1 }; },
+      },
       platformEventModerationEvent: { create: registrar('trilha') },
-      event: { update: registrar('evento') },
+      event: {
+        updateMany: async (args) => { chamadas.push({ nome: 'evento', args }); return { count: 1 }; },
+      },
     },
   };
 }
@@ -176,7 +181,7 @@ test('em evento terminal, aplicarPlano faz DUAS escritas e não toca Event', asy
     chamadas.map((c) => c.nome), ['moderacao', 'trilha'],
     'houve update em Event: o evento deixaria de constar como cancelado durante a moderação',
   );
-  assert.equal(chamadas[0].args.create.originalEventStatus, 'CANCELLED');
+  assert.equal(chamadas[0].args.data.originalEventStatus, 'CANCELLED');
 });
 
 test('CONTROLE POSITIVO: evento PUBLISHED continua indo para SUSPENDED', async () => {

@@ -182,6 +182,16 @@ export interface Plano {
   readonly statusPreservadoPorSerTerminal: boolean;
   /** Linha que a moderação terá depois da escrita, para conferência. */
   readonly linhaResultante: LinhaDeModeracao | null;
+  /**
+   * Havia linha de moderação quando o plano foi montado.
+   *
+   * A escrita precisa saber disso para ser condicional: linha existente é
+   * atualizada SÓ se ainda estiver no estado de partida, e primeira moderação
+   * é `create`, cuja unicidade de `eventId` recusa a segunda escrita
+   * concorrente. `upsert` não distingue os dois casos e, por isso, aplicava
+   * plano velho sobre estado novo.
+   */
+  readonly linhaExistia: boolean;
 }
 
 const texto = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
@@ -195,6 +205,7 @@ const naoGravar = (motivo: MotivoDeRecusaDaGravacao, eventId = ''): Plano => ({
   statusDoEventoNovo: null,
   statusPreservadoPorSerTerminal: false,
   linhaResultante: null,
+  linhaExistia: false,
 });
 
 /**
@@ -315,19 +326,29 @@ export function planejarGravacao(entrada: EntradaDaGravacao): Plano {
     statusDoEventoNovo,
     statusPreservadoPorSerTerminal,
     linhaResultante: { state: estadoNovo, previousState, originalEventStatus: fotografiaResultante },
+    linhaExistia: entrada.linhaAtual !== null && entrada.linhaAtual !== undefined,
   };
 }
 
-/** Mínimo que a transação precisa expor. Mantém o módulo testável sem banco. */
+/**
+ * Mínimo que a transação precisa expor. Mantém o módulo testável sem banco.
+ *
+ * `updateMany` e não `update` porque a condição de concorrência não é só a
+ * chave: é a chave MAIS o estado de partida. `update` exige filtro único e
+ * lançaria "registro não encontrado" sem distinguir evento inexistente de
+ * estado mudado; `updateMany` devolve a contagem, e contagem zero é a resposta
+ * exata que a escrita condicional precisa.
+ */
 export interface ClienteTransacional {
   platformEventModeration: {
-    upsert(args: unknown): Promise<unknown>;
+    create(args: unknown): Promise<unknown>;
+    updateMany(args: unknown): Promise<{ count: number }>;
   };
   platformEventModerationEvent: {
     create(args: unknown): Promise<unknown>;
   };
   event: {
-    update(args: unknown): Promise<unknown>;
+    updateMany(args: unknown): Promise<{ count: number }>;
   };
 }
 
@@ -340,6 +361,27 @@ export class ModeracaoNaoGravavelError extends Error {
     super(`Gravação de moderação recusada: ${motivo}`);
     this.name = 'ModeracaoNaoGravavelError';
     this.motivo = motivo;
+  }
+}
+
+/**
+ * O estado mudou entre a leitura que embasou o plano e a escrita.
+ *
+ * Não é falha de infraestrutura nem erro do operador: é duas moderações
+ * disputando o mesmo evento. Quem chama deve reler e decidir de novo — nunca
+ * repetir a escrita, porque o plano antigo descreve um mundo que já não existe.
+ */
+export class ModeracaoDesatualizadaError extends Error {
+  readonly eventId: string;
+  readonly estadoEsperado: string;
+  readonly alvo: 'moderacao' | 'evento';
+
+  constructor(eventId: string, estadoEsperado: string, alvo: 'moderacao' | 'evento') {
+    super(`Moderação desatualizada em ${eventId}: esperava ${alvo === 'evento' ? 'Event.status' : 'estado'} ${estadoEsperado}`);
+    this.name = 'ModeracaoDesatualizadaError';
+    this.eventId = eventId;
+    this.estadoEsperado = estadoEsperado;
+    this.alvo = alvo;
   }
 }
 
@@ -359,24 +401,45 @@ export async function aplicarPlano(tx: ClienteTransacional, plano: Plano): Promi
     throw new ModeracaoNaoGravavelError(plano.motivo ?? 'veredito_nao_permitido');
   }
 
-  await tx.platformEventModeration.upsert({
-    where: { eventId: plano.eventId },
-    create: {
-      eventId: plano.eventId,
-      organizationId: plano.trilha.organizationId,
-      ...plano.moderacao,
-      // Na criação a fotografia não pode ficar implícita: sem linha anterior
-      // não há o que preservar, e a CHECK exige valor fora de ATIVO.
-      originalEventStatus: plano.linhaResultante?.originalEventStatus ?? null,
-    },
-    update: { ...plano.moderacao },
-  });
+  if (plano.linhaExistia) {
+    // Escrita condicional: o plano só se aplica ao estado de que partiu. Sem
+    // esta condição, duas moderações concorrentes planejadas do mesmo estado
+    // gravavam uma sobre a outra — a segunda devolvia ao ar um evento já
+    // removido e a trilha registrava um `fromState` que não era o da linha.
+    const { count } = await tx.platformEventModeration.updateMany({
+      where: { eventId: plano.eventId, state: plano.trilha.fromState },
+      data: { ...plano.moderacao },
+    });
+    if (count !== 1) {
+      throw new ModeracaoDesatualizadaError(plano.eventId, plano.trilha.fromState, 'moderacao');
+    }
+  } else {
+    // Primeira moderação. `create` e não `upsert` de propósito: `eventId` é
+    // único, então a segunda criação concorrente é recusada pelo banco e a
+    // transação desfaz tudo. Fechar aqui é mais seguro que resolver conflito.
+    await tx.platformEventModeration.create({
+      data: {
+        eventId: plano.eventId,
+        organizationId: plano.trilha.organizationId,
+        ...plano.moderacao,
+        // Na criação a fotografia não pode ficar implícita: sem linha anterior
+        // não há o que preservar, e a CHECK exige valor fora de ATIVO.
+        originalEventStatus: plano.linhaResultante?.originalEventStatus ?? null,
+      },
+    });
+  }
 
   if (plano.statusDoEventoNovo !== null) {
-    await tx.event.update({
-      where: { id: plano.eventId },
+    // Também condicional: a trilha afirma `eventStatusBefore`, e sobrescrever
+    // um `status` que mudou depois da leitura transformaria essa afirmação em
+    // mentira no único registro que a disputa vai consultar depois.
+    const { count } = await tx.event.updateMany({
+      where: { id: plano.eventId, status: plano.trilha.eventStatusBefore },
       data: { status: plano.statusDoEventoNovo },
     });
+    if (count !== 1) {
+      throw new ModeracaoDesatualizadaError(plano.eventId, plano.trilha.eventStatusBefore, 'evento');
+    }
   }
 
   await tx.platformEventModerationEvent.create({ data: { ...plano.trilha } });
