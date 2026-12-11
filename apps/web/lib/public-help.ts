@@ -79,16 +79,19 @@ export const PUBLIC_HELP_ARTICLES: readonly PublicHelpArticle[] = [
   {
     slug: 'acessibilidade',
     title: 'Acessibilidade',
-    description: 'O site público é navegável por teclado, com foco visível e texto que se ajusta à tela.',
+    description: 'Compromissos, limitações conhecidas e canal de feedback de acessibilidade da Evolvia, sem declaração de conformidade homologada.',
     paragraphs: [
+      'Esta página descreve compromissos atuais, limitações conhecidas e o canal público já existente para feedback. Ela não declara conformidade WCAG 2.2 AA, não apresenta selo e não substitui homologação ainda em curso.',
       'No início de cada página há um link para pular ao conteúdo. Os botões e links principais têm área de toque confortável. O movimento decorativo respeita a preferência de reduzir animação.',
       'O botão Acessibilidade guarda neste navegador o tamanho do texto, o espaçamento, o contraste, o cursor, a barra de leitura e o modo de leitura. A voz fica no dispositivo. O painel não descreve imagem, não resume a página e não envia texto para outro serviço.',
       'Cada evento pode publicar um resumo de acessibilidade escrito pelo organizador. Se esse resumo não existir, a página diz isso em vez de inventar rampa, intérprete ou recurso.',
     ],
     points: [
+      'Não há declaração de conformidade WCAG 2.2 AA, selo ou certificação nesta página.',
       'A busca de eventos funciona sem mouse: os filtros são campos de um formulário.',
       'A sugestão de região só roda quando a pessoa pede e não envia a coordenada.',
       'Contraste alto do sistema operacional continua legível nos cartões e botões.',
+      'O feedback de acessibilidade usa os canais públicos já publicados pela Evolvia.',
     ],
   },
   {
