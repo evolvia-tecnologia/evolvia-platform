@@ -1,4 +1,117 @@
-# Estado dos Gates — 27/10/2026
+## MEGA-FINAL-09 — reconciliação de G6.8 em 9 de dezembro
+
+Implementação **96,9%**; conclusão comprovada **73,0%**; **89/93** unidades integradas; **0/11 Gates encerrados**.
+
+A [#764](https://github.com/evolvia-tecnologia/evolvia-platform/pull/764) publicou o cadastro de consentimento e o despacho controlado de autores em `5700e77e2669206384d56f62cd7c835a15121510`. O [CI do candidato](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/48309621406) aprovou 349 testes PostgreSQL. O [deploy auditado](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/48311869550/job/148336770483) comprovou prontidão da API e do PostgreSQL e HTTPS. A [#770](https://github.com/evolvia-tecnologia/evolvia-platform/pull/770) integrou a ligação dos filtros científicos ao comando de preparação e o acesso ao consentimento em `71f68312a08f8299349917f78532c975de26793c`. [CI do candidato](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/48324868124) e [publicação pós-merge](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/48326883790) aprovados; o [job de publicação](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/48326883790/job/148391367297) comprovou readiness API/PostgreSQL e HTTPS 200. Resta o ensaio com caixa autorizada; os marcos integrais do critério e a pontuação permanecem inalterados.
+
+## MEGA-FINAL-08 — evidências financeiras de 4 de dezembro
+
+Na `develop` em `7073bcd267cebf8d6bc06873101db84dc8eaf666`, a #747 (Pix/JMAP), a #613 (orquestração fiscal) e a #762 (valor por inscrição em pedidos agrupados) estão integradas. A homologação de `b319c587` foi registrada no [run 47197019069](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/47197019069), com os mesmos digests de build da API e Web de `c57aa1e0`. A [validação financeira](https://github.com/evolvia-tecnologia/evolvia-platform/issues/571#issuecomment-7383209062) registrou 82 testes locais, incluindo PostgreSQL e transportes simulados.
+
+A #766 em `0895543a` passou no [CI](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/47310310908) com G08.5, CSV e BI v1. Este candidato aguarda revisão independente e integração. O teste verificou dez inscrições, R$ 1.500 de tabela, R$ 600 de descontos, R$ 900 nominais e recebidos, 80% de presença, sete emissões e seis impressões confirmadas. Painel/PDF na versão integrada seguem para o ensaio em homologação.
+
+G2.11, G2.13 e G2.14 conservam a pontuação da matriz. Faltam estorno Pix integral e parcial conciliados com extrato Sandbox, recebimento em caixa JMAP autorizada e prova fiscal em ambiente autorizado. A emissão fiscal real permanece desabilitada.
+
+
+## Homologação de 2 de dezembro e reconciliação de G6.8
+
+Escopo: reconciliação pontual de G6.7/G6.8 e publicação de 02/12, não auditoria integral do SHA publicado. Demais critérios herdados do snapshot histórico 99a041a1; indicadores recalculados sobre 93 critérios e 11 Gates. Entregas posteriores exigem reconciliação própria.
+
+Implementação **96,9%**; conclusão comprovada **73,0%**; **89/93** unidades integradas; **0/11 Gates encerrados**.
+
+A #754 publicou a comunicação em lote para inscrições confirmadas. G6.8 permanece parcial: o envio em lote a autores científicos é bloqueado até existir base legal e consentimento específicos; I/T/D/F integrais não são creditados. A jornada com destinatário autorizado aguarda aceite. O gateway publicou `469c0fecf4353a370fd73c58770e792eee2fc3fa` e confirmou HTTPS 200 e readiness da API e do PostgreSQL. [Publicação de G6.8](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/46268837171/job/141367575904) · [Publicação mais recente](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/46803100550/job/143197827613).
+
+| Gate | Nome | Implementação | Conclusão | Marcos |
+| --- | --- | --- | --- | --- |
+| 6 | Avaliação científica | 87,5% | 65,6% | 21/32 |
+
+## Homologação — verificação de 26/11/2026
+
+O último deploy bem-sucedido da `develop` publicou `ab02d8d859f29061ff45ec0ebfc27f17aa0ffe3a` em 24/11 às 02h54 UTC. O job confirmou HTTPS 200, disponibilidade da API e do PostgreSQL e ocultação da versão do Nginx. [Log de publicação](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/45313903366/job/138180865264).
+
+Em 26/11, a API pública respondeu com status `ready`, banco `ok` e versão `0.2.0-alpha.3`. A identificação do SHA pelo serviço em execução, a configuração efetiva de WebAuthn e o aceite autenticado por perfil seguem pendentes. A regressão pública em navegador percorreu início, catálogo e página do evento corporativo fictício. O roteiro para confirmar as imagens ativas e as variáveis no host está na [#571](https://github.com/evolvia-tecnologia/evolvia-platform/issues/571#issuecomment-7200660810). Os indicadores por critério permanecem no último fechamento EVO-018. Os registros datados abaixo preservam o histórico.
+
+
+## Reconciliação de #719 e #743 — 27/11/2026
+
+Implementação **96,9%**; conclusão comprovada **73,0%**; **89/93** unidades integradas; **0/11 Gates encerrados**.
+
+Na tentativa 2 da execução 45259500761, o publicador registrou `99a041a128ac6d8d3cd35c908d5e6e5bf01b1204`, contendo G5.8 e G7.4. A API e o PostgreSQL responderam prontos e o redirecionamento HTTP retornou 308. A matriz incorpora a publicação desses dois critérios uma única vez. O recebimento autorizado do aviso e o aceite da jornada autenticada das cartas continuam pendentes. O registro de 24/11 para `ab02d8d8` permanece como evidência de publicação posterior. A identificação das imagens em execução depende da coleta no host. [Publicação](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/45259500761/job/138127736334)
+
+| Gate | Nome | Implementação | Conclusão | Pontos |
+|---|---|---:|---:|---:|
+| 5 | Submissão pelo autor | 100,0% | 75,0% | 24/32 |
+| 7 | Decisão científica | 100,0% | 75,0% | 18/24 |
+
+## Reconciliação G5.8 I/T — 23/11/2026 (PR #708 integrada)
+
+Implementação **96,9%**; conclusão comprovada **72,3%**; **89/93** unidades integradas; **0/11 Gates encerrados**.
+
+Fonte canônica da matriz: `393ab9930d205dcb592cbf283b55c3fd1d2d86e3`. G5.8 I/T comprovados pela #610 e #708, CI #45105953160 COMPLETED/SUCCESS (qualidade, PostgreSQL e ARM64). **D/F continuam falsos**: não há evidência de envio externo autorizado, SHA implantado ou aceite humano. A PR #702 foi fechada sem merge como superada. G2.11, G2.13, G2.14 e G6.8 permanecem pendentes de implementação completa. O gate público Nginx #108 continua externo. Não inferir prontidão de produção. Registros históricos abaixo permanecem como histórico.
+
+| 5 | Submissão pelo autor | 100,0% | 71,9% | 23/32 |
+
+## Reconciliação pós-merge #518 — 22/11/2026 (G7.4 somente I/T)
+
+Implementação **95,8%**; conclusão comprovada **71,7%**; **88/93** unidades integradas; **0/11 Gates encerrados**.
+
+Fonte canônica da matriz: `865bf03f2315642612c1e251559701bca87a993e`. A PR #518 foi integrada em `develop@e46268121378b77343231366922fd6a6b723830d`; os testes PostgreSQL e CI foram comprovados. G7.4: I=true, T=true, D=false, F=false. A publicação teve gate público reprovado pelo cabeçalho Nginx (#108); faltam correção autorizada, correlação do SHA servido, jornada autenticada e aceite humano. Os registros históricos abaixo são preservados.
+
+| 7 | Decisão científica | 100,0% | 70,8% | 17/24 |
+
+
+# Estado dos Gates
+
+## Conferência de 21/11/2026
+
+No `develop` publicado em `8f6409b0`, a matriz registra 87 critérios com integração, testes e publicação e um critério com aceite funcional. A média dos 11 Gates continua em 94,3% de implementação e 71,0% de conclusão I/T/D/F. As linhas G2.11, G2.13, G2.14, G5.8, G6.8 e G7.4 agora identificam as entregas parciais e os responsáveis pela próxima prova. A atualização de G1.6 inclui o ensaio público em três perfis. [Evidência da publicação](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/44855700901/job/136701219650).
+
+## Reconferência dos indicadores — 20/11/2026, após integrar #680
+
+**Implementação 94,3%**; **conclusão comprovada 71,0%**; **87/93** critérios integrados; **0/11 Gates encerrados**. Reconferidos conforme EVO-018 com 11 Gates de peso igual, sem recalcular por quantidade de PRs. Os dois critérios acrescidos desde a matriz de 27/10 são **G2.10** (compra múltipla, #471) e **G10.10** (permissões granulares do operador, #642), com evidências I/T/D já documentadas nesta PR.
+
+Em 20/11 às 23h40 BRT, a homologação publicou `8f6409b0`. A raiz HTTPS respondeu 200 e a API confirmou prontidão com PostgreSQL. O cabeçalho Server ainda revelou a versão do Nginx. A correção depende do administrador do host na #108. O aceite autenticado por perfil continua pendente. [Log da publicação e da verificação pública](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/44855700901/job/136701219650).
+
+**Novo HEAD verificado:** `develop@8f6409b02178b795359ba96ad1e46f03514e3550` (após squash da [#680](https://github.com/evolvia-tecnologia/evolvia-platform/pull/680), em 20/11 São Paulo). A #680 melhora justificativas e a segurança da interface dos reembolsos, porém declara expressamente **“Não conclui G2.11”**. A [#694](https://github.com/evolvia-tecnologia/evolvia-platform/pull/694), também integrada, dispõe de simulação de estorno com `simulated:true` e `moneyReturned:false`; falta processamento/compensação financeira externa com prova sandbox, conforme contrato [#679](https://github.com/evolvia-tecnologia/evolvia-platform/issues/679). Portanto, **G2.11 permanece sem novo marco I/T/D/F**. As demais integrações #675 (Área Master), #678 (status de eventos), #693 (preparação financeira), #696 (correção de dependência) e #689 (infraestrutura) não acrescentam critérios novos do baseline de 93; aprimoram funcionalidades já contabilizadas ou fora do escopo da matriz.
+
+Os seis critérios sem I/T/D/F continuam: G2.11, G2.13, G2.14, G5.8, G6.8 e G7.4. G2.13 exige entrega verificável, G2.14 emissão fiscal (rascunho não basta), e G5.8/G6.8/G7.4 dependem de fluxo completo/aceite da comunicação científica. O índice não é “prontidão de produção”; homologação, acesso real e Gate público Nginx #108 permanecem independentes. **Nenhuma fonte verificável da EVO-018 nesta conferência sustenta percentual acima de 95%.** Preservar esse valor apenas como hipótese de outra métrica, não como avanço comprovado.
+
+**Estado do registro:** esta reconciliação está na PR documental #677, ainda pendente de integração em `develop`. A fonte-base das evidências para os dois novos critérios é o SHA `865bf03f2315642612c1e251559701bca87a993e`; o SHA novo acima identifica a leitura de continuidade, não atesta que todas as 93 jornadas foram homologadas nesse commit.
+
+## Evidência conferida em 20/11
+
+A publicação de `6ca50702` registrou API e PostgreSQL prontos e HTTPS 200 às 22h25 de 19/11 em São Paulo. A versão exposta do Nginx manteve a #108 aberta. Esse deploy não acrescenta aceite funcional aos critérios. [Job de publicação](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/44651288686/job/136012440839).
+
+
+## Publicação da Área Master em 19/11
+
+O gateway registrou `b642c2660460f00c4c5af070bebae518f187146b`, com #675 integrada. Às 15h09 de São Paulo o domínio respondeu HTTPS 200, a API e o PostgreSQL estavam prontos e HTTP redirecionou com 308. O gate público reprovou pela versão do Nginx no cabeçalho Server. O acesso autenticado do proprietário continua pendente da #690 e da validação WebAuthn. Os marcos e percentuais da matriz permanecem os da reconciliação abaixo. [Job de publicação](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/44581399025/job/135771644292).
+
+
+## Reconciliação de 19/11/2026
+
+Implementação **94,3%**; conclusão comprovada **71,0%**; **87/93** unidades integradas; **0/11 Gates encerrados**.
+
+Base integrada `865bf03f2315642612c1e251559701bca87a993e`. G2.10 e G10.10 têm integração, CI e publicação demonstrados. O aceite autenticado segue pendente. Ambos os jobs registraram a prontidão da API e do banco e depois reprovaram o cabeçalho Server. [Compra múltipla](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/42683330025/job/129390430705) · [Permissões de operador](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/42715129263/job/129500945850).
+
+| Gate | Nome | Implementação | Conclusão | Marcos |
+| --- | --- | --- | --- | --- |
+| 1 | Divulgação do evento | 100,0% | 78,1% | 25/32 |
+| 2 | Inscrição | 78,6% | 58,9% | 33/56 |
+| 3 | Área reservada do inscrito | 100,0% | 75,0% | 24/32 |
+| 4 | Configuração científica | 100,0% | 75,0% | 24/32 |
+| 5 | Submissão pelo autor | 87,5% | 65,6% | 21/32 |
+| 6 | Avaliação científica | 87,5% | 65,6% | 21/32 |
+| 7 | Decisão científica | 83,3% | 62,5% | 15/24 |
+| 8 | Arquivo final, pôster e ePoster | 100,0% | 75,0% | 18/24 |
+| 9 | Programação científica | 100,0% | 75,0% | 24/32 |
+| 10 | Operação do evento | 100,0% | 75,0% | 39/52 |
+| 11 | Pós-evento | 100,0% | 75,0% | 18/24 |
+
+
+## Evidência de publicação em 17/11/2026
+
+O [job de publicação](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/44146606412/job/134271238197) registrou implantação de `c4512c2d`, prontidão e HTTPS 200. O gate público reprovou por exposição da versão do proxy. O redirecionamento HTTP 308 para o domínio canônico passou. A matriz conserva o histórico do cálculo abaixo. O campo `lastConfirmedDeployment` registra a implantação anunciada pelo gateway. A identificação independente do SHA servido e o aceite funcional seguem pendentes.
 
 ## Reconciliação vigente — 27/10/2026, 10h11 (São Paulo)
 
@@ -326,7 +439,7 @@ Cada critério recebe I/T/D/F binários (25% cada). Percentual do Gate = marcos/
 | G1.3 — Identidade visual, mídias e editor de divulgação | Integrado | ✓ | ✓ | ✓ | — | #375/#398; apps/web/components/publication-editor.tsx; #584 publication-media-editor aguarda onChanged após POST/DELETE. Próximo: Upload e reflow autenticados no SHA implantado |
 | G1.4 — Checklist e transição de publicação | Integrado | ✓ | ✓ | ✓ | — | apps/api/src/event-publication/event-publication.service.ts; scripts/ci-smoke-v02.mjs Próximo: Publicar e despublicar fixture autorizada no ambiente |
 | G1.5 — Prévia privada sem publicar | Integrado | ✓ | ✓ | ✓ | — | apps/api/src/event-publication/event-publication-preview.service.ts; testes de preview Próximo: Validar ACL e prévia em homologação |
-| G1.6 — Página pública, URL, localização e ações por perfil | Integrado | ✓ | ✓ | ✓ | — | #388/#402; PR #405 comentário 04/10 18:31 UTC; ensaio público da feira; #584 alinha CTA/ingresso: ENTERTAINMENT ou (OTHER/null + Festival/Show); NON_TICKET_PROFILES nunca ingresso. Próximo: Ensaio público das ações por perfil no SHA implantado; F pendente |
+| G1.6 — Página pública, URL, localização e ações por perfil | Integrado | ✓ | ✓ | ✓ | — | #388/#402; PR #405 comentário 04/10 18:31 UTC; ensaio público da feira; #584 alinha CTA/ingresso: ENTERTAINMENT ou (OTHER/null + Festival/Show); NON_TICKET_PROFILES nunca ingresso. Em 21/11 o catálogo filtrado levou a páginas HTTPS 200 de corporativo, feira e científico, com local e links de participação. As consultas de entretenimento, social e outro perfil não forneceram amostra de evento para o mesmo ensaio. Próximo: Work deve completar as ações por perfil e o aceite funcional em homologação. |
 | G1.7 — Vitrine e catálogo de publicados | Integrado | ✓ | ✓ | ✓ | ✓ | #403; PR #405 comentário 04/10 18:31 UTC; catálogo recarregado com dois eventos; #481/#495 correções de hidratação; #584 HTML inicial idêntico CURRENT/PAST/ALL, currentSearch no servidor sem useSearchParams/Suspense; prova /eventos × 1366/768/390/320. F histórico, sem novo aceite Próximo: Prova de listagem no SHA implantado; sem novo F |
 | G1.8 — Ajuda, documentos e preferências de acessibilidade | Integrado | ✓ | ✓ | ✓ | — | #399/#403; runtime, espaçamento e árvore acessível CI; #461 tipos na EVA; #578 prova pública SC 1.4.12 integrada; #584 hidratação sem React 418 em PAST 320. #494/#498 ainda não integrados Próximo: WCAG humana completa e leitor de tela ainda pendentes |
 
@@ -344,10 +457,10 @@ Cada critério recebe I/T/D/F binários (25% cada). Percentual do Gate = marcos/
 | G2.8 — Participante/pagador/tomador e comprovante de pagamento | Integrado | ✓ | ✓ | ✓ | — | #358/#360/#361/#363 Próximo: Fluxo financeiro em sandbox; não equivale a NFS-e |
 | G2.9 — Fila de espera por lote | Integrado | ✓ | ✓ | ✓ | — | #468 integrado em e8aac41; UI/API/migration da fila; PostgreSQL concorrência no CI 37607144430; fonte atual CI/deploy 37837951585 Próximo: Ensaiar no SHA implantado: FIFO, última vaga, expiração, isolamento e aceite; sem aviso por e-mail. Reserva histórica limita reentrada. |
 | G2.10 — Compra com várias entradas e ficha por comprador | Pendente | — | — | — | — | operacao-do-evento.md, fatia 10 Próximo: Implementar sem duplicar identidade |
-| G2.11 — Regra de reembolso visível e fluxo correspondente | Pendente | — | — | — | — | operacao-do-evento.md, fatia 14 Próximo: Implementar política e compensação explícita |
+| G2.11 — Regra de reembolso visível e fluxo correspondente | Entrega parcial publicada | — | — | — | — | A #747 foi integrada em 913483d2 com processamento Pix restrito ao Sandbox e verificador de conciliação. A suíte PostgreSQL confirmou estorno integral/parcial, replay e recuperação com transporte local. Próximo: Executar no Asaas Sandbox autorizado e conferir operações integral/parcial, replay e extrato do provedor. |
 | G2.12 — Troca de categoria de inscrição paga | Integrado | ✓ | ✓ | ✓ | — | #58986d66596; CI1762 e publicação da289784/job121056008408. Próximo: ensaio autenticado; diferenças de preço bloqueadas |
-| G2.13 — E-mail transacional entregue com confirmação/credencial | Pendente | — | — | — | — | #376; envio real ainda sem evidência conclusiva Próximo: Provar entrega, repetição/falha e privacidade |
-| G2.14 — Emissão fiscal NFS-e | Pendente | — | — | — | — | BACKLOG.md; responsável/comprovante não emite nota Próximo: Adaptador e homologação fiscal próprios |
+| G2.13 — E-mail transacional entregue com confirmação/credencial | Entrega parcial publicada | — | — | — | — | A #747 foi integrada em 913483d2 com o verificador JMAP na imagem da API. O teste PostgreSQL comprovou correlação da inscrição e persistência idempotente com transporte simulado. Próximo: Ler a mensagem na caixa de teste autorizada e correlacionar com a inscrição. |
+| G2.14 — Emissão fiscal NFS-e | Orquestração interna publicada | — | — | — | — | A #613 foi integrada em ec8d7fb4. Testes HTTP/PostgreSQL comprovaram prévia idempotente, escopo, autorização e reconciliação interna. Emissão fiscal real desabilitada. Próximo: Confirmar emissor, provedor e município de homologação autorizados e obter prova fiscal externa nesse ambiente. |
 
 ## Gate 3 — Área reservada do inscrito
 
@@ -386,7 +499,7 @@ Cada critério recebe I/T/D/F binários (25% cada). Percentual do Gate = marcos/
 | G5.5 — Coautores, ordem, instituições e apresentador | Integrado | ✓ | ✓ | ✓ | — | #411/#445/#457; scientific-author.service.ts e scientific-author-panel.tsx Próximo: Ensaiar ordem, instituições, até dez coautores e apresentadores |
 | G5.6 — Upload de PDF na submissão | Integrado | ✓ | ✓ | ✓ | — | #497 integrado em 041f83b4 (HEAD 2d139026); CI pós-merge 38001809029: qualidade/PostgreSQL/ARM64 verdes. Publicação job 114064573887, Commit 041f83b4 em 09/10 23:10:11UTC e readiness API/PostgreSQL às 23:10:13 UTC; gate público falha Nginx/alias. PDF privado por versão, contexto assíncrono/anexo e compensação cobertos. Sem aceite autenticado. Próximo: Ensaiar envio/download PDF privado com duas contas/eventos; não inferir F de mocks ou deploy. |
 | G5.7 — Rascunho, correção e nova versão pelo autor | Integrado | ✓ | ✓ | ✓ | — | #567 integrado em fb8f991e5775de5e7810414f4484f4331cc28cbf; HEAD c45f4a7a3b902b5bb31754682b62a9aa9ff3a062; CI #1678/run39418005077 aprovado em qualidade, API/Web, PostgreSQL/fluxo funcional, migration idempotente, hidratação/acessibilidade runtime e ARM64 API/Web. Rascunhos persistentes, retomada/exclusão escopada, snapshots de autoria e trilha de versões; retry P2034 limitado na exclusão. Publicação do merge e aceite autenticado ainda sem comprovação. Deploy herdado comprovado no descendente c92853d6bcb463b1bbb24d3c40b933c53752ff34: run39705487242/job119587988438, Commit 22/10/2026 01:39:07 UTC, readiness API/PostgreSQL/HTTPS200 01:39:09 UTC. Compare GitHub ahead4/behind0 desde fb8f991e. Gate público falhou por Nginx/alias; F pendente. Próximo: Ensaiar salvar, retomar, excluir, submeter e corrigir com duas contas/eventos em desktop/mobile e teclado/leitor; aceite pendente. |
-| G5.8 — Aviso ao autor após submissão/correção | Pendente | — | — | — | — | #406 explicitamente exclui envio de e-mail Próximo: Provar entrega e idempotência |
+| G5.8 — Aviso ao autor após submissão/correção | Avisos em PR | — | — | — | — | A #610 em 6ba3ed58 implementa candidato para avisos ao autor com opt-in. O GitHub mantém a PR aberta. Próximo: Gemini deve revisar o delta atual e comprovar entrega autorizada, isolamento por evento e idempotência. |
 
 ## Gate 6 — Avaliação científica
 
@@ -398,8 +511,8 @@ Cada critério recebe I/T/D/F binários (25% cada). Percentual do Gate = marcos/
 | G6.4 — Acompanhamento administrativo de atribuições | Integrado | ✓ | ✓ | ✓ | — | scientific-reviews GET management; scientific-reviews.tsx Próximo: Status sem agir em nome do avaliador |
 | G6.5 — Área e identidade segura do avaliador | Integrado | ✓ | ✓ | ✓ | — | #411; scientific-reviewer.service.ts Próximo: Ensaiar token próprio, revogação, expiração e isolamento de atribuição |
 | G6.6 — Notas, conflito declarado, parecer e envio pelo avaliador | Integrado | ✓ | ✓ | ✓ | — | #411; scientific-reviewer.service.ts Próximo: Ensaiar notas, conflito, parecer e versão atribuída em homologação |
-| G6.7 — Retomar/reabrir parecer e rubrica versionada | Pendente | — | — | — | — | operação fatia 11 Próximo: Não zerar banca e auditar revisões |
-| G6.8 — Avisos, distribuição assistida e operação em lote | Pendente | — | — | — | — | operação fatia 11/benchmark Próximo: Comunicação real e ações auditáveis |
+| G6.7 — Retomar/reabrir parecer e rubrica versionada | Integrado, testado e publicado | ✓ | ✓ | ✓ | — | #517; CI 38114993838; publicação 38115506278/job 114401032327. Gate público Nginx/alias falhou posteriormente; aceite autenticado pendente. Próximo: ensaiar comissão e dois avaliadores de organizações/eventos distintos, acessibilidade e retomada de trabalho decidido. |
+| G6.8 — Avisos, distribuição assistida e operação em lote | Entrega parcial publicada | — | — | — | — | #551 e #754 integradas. #764 publicada em 5700e77e, com consentimento e despacho controlado na API. #770 integrou e publicou a preparação de lotes de autores pelo painel em 71f68312 (run 48326883790). Resta a prova de recebimento autorizado. |
 
 ## Gate 7 — Decisão científica
 
@@ -408,7 +521,7 @@ Cada critério recebe I/T/D/F binários (25% cada). Percentual do Gate = marcos/
 | G7.1 — Consolidação e quórum operacional | Integrado | ✓ | ✓ | ✓ | — | #421/#457; scientific-reviewer.service.ts; scientific-decision-quorum.test.mjs Próximo: Ensaiar quórum da versão atual; pareceres antigos não autorizam nova versão |
 | G7.2 — Aceite, recusa e aceite com alteração | Integrado | ✓ | ✓ | ✓ | — | #411/#421; scientific-reviewer.service.ts Próximo: Ensaiar aceite, recusa e aceite com alteração com atores distintos |
 | G7.3 — Resolução de divergência e intervenção do coordenador | Integrado | ✓ | ✓ | ✓ | — | #421; scientific-reviewer.service.ts; chair/identidade da comissão Próximo: Ensaiar coordenador autorizado e negativas da comissão |
-| G7.4 — Carta de aceite e comunicação ao autor | Parcial | — | — | — | — | Cartas configuráveis de aceite/recusa com editor, tags e consulta pelo próprio autor; envio e entrega de comunicação não comprovados. Próximo: Documento e entrega real |
+| G7.4 — Carta de aceite e comunicação ao autor | Entrega parcial e PR aberta | — | — | — | — | Cartas configuráveis e consulta pelo autor constam da matriz. A #518 em 657191fc propõe registrar entrega na área do autor. Próximo: Gemini deve verificar decisão, destinatário, entrega e leitura da carta pelo autor em homologação. |
 | G7.5 — Correção pós-parecer e nova decisão | Integrado | ✓ | ✓ | ✓ | — | #445/#457; nova versão + quórum por versionNumber Próximo: Ensaiar correção pós-parecer, redistribuição e nova decisão preservando histórico |
 | G7.6 — Desbloqueio condicionado do pós-aceite | Integrado | ✓ | ✓ | ✓ | — | #411/#450/#457; autorização do pós-aceite no servidor Próximo: Ensaiar bloqueio antes de aceite, fora do prazo e titular errado |
 
@@ -484,3 +597,7 @@ Cada critério recebe I/T/D/F binários (25% cada). Percentual do Gate = marcos/
 - #497 continua reservado e serializado com #515/#516. Sem alterações em main, produção, infra ou secrets. Rollback de #541/#536: reversão da aplicação, sem migration/destruição de dados. Revisão do diff não é auditoria total.
 
 
+
+## Proposta de reconciliação — 14/11/2026, 19h BRT
+
+A matriz JSON em `develop` permanece **sem alteração de critérios**: 85/93 integrados, 256/372 marcos I/T/D/F, **92,9% implementação** e **70,0% conclusão**, pesos iguais dos 11 Gates (0/11 encerrados). O último `sourceSha`/deploy comprovado no JSON é histórico; não confundir com `develop` atual. Os PRs #676/#675/#672/#491/#674 não foram integrados neste fechamento, portanto não há avanço demonstrável. A tabela completa por Gate, SHA/CI/threads, publicação, riscos e owners consta em [CLOSING_2026-11-14_19H.md](./CLOSING_2026-11-14_19H.md). Esta atualização documental depende de revisão e merge.

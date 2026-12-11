@@ -240,6 +240,16 @@ enum ScientificAuthorNoticeKind {
   CORRECTED
 }
 
+enum ScientificDecisionDeliveryKind {
+  ACCEPTANCE
+  REJECTION
+}
+
+enum ScientificDecisionDeliveryAction {
+  VIEWED
+  DOWNLOADED
+}
+
 enum ScientificReviewMode {
   OPEN
   SINGLE_BLIND
@@ -435,6 +445,7 @@ model OrganizationMembership {
 
 model Event {
   communicationDrafts EventCommunicationDraft[]
+  communicationBatches EventCommunicationBatch[]
 exhibitorCompanies             EventExhibitorCompany[]
   exhibitorCredentials           EventExhibitorCredential[]
   exhibitorRepresentatives       EventExhibitorRepresentative[]
@@ -465,6 +476,7 @@ exhibitorCompanies             EventExhibitorCompany[]
   estimatedAudience              Int?
   registrationMode               RegistrationMode
   status                         EventStatus                    @default(DRAFT)
+  catalogListed                  Boolean                        @default(true)
   capabilities                   EventCapability[]
   wizardSessions                 EventWizardSession[]
   eventPublication               EventPublication?
@@ -485,6 +497,7 @@ exhibitorCompanies             EventExhibitorCompany[]
   scientificSubmissionModalities ScientificSubmissionModality[]
   scientificSubmissions          ScientificSubmission[]
   scientificAuthorNotices        ScientificAuthorNotice[]
+  scientificDecisionDeliveries   ScientificDecisionDelivery[]
   scientificReviewCriteria       ScientificReviewCriterion[]
   scientificReviewAssignments    ScientificReviewAssignment[]
   scientificReviews              ScientificReview[]
@@ -807,6 +820,7 @@ model EventRegistrationReservation {
   termsDocumentId      String?
   termsDocumentVersion Int?
   termsDocument        EventRegistrationTermsDocument? @relation(fields: [termsDocumentId, eventId, organizationId], references: [id, eventId, organizationId], onDelete: Restrict)
+  compactCredentialAlias String?                    @db.VarChar(32)
   protocol           String                        @unique @db.VarChar(32)
   idempotencyKeyHash String                        @db.Char(64)
   payloadHash        String                        @db.Char(64)
@@ -844,6 +858,7 @@ model EventRegistrationReservation {
   createdAt          DateTime                      @default(now())
   updatedAt          DateTime                      @updatedAt
 
+  @@unique([organizationId, eventId, compactCredentialAlias], map: "registration_compact_credential_scope_key")
   @@unique([eventId, idempotencyKeyHash])
   @@unique([eventId, identityHash])
   @@unique([id, eventId, organizationId])
@@ -901,6 +916,8 @@ model EventRegistrationOrderEntry {
 }
 
 model EventRegistrationOrderCheckout {
+  refundPreparations RegistrationRefundRequest[]
+  paymentReceipts    EventRegistrationPaymentReceipt[]
   id                 String                     @id @default(cuid())
   organizationId     String
   eventId            String
@@ -917,6 +934,8 @@ model EventRegistrationOrderCheckout {
   expiresAt          DateTime
   paidAt             DateTime?
   failureCode        String?                    @db.VarChar(64)
+  sellerSnapshot     Json?
+  commissionLines    Json?
   createdAt          DateTime                   @default(now())
   updatedAt          DateTime                   @updatedAt
 
@@ -1008,7 +1027,24 @@ model RegistrationRefundAcceptance {
   @@index([policyVersionId])
 }
 
+model MockRefundReceipt {
+  requestId    String @id
+  request      RegistrationRefundRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  paymentId    String @db.VarChar(200)
+  amountCents  Int
+  issuedAt     DateTime @default(now())
+  reconciledAt DateTime?
+}
+
 model RegistrationRefundRequest {
+  sandboxOperation SandboxRefundOperation?
+  mockReceipt             MockRefundReceipt?
+  sandboxPaymentId        String? @db.VarChar(200)
+  preparedAmountCents     Int?
+  preparedCheckoutId      String?
+  preparedCheckout        EventRegistrationCheckout?      @relation(fields: [preparedCheckoutId, eventId, organizationId], references: [id, eventId, organizationId], onDelete: Restrict, map: "RefundPreparation_single_fkey")
+  preparedOrderCheckoutId String?
+  preparedOrderCheckout   EventRegistrationOrderCheckout? @relation(fields: [preparedOrderCheckoutId, eventId, organizationId], references: [id, eventId, organizationId], onDelete: Restrict, map: "RefundPreparation_order_fkey")
   id                String                          @id @default(cuid())
   reservationId     String                          @unique
   eventId           String
@@ -1023,6 +1059,8 @@ model RegistrationRefundRequest {
   createdAt         DateTime                        @default(now())
   updatedAt         DateTime                        @updatedAt
 
+  @@index([preparedCheckoutId], map: "RefundPreparation_single_idx")
+  @@index([preparedOrderCheckoutId], map: "RefundPreparation_order_idx")
   @@unique([reservationId, eventId, organizationId])
   @@index([organizationId, eventId, status, createdAt])
 }
@@ -1100,6 +1138,7 @@ model ParticipantAccessSession {
 }
 
 model EventRegistrationCheckout {
+  refundPreparations RegistrationRefundRequest[]
   id                     String                       @id @default(cuid())
   organizationId         String
   eventId                String
@@ -1153,21 +1192,26 @@ model EventRegistrationCategoryProof {
 }
 
 model EventRegistrationPaymentReceipt {
-  id             String                       @id @default(cuid())
-  organizationId String
-  eventId        String
-  reservationId  String                       @unique
-  reservation    EventRegistrationReservation @relation(fields: [reservationId, eventId, organizationId], references: [id, eventId, organizationId], onDelete: Restrict)
-  checkoutId     String                       @unique
-  checkout       EventRegistrationCheckout    @relation(fields: [checkoutId, eventId, organizationId], references: [id, eventId, organizationId], onDelete: Restrict)
-  number         String                       @unique @db.VarChar(32)
-  sellerSnapshot Json
-  amountCents    Int
-  paidAt         DateTime
-  issuedAt       DateTime                     @default(now())
+  fiscalDraft FiscalReceiptDraft?
+  id              String                          @id @default(cuid())
+  organizationId  String
+  eventId         String
+  reservationId   String                          @unique
+  reservation     EventRegistrationReservation    @relation(fields: [reservationId, eventId, organizationId], references: [id, eventId, organizationId], onDelete: Restrict)
+  checkoutId      String?                         @unique
+  checkout        EventRegistrationCheckout?      @relation(fields: [checkoutId, eventId, organizationId], references: [id, eventId, organizationId], onDelete: Restrict)
+  orderCheckoutId String?
+  orderCheckout   EventRegistrationOrderCheckout? @relation(fields: [orderCheckoutId, eventId, organizationId], references: [id, eventId, organizationId], onDelete: Restrict)
+  number          String                          @unique @db.VarChar(32)
+  sellerSnapshot  Json
+  amountCents     Int
+  paidAt          DateTime
+  issuedAt        DateTime                        @default(now())
 
   @@unique([reservationId, eventId, organizationId])
   @@unique([checkoutId, eventId, organizationId])
+  @@unique([orderCheckoutId, reservationId])
+  @@unique([orderCheckoutId, eventId, organizationId, reservationId])
   @@index([organizationId, eventId, issuedAt])
 }
 
@@ -1347,6 +1391,7 @@ model ScientificGuestProfile {
   miniBio               String?
   websiteUrl            String?
   linkedinUrl           String?
+  portraitUrl           String?
   internalNotes         String?
   accessibilityNotes    String?
   technicalSupportNotes String?
@@ -1554,6 +1599,7 @@ model ScientificSubmission {
   authorNotices     ScientificAuthorNotice[]
   reviewAssignments ScientificReviewAssignment[]
   programActivities ScientificProgramActivity[]
+  decisionDeliveries ScientificDecisionDelivery[]
   createdAt         DateTime                      @default(now())
   updatedAt         DateTime                      @updatedAt
 
@@ -1564,6 +1610,23 @@ model ScientificSubmission {
   @@index([organizationId, eventId, status])
   @@index([eventId, modalityId, status])
   @@index([eventId, taxonomyAreaId, taxonomySubareaId])
+}
+
+model ScientificDecisionDelivery {
+  id             String                           @id @default(cuid())
+  organizationId String
+  eventId        String
+  event          Event                            @relation(fields: [eventId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  submissionId   String
+  submission     ScientificSubmission             @relation(fields: [submissionId, eventId, organizationId], references: [id, eventId, organizationId], onDelete: Cascade)
+  kind           ScientificDecisionDeliveryKind
+  action         ScientificDecisionDeliveryAction
+  channel        String                           @default("AUTHOR_AREA") @db.VarChar(40)
+  documentHash   String                           @db.Char(64)
+  createdAt      DateTime                         @default(now())
+
+  @@index([organizationId, eventId, createdAt])
+  @@index([submissionId, createdAt])
 }
 
 model ScientificSubmissionAuthor {
@@ -1817,6 +1880,7 @@ model EventPublication {
   socialImageAssetId   String?
   socialImageAsset     EventMediaAsset?          @relation("EventPublicationSocialImage", fields: [socialImageAssetId, eventId, organizationId], references: [id, eventId, organizationId], onDelete: Restrict)
   accessibilitySummary String?
+  catalogListed        Boolean                   @default(true)
   themeConfig          Json?
   revision             Int                       @default(1)
   sections             EventPublicationSection[]
@@ -2507,6 +2571,7 @@ model EventExhibitorFormVisit {
 
 
 model EventCommunicationDraft {
+  batches        EventCommunicationBatch[]
   id             String   @id @db.Uuid
   organizationId String
   eventId        String
@@ -2519,4 +2584,99 @@ model EventCommunicationDraft {
 
   @@unique([id, eventId, organizationId])
   @@index([organizationId, eventId, updatedAt])
+}
+
+
+// PREPARED snapshots are deliberately not sent: recipient consent and a separately
+// authorized transport must be checked before any future delivery worker is enabled.
+model EventCommunicationBatch {
+  id                  String   @id @db.Uuid
+  organizationId      String
+  eventId             String
+  event               Event    @relation(fields: [eventId, organizationId], references: [id, organizationId], onDelete: Restrict, onUpdate: NoAction, map: "EventCommunicationBatch_event_fkey")
+  draftId             String   @db.Uuid
+  draft               EventCommunicationDraft @relation(fields: [draftId, eventId, organizationId], references: [id, eventId, organizationId], onDelete: Restrict, onUpdate: NoAction, map: "EventCommunicationBatch_draft_fkey")
+  draftRevision       Int
+  payloadHash         String   @db.Char(64)
+  subject             String   @db.VarChar(180)
+  body                String   @db.VarChar(20000)
+  audienceFilters     Json
+  recipientCount      Int
+  status              String   @default("PREPARED") @db.VarChar(24)
+  requestedByUserId   String
+  startedByUserId     String?
+  createdAt           DateTime @default(now()) @db.Timestamptz(6)
+  recipients          EventCommunicationRecipient[]
+
+  @@unique([id, eventId, organizationId], map: "EventCommunicationBatch_scope_key")
+  @@index([organizationId, eventId, createdAt], map: "EventCommunicationBatch_scope_created_idx")
+}
+
+model EventCommunicationRecipient {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  batchId             String   @db.Uuid
+  organizationId      String
+  eventId             String
+  batch               EventCommunicationBatch @relation(fields: [batchId, eventId, organizationId], references: [id, eventId, organizationId], onDelete: Restrict, onUpdate: NoAction, map: "EventCommunicationRecipient_batch_fkey")
+  emailFingerprint    String   @db.Char(64)
+  emailEnvelope       String   @db.Text
+  attemptCount        Int      @default(0)
+  claimToken          String?  @db.Uuid
+  claimUntil          DateTime? @db.Timestamptz(6)
+  nextAttemptAt       DateTime? @db.Timestamptz(6)
+  receiptHash         String?  @db.Char(64)
+  status              String   @default("PENDING") @db.VarChar(24)
+  createdAt           DateTime @default(now()) @db.Timestamptz(6)
+
+  @@unique([batchId, emailFingerprint], map: "EventCommunicationRecipient_batch_email_key")
+  @@index([organizationId, eventId, batchId, status], map: "EventCommunicationRecipient_scope_status_idx")
+  @@index([organizationId, eventId, status, nextAttemptAt], map: "EventCommunicationRecipient_dispatch_idx")
+}
+
+model SandboxRefundOperation {
+  requestId      String                    @id
+  request        RegistrationRefundRequest @relation(fields: [requestId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  organizationId String
+  eventId        String
+  paymentId      String
+  amountCents    Int
+  attempts       Int                       @default(1)
+  status         String                    @default("PROCESSING")
+  createdAt      DateTime                  @default(now()) @db.Timestamptz(6)
+  reconciledAt   DateTime?                 @db.Timestamptz(6)
+  nextCheckAt    DateTime                  @default(now()) @db.Timestamptz(6)
+
+  @@index([organizationId, status, nextCheckAt, paymentId], map: "SandboxRefundOperation_recovery_idx")
+}
+
+model FiscalReceiptDraft {
+  emission FiscalInvoiceEmission?
+  sandboxProvider      String? @db.VarChar(20)
+  sandboxPreparedAt    DateTime?
+  receiptId            String @id
+  receipt              EventRegistrationPaymentReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+  idempotencyKey       String @db.Char(64)
+  municipalityIbgeCode String @db.VarChar(7)
+  serviceCode          String @db.VarChar(20)
+  issuerId             String @db.VarChar(128)
+  recipientId          String @db.VarChar(128)
+  createdAt            DateTime @default(now())
+}
+
+model FiscalInvoiceEmission {
+  receiptId         String @id
+  draft             FiscalReceiptDraft @relation(fields: [receiptId], references: [receiptId], onDelete: Restrict)
+  idempotencyKey    String @unique @db.Char(64)
+  environment       String @db.VarChar(20)
+  provider          String @db.VarChar(20)
+  state             String @db.VarChar(20)
+  attempts          Int @default(0)
+  version           Int @default(1)
+  authorizedByUserId String @db.VarChar(128)
+  authorizedAt      DateTime @db.Timestamptz(3)
+  lastTransitionAt  DateTime @db.Timestamptz(3)
+  claimUntil        DateTime? @db.Timestamptz(3)
+  providerReference String? @db.VarChar(128)
+  lastReason        String? @db.VarChar(64)
+  @@index([state, claimUntil])
 }
