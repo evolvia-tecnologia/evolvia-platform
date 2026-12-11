@@ -252,11 +252,16 @@ esse aviso e não grava outro. O registro não leva endereço nem texto do traba
 e não usa canal externo. Versões anteriores a este corte continuam sem aviso.
 Este recibo na plataforma não comprova entrega por e-mail nem encerra G5.8.
 
-Continuam neste contrato: critério eliminatório e
-classificatório, retomada do parecer, aviso ao avaliador, download em lote,
-resumo e relatório como arquivos separados, segunda versão e slide, a regra de
-quem mais precisa estar inscrito, modalidade oculta e o mínimo
-de pareceres distinto do teto de avaliadores.
+Nesta entrega, a comissão separa os critérios ativos em eliminatório ou
+classificatório e grava uma nota de corte de 0 a 10. A nota de cada critério
+é convertida para essa escala antes da média. Quem fica abaixo do corte aparece
+como eliminado; quem passa é ordenado pela média classificatória. Trabalho sem
+nota fica sem classificação. A leitura não aceita nem recusa o trabalho.
+
+Continuam neste contrato: retomada do parecer, aviso ao avaliador, download
+em lote, resumo e relatório como arquivos separados, segunda versão e slide, a
+regra de quem mais precisa estar inscrito, modalidade oculta e o mínimo de
+pareceres distinto do teto de avaliadores.
 
 ### 12. Programação na página pública
 
