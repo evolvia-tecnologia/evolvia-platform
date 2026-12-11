@@ -110,6 +110,21 @@ separados. A atividade tem vaga, cortesia, limite de quantas a pessoa pode
 pegar e bloqueio de horário coincidente. A pessoa pode indicar preferência. Quem
 confirma o horário é a organização.
 
+Nesta entrega, a organização pode gravar um teto de 1 a 20 atividades por
+inscrição, ou deixar sem teto. Sem essa gravação, a reserva continua como hoje:
+qualquer atividade publicada com vaga e sem horário cruzado. O teto conta só as
+vagas que a própria pessoa reservou. Apresentar uma atividade não entra nessa
+conta. Quando a organização liga a confirmação, a pessoa indica a preferência
+e a vaga só entra na agenda depois que a organização confirma o horário.
+Sem essa opção, a reserva continua imediata. A preferência não ocupa a vaga
+enquanto espera. A organização também pode separar lugares de cortesia.
+Esses lugares saem da vaga que a pessoa reserva sozinha e só são usados
+quando a organização confirma a preferência como cortesia. A confirmação
+confere de novo, na mesma gravação, se a inscrição segue confirmada e se o
+teto atual ainda cabe. Inscrição cancelada não recebe a vaga. Desligar o teto
+ou a confirmação não apaga preferências já registradas. O retorno deste corte
+deixa as colunas no lugar; não se remove dado de operação.
+
 ### 6. Avaliação do evento
 
 Resultado: a organização publica um questionário, a pessoa responde, e a
@@ -153,6 +168,29 @@ se a página mostra só o lote atual e as vagas restantes, ou a escada de preço
 Quando a vaga acaba, a pessoa pode entrar numa fila de espera daquele lote ou
 daquela atividade, sem inscrição confirmada e sem pagamento.
 
+A fila da atividade fica em tabela própria, separada da fila do lote. Quem já
+tem inscrição confirmada entra nela somente quando a atividade publicada está
+sem vaga e o horário não cruza a própria agenda. A entrada não segura vaga e
+não gera pagamento. A organização vê a ordem, sem e-mail, e promove uma pessoa
+quando surge vaga: isso grava a atividade na agenda. Quem sai e volta entra no
+fim. Sair da fila não cancela a inscrição do evento. O participante usa
+`/evento/{slug}/participante/fila`; a organização usa
+`/eventos/{id}/painel/fila-atividades`.
+
+A promoção confere de novo, na mesma gravação, se a inscrição segue confirmada
+no evento e na organização. Inscrição cancelada não recebe a vaga nem auditoria
+de promoção. A fila usa a mesma conta da agenda: lugar reservado à cortesia não
+é entregue por esta fila, preferência já registrada vira vaga comum quando a
+organização promove, e o teto individual vigente vale nessa hora. A lista da
+organização limita os nomes dentro de cada atividade a 100, sem um corte global
+que esconda atividades com filas posteriores. A ordem usa data de entrada e ID
+como desempate; o aviso de quem ficou de fora usa a contagem real daquela atividade. Estar na
+fila não trava outro horário: só a vaga confirmada, a preferência registrada
+e a atividade em que a pessoa apresenta bloqueiam a agenda. Quem já tem
+preferência naquela atividade não entra na fila de novo. O retorno
+deste corte deixa a fila, o índice e as colunas no lugar; não se remove dado
+de operação.
+
 A compra tem um tempo para ser concluída. O padrão é 15 minutos e a
 organização pode alterar esse número. A ficha continua pedida uma vez por
 participante. A organização pode passar a pedir a ficha uma vez por comprador,
@@ -169,6 +207,14 @@ avisa o avaliador. Baixa os arquivos de uma vez. Resumo e relatório podem ser
 arquivos separados. Cabe uma segunda versão e o slide depois da aprovação.
 Todo arquivo novo segue a leitura passiva de PDF: o servidor grava e devolve
 os bytes, não executa o arquivo.
+
+Nesta entrega, a organização baixa até 40 PDFs da versão atual dos trabalhos
+enviados ou aceitos daquele evento, no arquivo trabalhos.zip. O índice
+indice.csv traz o nome do arquivo e o título. Não há nome de autor nem
+e-mail. A auditoria registra só as quantidades. O pacote para em 32 MB.
+Quando corta por quantidade ou tamanho, o download seguinte continua depois
+do último arquivo incluído. Um PDF maior que 32 MB fica de fora e não
+segura os próximos.
 
 A configuração que ainda faltava fica no processo de submissão, sem um segundo
 modelo. Cada forma de apresentação liga submissão e avaliação em separado. O
@@ -206,17 +252,26 @@ esse aviso e não grava outro. O registro não leva endereço nem texto do traba
 e não usa canal externo. Versões anteriores a este corte continuam sem aviso.
 Este recibo na plataforma não comprova entrega por e-mail nem encerra G5.8.
 
-Continuam neste contrato: critério eliminatório e
-classificatório, retomada do parecer, aviso ao avaliador, download em lote,
-resumo e relatório como arquivos separados, segunda versão e slide, a regra de
-quem mais precisa estar inscrito, modalidade oculta e o mínimo
-de pareceres distinto do teto de avaliadores.
+Nesta entrega, a comissão separa os critérios ativos em eliminatório ou
+classificatório e grava uma nota de corte de 0 a 10. A nota de cada critério
+é convertida para essa escala antes da média. Quem fica abaixo do corte aparece
+como eliminado; quem passa é ordenado pela média classificatória. Trabalho sem
+nota fica sem classificação. A leitura não aceita nem recusa o trabalho.
+
+Continuam neste contrato: retomada do parecer, aviso ao avaliador, download
+em lote, resumo e relatório como arquivos separados, segunda versão e slide, a
+regra de quem mais precisa estar inscrito, modalidade oculta e o mínimo de
+pareceres distinto do teto de avaliadores.
 
 ### 12. Programação na página pública
 
 Resultado: a página do evento mostra dias, horários, salas e quem apresenta,
 com foto e função quando a organização publicar. A pessoa autenticada vê a
 própria agenda. Link de rede social do palestrante fica de fora.
+
+A foto é um endereço https informado no cadastro do convidado. Ela aparece
+na programação somente quando a pessoa está ativa e o convite está confirmado.
+Endereço sem https, com usuário e senha, ou de rede social não entra na página.
 
 ### 13. Certificado
 
@@ -230,8 +285,14 @@ no credenciamento, carga horária opcional e consulta pública pelo código.
 O organizador formata o título e o texto no mesmo editor da página de
 divulgação e usa as tags {NOME}, {EVENTO}, {CARGA_HORARIA}, {DATA} e {CODIGO}.
 Pode subir uma arte PNG, JPEG ou WebP; um novo envio substitui a anterior.
-Autor, coautor, atividade, convidado, avaliador, verso, pacote e liberação
-automática depois do fim do evento continuam desligados. Não há envio em massa.
+Os papéis de atividade, submissão aprovada, apresentação, convidado e avaliador
+também podem ser liberados. Cada um começa desligado. A emissão é manual ou,
+quando a organização escolhe, a partir de alguns dias depois do fim do evento.
+Atividade exige presença registrada na atividade e inscrição confirmada.
+Trabalho e apresentação exigem submissão aceita. Convidado exige convite
+confirmado. Avaliador exige parecer enviado sem conflito. O participante só
+vê o papel científico ligado à própria inscrição. Verso e pacote continuam
+desligados. Não há envio de e-mail em massa.
 
 Os papéis são participação, atividade, convidado, submissão aprovada,
 apresentação e avaliador. A liberação é manual ou automática alguns dias
@@ -256,6 +317,12 @@ comentário nem página externa incorporada.
 Se esse link único do evento já estiver em `develop`, o Orquestrador não cria
 outro modelo. A continuação, no mesmo formato, é um link por atividade, também
 só para inscrição confirmada.
+
+Nesta entrega, a tela de transmissão do evento ganha o bloco “Um link para
+cada atividade”. O inscrito confirmado vê o botão “Entrar na transmissão”
+somente na atividade em que apresenta ou reservou vaga. A página pública
+continua sem o endereço. A auditoria guarda a atividade e a forma do link,
+sem o endereço.
 
 ### 16. Credenciamento que ainda falta
 
@@ -357,3 +424,7 @@ Programação científica #521 integrada/publicada em `3c8a625e`, HEAD `6c2edc47
 
 Rollback: reversão da aplicação preservando dados e certificados; nenhuma migration nesta consolidação. Gate público e negativos autenticados permanecem pendentes.
 
+
+
+### Distribuição assistida — candidato551
+Até40 atribuições por lote, autoria/versão/teto revalidados, sem e-mail. Busca páginas80 até5000 registros; se o orçamento acaba sem concluir, recusa sem escrita parcial. Dois lotes do evento serializam no lock Event; transação Serializable aborta conflitos com409 recuperável. Rollback da aplicação preserva atribuições. Testes locais em memória não comprovam concorrência PostgreSQL, desempenho em3000trabalhos nem jornada mobile/teclado. Sem crédito G6.8 até critérios completos. Base reconciliadaf8d46773; CI/Gemini/PG pendentes.

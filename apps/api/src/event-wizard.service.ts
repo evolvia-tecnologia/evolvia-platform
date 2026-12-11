@@ -33,6 +33,13 @@ import {
   publicWizardSession,
   type WizardAnswers,
 } from './wizard-policy';
+import {
+  agendaResultante,
+  getAgendaSaveIssues,
+  getWizardSaveIssues,
+  subjectAreasToPersist,
+  type AgendaResultante,
+} from './wizard-save-policy';
 
 @Injectable()
 export class EventWizardService {
@@ -112,8 +119,16 @@ export class EventWizardService {
     const stored = session.answers && typeof session.answers === 'object' && !Array.isArray(session.answers)
       ? session.answers as Record<string, unknown>
       : {};
+    // Datas/local/fuso e áreas vêm do Event quando gravados: o rascunho parcial
+    // na sessão não pode apagar o que o organizador já confirmou no banco.
     const answers = normalizeWizardAnswers({
       ...stored,
+      startDate: event.startDate?.toISOString() ?? stored.startDate ?? null,
+      endDate: event.endDate?.toISOString() ?? stored.endDate ?? null,
+      timeZone: event.timeZone ?? stored.timeZone,
+      datesPending: event.startDate ? false : stored.datesPending,
+      venue: event.venue ?? stored.venue ?? null,
+      venuePending: event.venue ? false : stored.venuePending,
       subjectAreas: event.subjectAreas.length > 0 ? event.subjectAreas : stored.subjectAreas,
     });
     const selected = new Set(answers.capabilities ?? []);
@@ -125,6 +140,7 @@ export class EventWizardService {
         slug: event.slug,
         status: event.status,
         profileCode: event.profileCode,
+        format: event.format,
         organizationId: event.organizationId,
         organization: event.organization,
         updatedAt: event.updatedAt,
@@ -149,9 +165,13 @@ export class EventWizardService {
     const event = await this.requireReadableEvent(userId, eventId);
     this.mutationPolicy.assertFoundationMutable(event.status);
     const answers = this.normalizeAnswersForEvent(event, dto.answers);
+    // Corpo parcial: validar e gravar o intervalo RESULTANTE, não só o pedido.
+    const agenda = agendaResultante(answers, event);
+    const saveIssues = getAgendaSaveIssues(agenda);
+    if (saveIssues.length > 0) throw new BadRequestException(saveIssues);
 
     await this.prisma.$transaction(async (tx) => {
-      await this.persistEventData(tx, event.id, answers);
+      const sessionAnswers = await this.persistEventData(tx, event.id, answers, agenda);
       await this.auditTimeZoneChange(tx, userId, event, answers);
       await this.syncCapabilities(tx, event.id, answers.capabilities ?? []);
 
@@ -164,8 +184,8 @@ export class EventWizardService {
         },
         data: {
           currentStep: dto.currentStep,
-          answers: answers as Prisma.InputJsonValue,
-          completionPercent: getWizardCompletion(answers),
+          answers: sessionAnswers as Prisma.InputJsonValue,
+          completionPercent: getWizardCompletion(sessionAnswers),
           status: WizardSessionStatus.ACTIVE,
           lastSavedAt: new Date(),
           revision: { increment: 1 },
@@ -187,11 +207,15 @@ export class EventWizardService {
     const event = await this.requireReadableEvent(userId, eventId);
     const nextStatus = this.mutationPolicy.statusAfterFoundationCompletion(event.status);
     const answers = this.normalizeAnswersForEvent(event, dto.answers);
-    const issues = getWizardCompletionIssues(answers);
+    const agenda = agendaResultante(answers, event);
+    const issues = [...new Set([
+      ...getWizardCompletionIssues(answers),
+      ...getWizardSaveIssues(agenda),
+    ])];
     if (issues.length > 0) throw new BadRequestException(issues);
 
     await this.prisma.$transaction(async (tx) => {
-      await this.persistEventData(tx, event.id, answers, true);
+      const sessionAnswers = await this.persistEventData(tx, event.id, answers, agenda, true);
       await this.auditTimeZoneChange(tx, userId, event, answers);
       await this.syncCapabilities(tx, event.id, answers.capabilities ?? []);
 
@@ -204,7 +228,7 @@ export class EventWizardService {
         },
         data: {
           currentStep: 'review',
-          answers: answers as Prisma.InputJsonValue,
+          answers: sessionAnswers as Prisma.InputJsonValue,
           completionPercent: 100,
           status: WizardSessionStatus.COMPLETED,
           lastSavedAt: new Date(),
@@ -261,6 +285,8 @@ export class EventWizardService {
       ...requested,
       organizationId: event.organizationId ?? undefined,
       profileCode: canonical?.profileCode ?? event.profileCode ?? undefined,
+      // Corpo sem áreas NÃO pede apagamento (rota dedicada /subject-areas).
+      subjectAreas: subjectAreasToPersist(requested.subjectAreas, event.subjectAreas),
     });
   }
 
@@ -377,8 +403,9 @@ export class EventWizardService {
     tx: Prisma.TransactionClient,
     eventId: string,
     answers: WizardAnswers,
+    agenda: AgendaResultante,
     publishSlug = false,
-  ) {
+  ): Promise<WizardAnswers> {
     const data: Prisma.EventUpdateInput = {};
     if (answers.eventType) data.eventType = answers.eventType;
     if (answers.profileCode) data.profileCode = answers.profileCode;
@@ -392,8 +419,8 @@ export class EventWizardService {
         }
       }
     }
-    if (answers.startDate || answers.datesPending) data.startDate = answers.startDate ? new Date(answers.startDate) : null;
-    if (answers.endDate || answers.datesPending) data.endDate = answers.endDate ? new Date(answers.endDate) : null;
+    if (agenda.gravaStartDate) data.startDate = agenda.startDate ? new Date(agenda.startDate) : null;
+    if (agenda.gravaEndDate) data.endDate = agenda.endDate ? new Date(agenda.endDate) : null;
     if (answers.timeZone) data.timeZone = answers.timeZone;
     if (answers.venue !== undefined || answers.venuePending) data.venue = answers.venue ?? null;
     if (answers.estimatedAudience !== undefined || answers.audiencePending) {
@@ -401,7 +428,18 @@ export class EventWizardService {
     }
     if (answers.registrationMode) data.registrationMode = answers.registrationMode;
     data.subjectAreas = answers.subjectAreas ?? [];
-    await tx.event.update({ where: { id: eventId }, data });
+    // Sessão Wizard deve espelhar as datas efetivas do Event (omitir no PATCH não apaga o JSON).
+    const effective = await tx.event.update({
+      where: { id: eventId },
+      data,
+      select: { startDate: true, endDate: true },
+    });
+    return {
+      ...answers,
+      startDate: effective.startDate?.toISOString() ?? null,
+      endDate: effective.endDate?.toISOString() ?? null,
+      datesPending: answers.datesPending === true,
+    };
   }
 
   private async auditTimeZoneChange(

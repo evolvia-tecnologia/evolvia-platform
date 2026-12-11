@@ -322,6 +322,12 @@ export class CreateScientificGuestDto {
   linkedinUrl?: string;
 
   @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @MaxLength(300)
+  portraitUrl?: string | null;
+
+  @IsOptional()
   @IsString()
   @MaxLength(1200)
   internalNotes?: string;
@@ -371,6 +377,12 @@ export class UpdateScientificGuestDto {
   @IsString()
   @MaxLength(300)
   linkedinUrl?: string;
+
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @MaxLength(300)
+  portraitUrl?: string | null;
 
   @IsOptional()
   @IsString()
