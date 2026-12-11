@@ -6,8 +6,12 @@ import './design-tokens.css';
 import './globals.css';
 import './print-surface-global.css';
 import './accessibility.css';
+import { resolvePublicOrigin } from './robots';
 
 export const metadata: Metadata = {
+  metadataBase: new URL(resolvePublicOrigin()),
+  alternates: { canonical: '/' },
+  openGraph: { type: 'website', locale: 'pt_BR' },
   applicationName: 'Evolvia',
   title: {
     default: 'Evolvia',
