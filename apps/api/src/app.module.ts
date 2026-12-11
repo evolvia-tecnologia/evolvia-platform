@@ -127,6 +127,8 @@ import { ScientificProgramController } from './scientific-program.controller';
 import { ScientificProgramPublicController } from './scientific-program-public.controller';
 import { ScientificProgramPublicService } from './scientific-program-public.service';
 import { ScientificProgramService } from './scientific-program.service';
+import { ScientificRankingController } from './scientific-ranking.controller';
+import { ScientificRankingService } from './scientific-ranking.service';
 import { ScientificReviewsController } from './scientific-reviews.controller';
 import { ScientificReviewerController, ScientificReviewerOrganizerController } from './scientific-reviewer.controller';
 import { ScientificReviewerService } from './scientific-reviewer.service';
@@ -145,6 +147,8 @@ import { CertificateRoleService } from './certificate-role.service';
 import { PresenceCertificateController } from './presence-certificate.controller';
 import { PresenceCertificatePublicController } from './presence-certificate-public.controller';
 import { PresenceCertificateService } from './presence-certificate.service';
+import { ActivityTransmissionController } from './activity-transmission.controller';
+import { ActivityTransmissionService } from './activity-transmission.service';
 import { TransmissionController } from './transmission.controller';
 import { TransmissionService } from './transmission.service';
 
@@ -220,10 +224,12 @@ import { TransmissionService } from './transmission.service';
     ScientificFileBatchController,
     ScientificStationPublicController,
     ScientificStationOrganizerController,
+    ScientificRankingController,
     ScientificReviewsController,
     ScientificReviewerController,
     ScientificReviewerOrganizerController,
     TransmissionController,
+    ActivityTransmissionController,
     PresenceCertificateController,
     PresenceCertificatePublicController,
     CertificateRoleController,
@@ -310,10 +316,12 @@ import { TransmissionService } from './transmission.service';
     ScientificSubmissionsService,
     ScientificFileBatchService,
     ScientificStationService,
+    ScientificRankingService,
     ScientificReviewsService,
     ScientificReviewerService,
     { provide: ScientificFileStorage, useClass: LocalScientificFileStorage },
     TransmissionService,
+    ActivityTransmissionService,
     PresenceCertificateService,
     CertificateRoleService,
   ],
