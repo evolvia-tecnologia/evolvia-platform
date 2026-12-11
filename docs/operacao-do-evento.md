@@ -208,6 +208,14 @@ arquivos separados. Cabe uma segunda versão e o slide depois da aprovação.
 Todo arquivo novo segue a leitura passiva de PDF: o servidor grava e devolve
 os bytes, não executa o arquivo.
 
+Nesta entrega, a organização baixa até 40 PDFs da versão atual dos trabalhos
+enviados ou aceitos daquele evento, no arquivo trabalhos.zip. O índice
+indice.csv traz o nome do arquivo e o título. Não há nome de autor nem
+e-mail. A auditoria registra só as quantidades. O pacote para em 32 MB.
+Quando corta por quantidade ou tamanho, o download seguinte continua depois
+do último arquivo incluído. Um PDF maior que 32 MB fica de fora e não
+segura os próximos.
+
 A configuração que ainda faltava fica no processo de submissão, sem um segundo
 modelo. Cada forma de apresentação liga submissão e avaliação em separado. O
 autor sugere a forma só quando a organização pede. Os campos opcionais são
@@ -244,17 +252,26 @@ esse aviso e não grava outro. O registro não leva endereço nem texto do traba
 e não usa canal externo. Versões anteriores a este corte continuam sem aviso.
 Este recibo na plataforma não comprova entrega por e-mail nem encerra G5.8.
 
-Continuam neste contrato: critério eliminatório e
-classificatório, retomada do parecer, aviso ao avaliador, download em lote,
-resumo e relatório como arquivos separados, segunda versão e slide, a regra de
-quem mais precisa estar inscrito, modalidade oculta e o mínimo
-de pareceres distinto do teto de avaliadores.
+Nesta entrega, a comissão separa os critérios ativos em eliminatório ou
+classificatório e grava uma nota de corte de 0 a 10. A nota de cada critério
+é convertida para essa escala antes da média. Quem fica abaixo do corte aparece
+como eliminado; quem passa é ordenado pela média classificatória. Trabalho sem
+nota fica sem classificação. A leitura não aceita nem recusa o trabalho.
+
+Continuam neste contrato: retomada do parecer, aviso ao avaliador, download
+em lote, resumo e relatório como arquivos separados, segunda versão e slide, a
+regra de quem mais precisa estar inscrito, modalidade oculta e o mínimo de
+pareceres distinto do teto de avaliadores.
 
 ### 12. Programação na página pública
 
 Resultado: a página do evento mostra dias, horários, salas e quem apresenta,
 com foto e função quando a organização publicar. A pessoa autenticada vê a
 própria agenda. Link de rede social do palestrante fica de fora.
+
+A foto é um endereço https informado no cadastro do convidado. Ela aparece
+na programação somente quando a pessoa está ativa e o convite está confirmado.
+Endereço sem https, com usuário e senha, ou de rede social não entra na página.
 
 ### 13. Certificado
 
@@ -300,6 +317,12 @@ comentário nem página externa incorporada.
 Se esse link único do evento já estiver em `develop`, o Orquestrador não cria
 outro modelo. A continuação, no mesmo formato, é um link por atividade, também
 só para inscrição confirmada.
+
+Nesta entrega, a tela de transmissão do evento ganha o bloco “Um link para
+cada atividade”. O inscrito confirmado vê o botão “Entrar na transmissão”
+somente na atividade em que apresenta ou reservou vaga. A página pública
+continua sem o endereço. A auditoria guarda a atividade e a forma do link,
+sem o endereço.
 
 ### 16. Credenciamento que ainda falta
 
