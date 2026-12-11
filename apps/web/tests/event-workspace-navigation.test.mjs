@@ -73,7 +73,7 @@ test('menu renderizado segue preparação, científico, operação e integraçõ
   assert.deepEqual(links.map(link=>link.props.href),[
     '/eventos/demo/painel','/eventos/demo/configuracao?review=foundation&step=identity','/eventos/demo/configuracao?review=foundation&step=location','/eventos/demo/painel/divulgacao',
     '/eventos/demo/painel/inscricoes/categorias-lotes','/eventos/demo/painel/inscricoes/ficha','/eventos/demo/painel/inscricoes/beneficios','/eventos/demo/painel/reembolsos','/eventos/demo/painel/nfse-sandbox',
-    '/eventos/demo/cientifico/grade','/eventos/demo/painel/inscricoes','/eventos/demo/painel/check-in','/eventos/demo/painel/permissoes','/eventos/demo/painel/transmissao','/eventos/demo/painel/relatorios','/eventos/demo/painel/integracoes',
+    '/eventos/demo/cientifico/grade','/eventos/demo/painel/inscricoes','/eventos/demo/painel/leituras','/eventos/demo/painel/check-in','/eventos/demo/painel/permissoes','/eventos/demo/painel/transmissao','/eventos/demo/painel/relatorios','/eventos/demo/painel/integracoes',
   ]);
   assert.doesNotMatch(text(links), /Trabalhos científicos|Comunicação|Responsável financeiro|Certificados|Estação científica/u);
   assert.match(text(links), /Programação científicaPalestrantes/u);
