@@ -33,7 +33,6 @@ export default function OperationalReadings({ eventId }: { eventId: string }) {
 
   useEffect(() => {
     if (!eventId) return;
-    if (!eventId) return undefined;
     let active = true;
     setReadings(null);
     setBusy(true);
