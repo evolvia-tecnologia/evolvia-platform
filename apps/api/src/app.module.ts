@@ -69,6 +69,8 @@ import { EventIntegrationsController, EventIntegrationsService } from './event-i
 import { IntegrationFoundationController, IntegrationFoundationPublicController } from './integration-foundation.controller';
 import { IntegrationFoundationService } from './integration-foundation.service';
 import { RegistrationConfirmationMailService } from './registration-confirmation-mail.service';
+import { OperationalReadingsController } from './operational-readings.controller';
+import { OperationalReadingsService } from './operational-readings.service';
 import { EventWizardController } from './event-wizard.controller';
 import { EventWizardService } from './event-wizard.service';
 import { EventReuseController } from './event-reuse.controller';
@@ -87,10 +89,16 @@ import { RegistrationCommercialController } from './registration-commercial.cont
 import { RegistrationCommercialService } from './registration-commercial.service';
 import { RegistrationBenefitsController } from './registration-benefits.controller';
 import { RegistrationBenefitsService } from './registration-benefits.service';
+import { RegistrationHoldController } from './registration-hold.controller';
+import { RegistrationHoldService } from './registration-hold.service';
+import { RegistrationCouponBatchController } from './registration-coupon-batch.controller';
+import { RegistrationCouponBatchService } from './registration-coupon-batch.service';
 import { RegistrationReservationsController } from './registration-reservations.controller';
 import { RegistrationReservationsService } from './registration-reservations.service';
 import { RegistrationOrderCheckoutIntentService } from './registration-order-checkout-intent.service';
 import { RegistrationOrderCheckoutService } from './registration-order-checkout.service';
+import { RegistrationLotDisplayController } from './registration-lot-display.controller';
+import { RegistrationLotDisplayService } from './registration-lot-display.service';
 import { RegistrationCategoryProofService } from './registration-category-proof.service';
 import { LocalRegistrationCategoryProofStorage, RegistrationCategoryProofStorage } from './registration-category-proof.storage';
 import { RegistrationOperationsController } from './registration-operations.controller';
@@ -142,6 +150,8 @@ import { ScientificSubmissionsController } from './scientific-submissions.contro
 import { ScientificSubmissionsService } from './scientific-submissions.service';
 import { CertificateRoleController } from './certificate-role.controller';
 import { CertificateRoleService } from './certificate-role.service';
+import { EventPeopleSheetController } from './event-people-sheet.controller';
+import { EventPeopleSheetService } from './event-people-sheet.service';
 import { PresenceCertificateController } from './presence-certificate.controller';
 import { PresenceCertificatePublicController } from './presence-certificate-public.controller';
 import { PresenceCertificateService } from './presence-certificate.service';
@@ -175,7 +185,10 @@ import { TransmissionService } from './transmission.service';
     RegistrationFormsController,
     RegistrationCommercialController,
     RegistrationBenefitsController,
+    RegistrationHoldController,
+    RegistrationCouponBatchController,
     RegistrationReservationsController,
+    RegistrationLotDisplayController,
     RegistrationOperationsController,
     RegistrationWaitlistController,
     RegistrationRefundPublicController,
@@ -198,6 +211,7 @@ import { TransmissionService } from './transmission.service';
     PlatformMasterController,
     OperatorCapabilityController,
     CredentialPrintConfirmationController,
+    OperationalReadingsController,
     ExhibitorController,
     ExhibitorCompanyController,
     ExhibitorIdentityController,
@@ -227,6 +241,7 @@ import { TransmissionService } from './transmission.service';
     ScientificReviewerOrganizerController,
     TransmissionController,
     ActivityTransmissionController,
+    EventPeopleSheetController,
     PresenceCertificateController,
     PresenceCertificatePublicController,
     CertificateRoleController,
@@ -259,9 +274,12 @@ import { TransmissionService } from './transmission.service';
     { provide: RegistrationTermsDocumentStorage, useClass: LocalRegistrationTermsDocumentStorage },
     RegistrationCommercialService,
     RegistrationBenefitsService,
+    RegistrationHoldService,
+    RegistrationCouponBatchService,
     RegistrationReservationsService,
     RegistrationOrderCheckoutIntentService,
     RegistrationOrderCheckoutService,
+    RegistrationLotDisplayService,
     RegistrationCategoryProofService,
     { provide: RegistrationCategoryProofStorage, useClass: LocalRegistrationCategoryProofStorage },
     RegistrationOperationsService,
@@ -287,6 +305,7 @@ import { TransmissionService } from './transmission.service';
     OperatorCapabilityGuard,
     OperatorCapabilityService,
     CredentialPrintConfirmationService,
+    OperationalReadingsService,
     ExhibitorService,
     ExhibitorIdentityService,
     {
@@ -318,6 +337,7 @@ import { TransmissionService } from './transmission.service';
     { provide: ScientificFileStorage, useClass: LocalScientificFileStorage },
     TransmissionService,
     ActivityTransmissionService,
+    EventPeopleSheetService,
     PresenceCertificateService,
     CertificateRoleService,
   ],
@@ -327,6 +347,7 @@ export class AppModule implements NestModule {
     consumer.apply(RequestContextMiddleware).forRoutes('*');
   }
 }
+
 
 
 

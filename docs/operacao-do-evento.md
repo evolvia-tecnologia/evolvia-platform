@@ -71,6 +71,12 @@ exporta uma planilha daquele evento. Cada campo da ficha é uma coluna e cada
 inscrito é uma linha. A exportação não inclui outro evento nem o histórico
 pessoal do documento.
 
+Nesta entrega, quem edita o evento vê os confirmados e baixa a planilha
+daquele evento. A tela mostra nome, categoria e protocolo. A planilha inclui
+os campos habilitados da ficha; foto não entra. A auditoria guarda a
+quantidade de linhas e de colunas, sem os valores. O recorte para em 5.000
+inscrições confirmadas.
+
 ### 3. Relatórios do evento
 
 Resultado: um lugar só mostra, daquele evento, visitas da página em quantidade
@@ -165,6 +171,14 @@ revela a lista de outro evento.
 Resultado: a página pública mostra e respeita o instante de abertura e de
 encerramento da inscrição e da submissão, não só o dia. A organização escolhe
 se a página mostra só o lote atual e as vagas restantes, ou a escada de preços.
+
+Nesta entrega, a organização escolhe na tela de categorias e lotes se a página
+pública mostra só o lote atual ou a escada de preços. A escolha fica na
+capacidade do evento, sem migration. A página de inscrição mostra o instante
+de encerramento com hora e, na escada, os próximos lotes com o horário de
+abertura. Quem tenta reservar um lote que a página não está oferecendo recebe
+recusa. A oferta da fila de espera continua válida para o lote oferecido.
+
 Quando a vaga acaba, a pessoa pode entrar numa fila de espera daquele lote ou
 daquela atividade, sem inscrição confirmada e sem pagamento.
 
@@ -192,7 +206,16 @@ deste corte deixa a fila, o índice e as colunas no lugar; não se remove dado
 de operação.
 
 A compra tem um tempo para ser concluída. O padrão é 15 minutos e a
-organização pode alterar esse número. A ficha continua pedida uma vez por
+organização pode alterar esse número.
+
+Nesta entrega, o tempo da vaga paga fica na ficha de inscrição do painel.
+A organização escolhe 15, 20, 30, 45 ou 60 minutos. Enquanto ela não salvar
+outro valor, a reserva continua em 20 minutos, que é o prazo já em uso.
+A página pública de inscrição informa esses minutos quando o evento é pago.
+A reserva paga usa esse prazo. Evento gratuito ou por convite não ganha
+vencimento de pagamento.
+
+A ficha continua pedida uma vez por
 participante. A organização pode passar a pedir a ficha uma vez por comprador,
 quando uma pessoa leva mais de uma entrada. O botão público já diz inscrição,
 ingresso ou convite conforme o evento. Contribuição não vira um tipo novo de
@@ -306,6 +329,12 @@ qualquer momento. Cupom pode ser gerado em quantidade, para um patrocinador, e
 pode valer para uma atividade quando a atividade é vendida à parte. O cupom
 não vira desconto silencioso fora da regra já configurada. Esta fatia não
 dispara estorno sozinha enquanto a cobrança real estiver desligada.
+
+Nesta entrega, em evento de inscrição paga, a organização gera de 2 a 40
+cupons de uma vez para um patrocinador. Cada código nasce no servidor, vale
+o desconto e a quantidade de usos informados, e aparece na tela para cópia.
+A auditoria guarda a quantidade, o desconto e os usos, não os códigos. Cupom
+ligado a uma atividade vendida à parte continua fora deste corte.
 
 ### 15. Transmissão
 
@@ -428,3 +457,4 @@ Rollback: reversão da aplicação preservando dados e certificados; nenhuma mig
 
 ### Distribuição assistida — candidato551
 Até40 atribuições por lote, autoria/versão/teto revalidados, sem e-mail. Busca páginas80 até5000 registros; se o orçamento acaba sem concluir, recusa sem escrita parcial. Dois lotes do evento serializam no lock Event; transação Serializable aborta conflitos com409 recuperável. Rollback da aplicação preserva atribuições. Testes locais em memória não comprovam concorrência PostgreSQL, desempenho em3000trabalhos nem jornada mobile/teclado. Sem crédito G6.8 até critérios completos. Base reconciliadaf8d46773; CI/Gemini/PG pendentes.
+
