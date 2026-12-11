@@ -49,7 +49,7 @@ export function communicationAudienceInput(raw: unknown) {
     ...(registrationProtocol ? { registrationProtocol } : {}),
     ...(registrationPresence ? { registrationPresence } : {}),
     ...(typeof presenceDay === 'string' ? { presenceDay } : {}),
-    ...(registrationScientificResult ? { registrationScientificResult } : {}),
+    ...(registrationScientificResult ? { registrationScientificResult: registrationScientificResult as 'ACCEPTED' | 'ACCEPTED_WITH_CHANGES' | 'REJECTED' } : {}),
   };
 }
 
