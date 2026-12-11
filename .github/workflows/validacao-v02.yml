@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - develop
+      - work/master-primeiro-acesso-integracao-20261125
   push:
     branches:
       - main
