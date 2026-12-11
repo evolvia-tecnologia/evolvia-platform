@@ -70,6 +70,15 @@ fi
 
 echo "[EVOLVIA] Construindo containers..."
 docker compose build
+
+# Confere o SHA incorporado à imagem antes de trocar os serviços existentes.
+BUILD_CANDIDATO="$(docker compose run --no-deps --rm -T --entrypoint node api \
+  -e 'process.stdout.write(process.env.EVOLVIA_BUILD_SHA ?? "")')"
+if [[ "$BUILD_CANDIDATO" != "$DEPLOY_SHA" ]]; then
+  echo "[EVOLVIA] ERRO: a imagem candidata contém o build '${BUILD_CANDIDATO:-ausente}', esperado ${DEPLOY_SHA}." >&2
+  exit 1
+fi
+
 echo "[EVOLVIA] Iniciando serviços..."
 docker compose up -d
 
@@ -105,7 +114,7 @@ BUILD_SERVIDO="$(curl -fsS --max-time 10 http://127.0.0.1:4000/health 2>/dev/nul
   | sed -n 's/.*"build"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' || true)"
 if [[ "$BUILD_SERVIDO" != "$DEPLOY_SHA" ]]; then
   echo "[EVOLVIA] ERRO: a API responde o build '${BUILD_SERVIDO:-ausente}', e o deploy construiu ${DEPLOY_SHA}."
-  echo "[EVOLVIA] Imagem do cache, contêiner não reiniciado, ou build silenciosamente falho. Nada foi publicado no Nginx."
+  echo "[EVOLVIA] Os serviços já foram iniciados. A configuração do Nginx não foi reaplicada. Confira o estado dos contêineres."
   docker compose ps --all
   exit 1
 fi
