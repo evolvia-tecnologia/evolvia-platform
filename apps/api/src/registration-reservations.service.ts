@@ -355,6 +355,10 @@ export class RegistrationReservationsService {
             where: { slug: slug.trim().toLowerCase() },
             select: {
               id: true, organizationId: true, status: true, registrationMode: true,
+              capabilities: {
+                where: { code: REGISTRATION_HOLD_CAPABILITY },
+                select: { status: true, config: true },
+              },
               registrationForm: { select: { id: true, fields: true, publishedVersion: true } },
             },
           });
@@ -524,7 +528,8 @@ export class RegistrationReservationsService {
           }
 
           const paid = event.registrationMode === RegistrationMode.PAID;
-          const expiresAt = paid ? new Date(now.getTime() + (await this.holdMinutes(tx, event.id)) * 60_000) : null;
+          const hold = event.capabilities?.[0];
+          const expiresAt = paid ? new Date(now.getTime() + readHoldMinutes(hold?.status ?? null, hold?.config) * 60_000) : null;
           const subtotalCents = order.entries.reduce((total, entry) => total + (lotPrices.get(entry.lotId) ?? 0), 0);
           if (!Number.isSafeInteger(subtotalCents)) throw new BadRequestException('Total da compra fora do limite permitido.');
           // Antes da primeira escrita: não prender estoque em PENDING_PAYMENT
@@ -730,6 +735,10 @@ export class RegistrationReservationsService {
               registrationMode: true,
               profileCode: true,
               eventType: true,
+              capabilities: {
+                where: { code: REGISTRATION_HOLD_CAPABILITY },
+                select: { status: true, config: true },
+              },
               registrationForm: { select: { id: true, fields: true, publishedVersion: true } },
             },
           });
@@ -851,7 +860,8 @@ export class RegistrationReservationsService {
           const status = requiresPayment
             ? RegistrationReservationStatus.PENDING_PAYMENT
             : RegistrationReservationStatus.CONFIRMED;
-          const expiresAt = requiresPayment ? new Date(now.getTime() + (await this.holdMinutes(tx, event.id)) * 60_000) : null;
+          const hold = event.capabilities?.[0];
+          const expiresAt = requiresPayment ? new Date(now.getTime() + readHoldMinutes(hold?.status ?? null, hold?.config) * 60_000) : null;
           const confirmedAt = requiresPayment ? null : now;
 
           const reservation = await tx.eventRegistrationReservation.create({
