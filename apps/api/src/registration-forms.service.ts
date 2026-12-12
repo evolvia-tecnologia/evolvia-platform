@@ -7,6 +7,7 @@ import { readPostEventReport } from './post-event-report-reader';
 import { postEventBiReport } from './post-event-bi-report';
 import { PrismaService } from './prisma.service';
 import { RegistrationTermsDocumentService } from './registration-terms-document.service';
+import { CHOICE_FIELD_TYPES, formTextHasInjection, isChoiceFieldType, REGISTRATION_OPTION_CONSTRAINTS, validateChoiceOptions } from './registration-form-options';
 
 type FieldType = 'TEXT' | 'TEXTAREA' | 'EMAIL' | 'PHONE' | 'DOCUMENT' | 'CNPJ' | 'DATE' | 'NUMBER' | 'SELECT' | 'RADIO' | 'CHECKBOX' | 'PHOTO' | 'CONSENT' | 'REGISTRATION_TYPE';
 type FieldOption = { id: string; label: string };
@@ -29,7 +30,7 @@ export type RegistrationField = {
 };
 export type SaveRegistrationFormInput = { expectedRevision: number; fields: RegistrationField[] };
 
-const ESSENTIAL_FIELDS: RegistrationField[] = [
+export const ESSENTIAL_FIELDS: RegistrationField[] = [
   { id: 'essential-full-name', code: 'full_name', label: 'Nome completo', category: 'Identificação', type: 'TEXT', required: true, enabled: true, locked: true },
   { id: 'essential-preferred-name', code: 'preferred_name', label: 'Como deseja ser chamado', category: 'Identificação', type: 'TEXT', required: true, enabled: true, locked: true },
   { id: 'essential-identity-document', code: 'identity_document', label: 'CPF ou documento estrangeiro', category: 'Identificação', type: 'DOCUMENT', required: true, enabled: true, locked: true, sensitive: true, help: 'Informe o CPF ou, para participante estrangeiro, o documento de identificação.' },
@@ -77,6 +78,11 @@ export const REGISTRATION_FIELD_CATALOG = [
   { code: 'selected_workshops', label: 'Minicursos / workshops escolhidos', category: 'Informações do evento', type: 'CHECKBOX', options: [{ id: 'configured_by_event', label: 'Atividades configuradas pelo evento' }] },
   { code: 'accessibility', label: 'Necessidades de acessibilidade', category: 'Acessibilidade', type: 'TEXTAREA', sensitive: true },
 
+  { code: 'team', label: 'Equipe ou assessoria esportiva', category: 'Corrida e esportes', type: 'TEXT', help: 'Opcional. Não reserva kit nem camisa.' },
+  { code: 'estimated_pace', label: 'Ritmo estimado', category: 'Corrida e esportes', type: 'TEXT', help: 'Opcional. Ex.: min/km informado pelo atleta.' },
+  { code: 'emergency_contact', label: 'Contato de emergência', category: 'Corrida e esportes', type: 'TEXTAREA', sensitive: true, help: 'Opcional e sensível. Nome e telefone de quem avisar em emergência.' },
+  { code: 'guardian', label: 'Responsável legal quando necessário', category: 'Corrida e esportes', type: 'TEXTAREA', sensitive: true, help: 'Opcional e sensível. Use quando o regulamento exigir responsável.' },
+
   { code: 'event_communications_consent', label: 'Autorizo receber comunicações sobre este evento', category: 'LGPD e autorizações', type: 'CONSENT' },
   { code: 'future_communications_consent', label: 'Autorizo receber comunicações de futuros eventos', category: 'LGPD e autorizações', type: 'CONSENT' },
   { code: 'image_use_consent', label: 'Autorizo o uso de imagem', category: 'LGPD e autorizações', type: 'CONSENT' },
@@ -91,9 +97,6 @@ export const REGISTRATION_SYSTEM_FIELDS = [
 
 const TYPES = new Set<FieldType>(['TEXT', 'TEXTAREA', 'EMAIL', 'PHONE', 'DOCUMENT', 'CNPJ', 'DATE', 'NUMBER', 'SELECT', 'RADIO', 'CHECKBOX', 'PHOTO', 'CONSENT', 'REGISTRATION_TYPE']);
 
-function formTextHasInjection(value: string): boolean {
-  return /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(value) || /[<>`]|\$\{|javascript\s*:/iu.test(value);
-}
 const OPERATORS = new Set(['EQUALS', 'NOT_EQUALS']);
 
 @Injectable()
@@ -131,6 +134,8 @@ export class RegistrationFormsService {
       registrationCategories,
       systemFields: REGISTRATION_SYSTEM_FIELDS,
       termsDocument: await this.termsDocuments.current(event.organizationId!, event.id),
+      choiceFieldTypes: CHOICE_FIELD_TYPES,
+      optionConstraints: REGISTRATION_OPTION_CONSTRAINTS,
       publicRegistrationEnabled: false,
       message: 'A ficha pode ser preparada e testada, mas a inscrição pública permanece bloqueada até o Go/No-Go da Fase 2.',
     };
@@ -204,7 +209,7 @@ export class RegistrationFormsService {
       const priorIds = new Set(ids);
       ids.add(id); codes.add(code);
       if (!TYPES.has(field.type)) throw new BadRequestException('Tipo de campo não permitido.');
-      const options = field.options?.map((option) => ({ id: this.safeId(option.id, 'identificador da opção'), label: this.text(option.label, 1, 100, 'opção') }));
+      const options = isChoiceFieldType(field.type) ? validateChoiceOptions(field.options) : undefined;
       if (field.appliesToCategoryIds !== undefined && !Array.isArray(field.appliesToCategoryIds)) {
         throw new BadRequestException('Seleção de categorias inválida para o campo.');
       }
@@ -220,9 +225,6 @@ export class RegistrationFormsService {
       }
       if (appliesToCategoryIds.length && ESSENTIAL_FIELDS.some((item) => item.code === code)) {
         throw new BadRequestException('Campos essenciais precisam aparecer em todas as categorias.');
-      }
-      if ((field.type === 'SELECT' || field.type === 'RADIO' || field.type === 'CHECKBOX') && (!options || options.length < 1 || options.length > 50)) {
-        throw new BadRequestException('Campos de escolha precisam ter entre 1 e 50 opções.');
       }
       return {
         id, code, label,

@@ -15,6 +15,7 @@ import {
   publicRegistrationSummaryTitle,
 } from '../lib/public-registration-cta';
 import EvaScreenSupport from './eva-screen-support';
+import RegistrationHoldNotice from './registration-hold-notice';
 import RegistrationRefundNotice from './registration-refund-notice';
 import styles from './public-registration-form.module.css';
 
@@ -482,6 +483,7 @@ function RegistrationForm({
         : <p>Escolha a categoria e o lote. O resumo acompanha o valor antes de reservar.</p>}
       {!offerLotId && options.event.registrationMode === 'PAID' && options.categories.some((item) => item.lots.some((offer) => offer.priceCents > 0)) &&
         <Link className={styles.waitlistLink} href={'/evento/' + encodeURIComponent(slug) + '/inscricao/grupo'}>Inscrever de 2 a 10 pessoas em um único pedido</Link>}
+      {options.event.registrationMode === 'PAID' && <RegistrationHoldNotice minutes={options.reservationMinutes} />}
       {waitlistNotice}
     </header>
     {preface}
