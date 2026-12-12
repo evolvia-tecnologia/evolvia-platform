@@ -1,0 +1,49 @@
+# Experimental override; never enable on an active deployment without acceptance.
+services:
+  api:
+    environment:
+      EVOLVIA_TRUSTED_PROXY_IPS: ${EVOLVIA_MASTER_PROXY_IP:?exact sidecar IP required}
+    networks:
+      evolvia-internal: {}
+      master-proxy: {}
+  master-proxy:
+    image: ${EVOLVIA_MASTER_PROXY_IMAGE:?reviewed nginx image digest required}
+    user: "33:33"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        test -d /run/evolvia-proxy
+        test -w /run/evolvia-proxy
+        test "$$(stat -c '%u:%g:%a' /run/evolvia-proxy)" = "33:33:700"
+        rm -f /run/evolvia-proxy/api.sock
+        exec nginx -c /etc/nginx/master-proxy.conf -g 'daemon off;'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp"]
+    restart: "no"
+    volumes:
+      - type: bind
+        source: ${EVOLVIA_MASTER_PROXY_SOCKET_DIR:?private socket directory required}
+        target: /run/evolvia-proxy
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./infra/nginx/master-proxy-isolation.conf
+        target: /etc/nginx/master-proxy.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      master-proxy:
+        ipv4_address: ${EVOLVIA_MASTER_PROXY_IP:?exact sidecar IP required}
+networks:
+  master-proxy:
+    internal: true
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${EVOLVIA_MASTER_PROXY_SUBNET:?dedicated nonoverlapping subnet required}
