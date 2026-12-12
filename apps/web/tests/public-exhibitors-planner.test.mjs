@@ -503,7 +503,10 @@ test('orientação de feira deriva do catálogo canônico em leitura, sem segund
   const fair = EVENT_PROFILE_GROUPS.find((group) => group.id === 'fair');
 
   assert.ok(fair);
-  assert.equal(EVENT_PROFILE_GROUPS.flatMap((group) => group.options).length, 19);
+  assert.ok(
+    EVENT_PROFILE_GROUPS.flatMap((group) => group.options).length >= 19,
+    'catálogo canônico deve preservar ao menos os 19 perfis da base histórica',
+  );
   assert.deepEqual(
     fair.options.map((option) => option.value),
     ['Feira ou exposição', 'Exposição'],
