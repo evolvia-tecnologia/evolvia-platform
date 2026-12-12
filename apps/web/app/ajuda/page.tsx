@@ -33,6 +33,9 @@ export default function HelpIndexPage() {
           </li>
           <li>
             <Link href="/ajuda/planejar-eposters">Planejar e-posters</Link>
+            <Link href="/ajuda/planejar-programacao">Planejar programação</Link>
+            <Link href="/ajuda/planejar-controle-acesso">Planejar controle de acesso</Link>
+            <Link href="/ajuda/planejar-credenciamento">Planejar credenciamento</Link>
             <p>Organize a sessão de e-posters antes de abrir o envio.</p>
           </li>
         </ul>
