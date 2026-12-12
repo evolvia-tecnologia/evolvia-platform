@@ -1,29 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ACOES, ESTADOS, decidirModeracao } from '../src/platform-moderation-policy.ts';
+import { planejarGravacao } from '../src/platform-moderation-transaction.ts';
 
 /**
- * As duas CHECK de "PlatformEventModeration", copiadas da migration
- * 20261118170000_platform_event_moderation:
+ * Contrato entre a política e o esquema, lido do esquema REAL.
  *
- *   state = 'ATIVO' OR originalEventStatus IS NOT NULL
- *   state <> 'ATIVO' OR originalEventStatus IS NULL
- *
- * Se a política produzir um par que viole uma delas, a escrita falha em tempo
- * de execução — erro 500 numa ação de moderação, no pior momento possível.
- * Este arquivo existe para que isso falhe aqui, e não lá.
+ * As duas CHECK de fotografia que este arquivo espelhava saíram do banco junto
+ * com a coluna `originalEventStatus`, pela decisão arquitetural de 12/12/2026:
+ * a moderação não escreve `Event.status`, logo não há status a guardar nem a
+ * devolver. O contrato que resta é o INVERSO do antigo, e vale afirmá-lo contra
+ * os arquivos e não de memória: se alguém reintroduzir a coluna na migration
+ * sem reintroduzir o código, ou o contrário, este arquivo reprova.
  */
-const fotografiaObrigatoria = (linha) => linha.state === 'ATIVO' || linha.originalEventStatus !== null;
-const ativoSemFotografia = (linha) => linha.state !== 'ATIVO' || linha.originalEventStatus === null;
-
-/** Aplica o veredito à linha, como a transação faria. */
-function aplicar(linha, veredito) {
-  return {
-    state: veredito.estadoNovo,
-    originalEventStatus:
-      veredito.statusOriginalNovo === undefined ? linha.originalEventStatus : veredito.statusOriginalNovo,
-  };
-}
+const aqui = dirname(fileURLToPath(import.meta.url));
+const SQL = readFileSync(join(aqui, '../prisma/migrations/20261118170000_platform_event_moderation/migration.sql'), 'utf8');
+const PRISMA = readFileSync(join(aqui, '../prisma/platform-moderation.prisma'), 'utf8');
 
 const STATUS = ['DRAFT', 'PUBLISHED', 'READY_TO_PUBLISH'];
 
@@ -38,38 +33,50 @@ const pedido = (over) => ({
   ...over,
 });
 
-test('nenhuma transição permitida viola as CHECK do banco', () => {
+test('o esquema NÃO tem coluna de status de evento na moderação', () => {
+  for (const sumido of ['originalEventStatus', 'fotografia_obrigatoria', 'ativo_sem_fotografia']) {
+    assert.equal(SQL.includes(sumido), false,
+      `a migration voltou a ter "${sumido}": a moderação não guarda status de evento`);
+    assert.equal(PRISMA.includes(sumido), false, `o modelo Prisma voltou a ter "${sumido}"`);
+  }
+  // E o que SOBRA na trilha é a observação, não um par antes/depois.
+  assert.equal(SQL.includes('eventStatusBefore'), false, 'antes/depois voltou: não há depois diferente do antes');
+  assert.equal(SQL.includes('eventStatusAfter'), false, 'antes/depois voltou: não há depois diferente do antes');
+  assert.match(SQL, /"eventStatusObserved" VARCHAR\(32\) NOT NULL/u,
+    'a trilha precisa registrar o ponto do ciclo de vida em que o evento estava');
+  assert.match(PRISMA, /eventStatusObserved\s+String\s+@db\.VarChar\(32\)/u);
+});
+
+test('nenhuma transição permitida produz coluna de status, em nenhum caminho', () => {
   let permitidas = 0;
   for (const acao of ACOES) {
     for (const estadoAtual of ESTADOS) {
       for (const statusDoEvento of STATUS) {
-        // Linha de partida coerente com o próprio banco: fora de ATIVO, a
-        // fotografia existe; em ATIVO, não.
         for (const estadoAnterior of ['ATIVO', 'SUSPENSO']) {
-          const linha = {
-            state: estadoAtual,
-            originalEventStatus: estadoAtual === 'ATIVO' ? null : 'PUBLISHED',
-          };
-          assert.ok(fotografiaObrigatoria(linha) && ativoSemFotografia(linha), 'a linha de partida já viola o banco');
-
-          const veredito = decidirModeracao(pedido({
-            acao, estadoAtual, statusDoEvento,
-            statusOriginal: linha.originalEventStatus,
-            estadoAnterior,
-          }));
+          const veredito = decidirModeracao(pedido({ acao, estadoAtual, statusDoEvento, estadoAnterior }));
           if (!veredito.permitido) continue;
           permitidas += 1;
-
-          const depois = aplicar(linha, veredito);
-          assert.ok(fotografiaObrigatoria(depois),
-            `${acao} de ${estadoAtual} deixou ${depois.state} sem fotografia: "liberar" não teria para onde voltar`);
-          assert.ok(ativoSemFotografia(depois),
-            `${acao} de ${estadoAtual} deixou ATIVO com fotografia residual`);
+          const plano = planejarGravacao({
+            eventId: 'evt-1', organizationId: 'org-1', acao, veredito,
+            classificacao: 'VIOLACAO_DE_REGRA',
+            linhaAtual: estadoAtual === 'ATIVO' ? null : { state: estadoAtual, previousState: estadoAnterior },
+            statusDoEvento, atorUserId: 'usr_master', segundaAprovacaoPor: 'usr_segundo',
+            correlationId: 'corr-1',
+          });
+          const onde = `${acao} de ${estadoAtual} com status ${statusDoEvento}`;
+          assert.equal(plano.gravar, true, `${onde}: ${plano.motivo}`);
+          for (const coluna of ['originalEventStatus', 'eventStatusBefore', 'eventStatusAfter', 'status']) {
+            assert.equal(Object.prototype.hasOwnProperty.call(plano.moderacao, coluna), false,
+              `${onde}: a escrita de estado voltou a carregar ${coluna}`);
+            assert.equal(Object.prototype.hasOwnProperty.call(plano.trilha, coluna), false,
+              `${onde}: a trilha voltou a carregar ${coluna}`);
+          }
+          assert.equal(plano.trilha.eventStatusObserved, statusDoEvento, `${onde}: observação errada na trilha`);
         }
       }
     }
   }
-  assert.ok(permitidas >= 10, `só ${permitidas} transições permitidas: o laço não está exercitando o esperado`);
+  assert.equal(permitidas, 30, `permitidas ${permitidas}, esperadas 30`);
 });
 
 test('a CHECK de segunda aprovação concorda com a política', () => {
@@ -78,15 +85,15 @@ test('a CHECK de segunda aprovação concorda com a política', () => {
     acao !== 'REMOVER' || (aprovador !== '' && aprovador !== ator);
 
   const permitido = decidirModeracao(pedido({
-    acao: 'remover', estadoAtual: 'SUSPENSO', statusDoEvento: 'SUSPENDED', statusOriginal: 'PUBLISHED',
+    acao: 'remover', estadoAtual: 'SUSPENSO', statusDoEvento: 'PUBLISHED',
   }));
   assert.equal(permitido.permitido, true);
   assert.ok(checkDoBanco('REMOVER', 'usr_master', 'usr_segundo'));
 
   for (const aprovador of ['', 'usr_master']) {
     const d = decidirModeracao(pedido({
-      acao: 'remover', estadoAtual: 'SUSPENSO', statusDoEvento: 'SUSPENDED',
-      statusOriginal: 'PUBLISHED', segundaAprovacaoPor: aprovador,
+      acao: 'remover', estadoAtual: 'SUSPENSO', statusDoEvento: 'PUBLISHED',
+      segundaAprovacaoPor: aprovador,
     }));
     assert.equal(d.permitido, false, `a política aceitou aprovador "${aprovador}" que o banco recusaria`);
     assert.equal(checkDoBanco('REMOVER', 'usr_master', aprovador), false, 'a CHECK do banco deveria recusar também');

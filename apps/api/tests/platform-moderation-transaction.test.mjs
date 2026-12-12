@@ -58,10 +58,27 @@ function clienteFalso(falharEm = '', contagens = {}) {
     tx: {
       platformEventModeration: { create: registrar('moderacao'), updateMany: conta('moderacao') },
       platformEventModerationEvent: { create: registrar('trilha') },
-      event: { updateMany: conta('evento') },
+      // ARMADILHA, e não omissão: `ClienteTransacional` não declara `event`,
+      // então este ramo é inalcançável enquanto a decisão de 12/12/2026 valer.
+      // Ele existe para que, se alguém voltar a escrever `Event.status` aqui, a
+      // escrita APAREÇA em `chamadas` e os casos abaixo reprovem — em vez de o
+      // teste quebrar com "cannot read property of undefined", que é falha de
+      // andaime e não de comportamento.
+      event: {
+        update: registrar('ESCREVEU_EM_EVENT'),
+        updateMany: conta('ESCREVEU_EM_EVENT'),
+        upsert: registrar('ESCREVEU_EM_EVENT'),
+      },
     },
   };
 }
+
+/** Nenhuma escrita em `Event`, afirmado sobre a sequência inteira. */
+const semEscritaEmEvent = (chamadas, onde) => {
+  const invasoras = chamadas.filter((c) => c.nome === 'ESCREVEU_EM_EVENT');
+  assert.deepEqual(invasoras, [],
+    `${onde}: a moderação voltou a escrever em Event — ${invasoras.length} escrita(s)`);
+};
 
 // --- nomeação da ação -------------------------------------------------------
 
@@ -111,47 +128,80 @@ test('aplicarPlano recusa plano não gravável em vez de escrever parcialmente',
 
 // --- as duas CHECK, conferidas antes de qualquer escrita --------------------
 
-test('estado fora de ATIVO sem fotografia é recusado aqui, não pelo PostgreSQL', () => {
-  // Veredito forjado: a política não produz isto, mas um caminho futuro pode.
-  const veredito = {
-    permitido: true, motivo: null, idempotente: false,
-    estadoNovo: 'SUSPENSO', statusDoEventoNovo: 'SUSPENDED',
-    statusOriginalNovo: null, motivoTexto: 'x', referencia: 'y',
-  };
-  const plano = planejarGravacao(entrada({ veredito }));
-  assert.equal(plano.gravar, false);
-  assert.equal(plano.motivo, 'fotografia_ausente_fora_de_ativo');
+// Substitui os dois casos das `CHECK` de fotografia, que deixaram de existir
+// junto com a coluna. O que precisa ser garantido mudou de nível: não é mais
+// "a fotografia está coerente", é "não há status de evento em jogo". Este caso
+// percorre as quatro ações, os três estados e os sete status, e afirma as duas
+// coisas de uma vez — o plano não carrega status, e a aplicação não escreve em
+// `Event`.
+test('NENHUMA ação escreve em Event, em nenhum estado, vindo de nenhum status', async () => {
+  let aplicados = 0;
+  for (const acao of ACOES) {
+    for (const partida of [
+      { estadoAtual: 'ATIVO', linha: null },
+      { estadoAtual: 'SUSPENSO', linha: { state: 'SUSPENSO' } },
+      { estadoAtual: 'REMOVIDO', linha: { state: 'REMOVIDO', previousState: 'SUSPENSO' } },
+    ]) {
+      for (const statusDoEvento of STATUS_DO_EVENTO) {
+        const veredito = decidirModeracao(pedido({
+          acao, estadoAtual: partida.estadoAtual, statusDoEvento,
+          estadoAnterior: partida.linha?.previousState ?? 'SUSPENSO',
+          permitirSemSuspensaoPrevia: true, segundaAprovacaoPor: 'master-2',
+        }));
+        if (!veredito.permitido) continue;
+        const plano = planejarGravacao(entrada({
+          acao, veredito, statusDoEvento, linhaAtual: partida.linha,
+          segundaAprovacaoPor: 'master-2',
+        }));
+        const onde = `${acao} de ${partida.estadoAtual} com status ${statusDoEvento}`;
+        assert.equal(plano.gravar, true, `${onde}: ${plano.motivo}`);
+        assert.equal('statusDoEventoNovo' in plano, false, `${onde}: plano voltou a carregar status`);
+        assert.equal('originalEventStatus' in plano.moderacao, false, `${onde}: escrita voltou a ter fotografia`);
+        assert.equal('originalEventStatus' in plano.linhaResultante, false, `${onde}: linha resultante tem fotografia`);
+
+        const { tx, chamadas } = clienteFalso();
+        await aplicarPlano(tx, plano);
+        semEscritaEmEvent(chamadas, onde);
+        assert.deepEqual(chamadas.map((c) => c.nome), ['moderacao', 'trilha'], `${onde}: ordem ou número de escritas mudou`);
+        aplicados += 1;
+      }
+    }
+  }
+  // Número EXATO, e não mínimo: 4 ações x 3 estados x 7 status dão 84
+  // combinações, das quais 35 têm veredito permitido — suspender só de ATIVO
+  // (7), liberar só de SUSPENSO (7), remover de ATIVO e de SUSPENSO (14),
+  // restaurar só de REMOVIDO (7). Um mínimo passaria tanto se a varredura
+  // encolhesse quanto se uma transição nova fosse liberada sem ninguém notar.
+  assert.equal(aplicados, 35, `aplicadas ${aplicados} transições, esperadas 35`);
 });
 
-test('fotografia residual em ATIVO é recusada aqui, não pelo PostgreSQL', () => {
-  const veredito = {
-    permitido: true, motivo: null, idempotente: false,
-    estadoNovo: 'ATIVO', statusDoEventoNovo: 'PUBLISHED',
-    statusOriginalNovo: undefined, motivoTexto: 'x', referencia: 'y',
-  };
-  const plano = planejarGravacao(entrada({
-    acao: 'liberar', veredito,
-    linhaAtual: { state: 'SUSPENSO', originalEventStatus: 'PUBLISHED' },
-  }));
-  assert.equal(plano.gravar, false);
-  assert.equal(plano.motivo, 'fotografia_residual_em_ativo');
+test('status terminal não precisa de regra própria: nada é escrito em Event de todo modo', async () => {
+  for (const statusDoEvento of ['FINISHED', 'CANCELLED']) {
+    const veredito = decidirModeracao(pedido({ statusDoEvento }));
+    const plano = planejarGravacao(entrada({ veredito, statusDoEvento }));
+    assert.equal(plano.gravar, true);
+    assert.equal(plano.trilha.eventStatusObserved, statusDoEvento,
+      'a trilha tem de registrar que o evento já estava encerrado quando foi moderado');
+    const { tx, chamadas } = clienteFalso();
+    await aplicarPlano(tx, plano);
+    semEscritaEmEvent(chamadas, `moderar evento ${statusDoEvento}`);
+  }
 });
 
-test('toda transição permitida pela política gera linha que satisfaz as duas CHECK', () => {
+test('toda transição permitida pela política gera plano gravável', () => {
   const partidas = [
     { estadoAtual: 'ATIVO', linha: null },
-    { estadoAtual: 'SUSPENSO', linha: { state: 'SUSPENSO', originalEventStatus: 'PUBLISHED' } },
-    { estadoAtual: 'REMOVIDO', linha: { state: 'REMOVIDO', previousState: 'SUSPENSO', originalEventStatus: 'PUBLISHED' } },
-    { estadoAtual: 'REMOVIDO', linha: { state: 'REMOVIDO', previousState: 'ATIVO', originalEventStatus: 'DRAFT' } },
+    { estadoAtual: 'SUSPENSO', linha: { state: 'SUSPENSO' } },
+    { estadoAtual: 'REMOVIDO', linha: { state: 'REMOVIDO', previousState: 'SUSPENSO' } },
+    { estadoAtual: 'REMOVIDO', linha: { state: 'REMOVIDO', previousState: 'ATIVO' } },
   ];
   let permitidas = 0;
   for (const { estadoAtual, linha } of partidas) {
     for (const acao of ACOES) {
       const veredito = decidirModeracao(pedido({
         acao, estadoAtual,
-        statusOriginal: linha?.originalEventStatus ?? null,
         estadoAnterior: linha?.previousState ?? null,
-        statusDoEvento: estadoAtual === 'ATIVO' ? 'PUBLISHED' : 'SUSPENDED',
+        statusDoEvento: 'PUBLISHED',
         permitirSemSuspensaoPrevia: true,
         segundaAprovacaoPor: 'master-2',
       }));
@@ -159,16 +209,10 @@ test('toda transição permitida pela política gera linha que satisfaz as duas 
       permitidas += 1;
       const plano = planejarGravacao(entrada({
         acao, veredito, linhaAtual: linha,
-        statusDoEvento: estadoAtual === 'ATIVO' ? 'PUBLISHED' : 'SUSPENDED',
-        segundaAprovacaoPor: 'master-2',
+        statusDoEvento: 'PUBLISHED', segundaAprovacaoPor: 'master-2',
       }));
       assert.equal(plano.gravar, true, `${estadoAtual} -> ${acao}: ${plano.motivo}`);
-      const { state, originalEventStatus } = plano.linhaResultante;
-      if (state === 'ATIVO') {
-        assert.equal(originalEventStatus, null, `${estadoAtual} -> ${acao}: fotografia residual em ATIVO`);
-      } else {
-        assert.notEqual(originalEventStatus, null, `${estadoAtual} -> ${acao}: fotografia ausente fora de ATIVO`);
-      }
+      assert.equal(plano.linhaResultante.state, veredito.estadoNovo, `${estadoAtual} -> ${acao}`);
     }
   }
   assert.ok(permitidas >= 6, `só ${permitidas} transições permitidas: a varredura não cobriu o esperado`);
@@ -176,80 +220,69 @@ test('toda transição permitida pela política gera linha que satisfaz as duas 
 
 // --- a propriedade que impede publicar o que nunca foi publicado ------------
 
-test('ida e volta pelo plano devolve o status EXATO, para todo status possível', () => {
-  for (const status of STATUS_DO_EVENTO) {
-    const suspender = decidirModeracao(pedido({ statusDoEvento: status }));
-    const planoIda = planejarGravacao(entrada({ veredito: suspender, statusDoEvento: status }));
-    assert.equal(planoIda.gravar, true, status);
-    assert.equal(planoIda.linhaResultante.originalEventStatus, status);
+// "ida e volta devolve o status EXATO" saiu daqui: descrevia o desfazer de uma
+// escrita que não acontece mais. O que sobra, e é mais forte, está no caso
+// exaustivo acima — o status do evento nunca entra no plano.// --- preservar x apagar a fotografia ---------------------------------------
 
-    const liberar = decidirModeracao(pedido({
-      acao: 'liberar', estadoAtual: 'SUSPENSO',
-      statusOriginal: planoIda.linhaResultante.originalEventStatus,
-      statusDoEvento: 'SUSPENDED',
-    }));
-    const planoVolta = planejarGravacao(entrada({
-      acao: 'liberar', veredito: liberar, statusDoEvento: 'SUSPENDED',
-      linhaAtual: planoIda.linhaResultante,
-    }));
-    assert.equal(planoVolta.gravar, true, status);
-    assert.equal(planoVolta.statusDoEventoNovo, status, `${status} não voltou idêntico`);
-    assert.equal(planoVolta.trilha.eventStatusAfter, status);
-    assert.equal(planoVolta.linhaResultante.originalEventStatus, null);
-  }
-});
-
-// --- preservar x apagar a fotografia ---------------------------------------
-
-test('preservar a fotografia OMITE a coluna no update, em vez de mandar nulo', () => {
-  // Remover vindo de SUSPENSO preserva o original. Mandar `null` apagaria a
-  // fotografia e a restauração perderia para onde voltar.
+// Era "preservar a fotografia OMITE a coluna no update". A fotografia saiu do
+// esquema, então não há o que omitir nem o que preservar. O que precisa seguir
+// garantido é que a escrita de estado não carregue coluna de status alguma —
+// mandá-la agora seria erro de banco.
+test('a escrita da moderação não carrega nenhuma coluna de status', () => {
   const veredito = decidirModeracao(pedido({
-    acao: 'remover', estadoAtual: 'SUSPENSO', statusOriginal: 'PUBLISHED',
-    statusDoEvento: 'SUSPENDED', segundaAprovacaoPor: 'master-2',
+    acao: 'remover', estadoAtual: 'SUSPENSO',
+    statusDoEvento: 'PUBLISHED', segundaAprovacaoPor: 'master-2',
   }));
-  assert.equal(veredito.statusOriginalNovo, undefined);
   const plano = planejarGravacao(entrada({
-    acao: 'remover', veredito, statusDoEvento: 'SUSPENDED',
-    linhaAtual: { state: 'SUSPENSO', originalEventStatus: 'PUBLISHED' },
-    segundaAprovacaoPor: 'master-2',
+    acao: 'remover', veredito, statusDoEvento: 'PUBLISHED',
+    linhaAtual: { state: 'SUSPENSO' }, segundaAprovacaoPor: 'master-2',
   }));
   assert.equal(plano.gravar, true);
-  assert.equal(Object.prototype.hasOwnProperty.call(plano.moderacao, 'originalEventStatus'), false,
-    'o update mandaria originalEventStatus e sobrescreveria a fotografia preservada');
-  assert.equal(plano.linhaResultante.originalEventStatus, 'PUBLISHED');
-  assert.equal(plano.trilha.originalEventStatus, 'PUBLISHED');
+  for (const coluna of ['originalEventStatus', 'eventStatusBefore', 'eventStatusAfter', 'status']) {
+    assert.equal(Object.prototype.hasOwnProperty.call(plano.moderacao, coluna), false,
+      `a escrita voltou a carregar ${coluna}`);
+  }
+  assert.equal(plano.moderacao.previousState, 'SUSPENSO',
+    'o estado anterior continua necessário: é o que a restauração lê');
 });
 
-test('liberar apaga a fotografia explicitamente', () => {
+// "ida e volta devolve o status EXATO" e "liberar apaga a fotografia" saíram
+// daqui: as duas descreviam o desfazer de uma escrita que não acontece mais. O
+// que sobra, e é mais forte, está no caso exaustivo acima — o status do evento
+// nunca entra no plano, então não há ida, volta nem fotografia a apagar.
+test('liberar devolve a linha a ATIVO sem nenhum vestígio de status', () => {
   const veredito = decidirModeracao(pedido({
-    acao: 'liberar', estadoAtual: 'SUSPENSO', statusOriginal: 'DRAFT', statusDoEvento: 'SUSPENDED',
+    acao: 'liberar', estadoAtual: 'SUSPENSO', statusDoEvento: 'DRAFT',
   }));
   const plano = planejarGravacao(entrada({
-    acao: 'liberar', veredito, statusDoEvento: 'SUSPENDED',
-    linhaAtual: { state: 'SUSPENSO', originalEventStatus: 'DRAFT' },
+    acao: 'liberar', veredito, statusDoEvento: 'DRAFT',
+    linhaAtual: { state: 'SUSPENSO' },
   }));
-  assert.equal(plano.moderacao.originalEventStatus, null);
-  assert.equal(plano.linhaResultante.originalEventStatus, null);
+  assert.equal(plano.gravar, true);
+  assert.equal(plano.moderacao.state, 'ATIVO');
+  assert.equal(plano.moderacao.previousState, null);
+  assert.equal('originalEventStatus' in plano.moderacao, false);
+  assert.equal(plano.trilha.eventStatusObserved, 'DRAFT',
+    'a trilha registra que o evento era rascunho quando foi liberado');
 });
 
 // --- previousState ----------------------------------------------------------
 
 test('previousState é guardado ao entrar em REMOVIDO e limpo ao sair', () => {
   const remover = decidirModeracao(pedido({
-    acao: 'remover', estadoAtual: 'SUSPENSO', statusOriginal: 'PUBLISHED',
+    acao: 'remover', estadoAtual: 'SUSPENSO',
     statusDoEvento: 'SUSPENDED', segundaAprovacaoPor: 'master-2',
   }));
   const planoRemover = planejarGravacao(entrada({
     acao: 'remover', veredito: remover, statusDoEvento: 'SUSPENDED',
-    linhaAtual: { state: 'SUSPENSO', originalEventStatus: 'PUBLISHED' },
+    linhaAtual: { state: 'SUSPENSO' },
     segundaAprovacaoPor: 'master-2',
   }));
   assert.equal(planoRemover.moderacao.previousState, 'SUSPENSO');
 
   const restaurar = decidirModeracao(pedido({
     acao: 'restaurar', estadoAtual: 'REMOVIDO', estadoAnterior: 'SUSPENSO',
-    statusOriginal: 'PUBLISHED', statusDoEvento: 'SUSPENDED',
+    statusDoEvento: 'SUSPENDED',
   }));
   const planoRestaurar = planejarGravacao(entrada({
     acao: 'restaurar', veredito: restaurar, statusDoEvento: 'SUSPENDED',
@@ -261,31 +294,22 @@ test('previousState é guardado ao entrar em REMOVIDO e limpo ao sair', () => {
 
 // --- trilha fiel ao que foi escrito ----------------------------------------
 
-test('a trilha registra o antes e o depois do status, sem inferir', () => {
-  const veredito = decidirModeracao(pedido({ statusDoEvento: 'READY_TO_PUBLISH' }));
-  const plano = planejarGravacao(entrada({ veredito, statusDoEvento: 'READY_TO_PUBLISH' }));
-  assert.equal(plano.trilha.eventStatusBefore, 'READY_TO_PUBLISH');
-  assert.equal(plano.trilha.eventStatusAfter, 'SUSPENDED');
-  assert.equal(plano.trilha.fromState, 'ATIVO');
-  assert.equal(plano.trilha.toState, 'SUSPENSO');
-});
-
-test('sem mudança de status, o depois é igual ao antes', () => {
-  const veredito = {
-    permitido: true, motivo: null, idempotente: false,
-    estadoNovo: 'SUSPENSO', statusDoEventoNovo: null,
-    statusOriginalNovo: 'PUBLISHED', motivoTexto: 'x', referencia: 'y',
-  };
-  const plano = planejarGravacao(entrada({ veredito, statusDoEvento: 'PUBLISHED' }));
-  assert.equal(plano.gravar, true);
-  assert.equal(plano.statusDoEventoNovo, null);
-  assert.equal(plano.trilha.eventStatusAfter, 'PUBLISHED');
-  assert.equal(plano.trilha.eventStatusBefore, 'PUBLISHED');
+test('a trilha registra o status OBSERVADO e a transição de estado, sem inferir', () => {
+  for (const statusDoEvento of STATUS_DO_EVENTO) {
+    const veredito = decidirModeracao(pedido({ statusDoEvento }));
+    const plano = planejarGravacao(entrada({ veredito, statusDoEvento }));
+    assert.equal(plano.trilha.eventStatusObserved, statusDoEvento, `trilha perdeu o status observado de ${statusDoEvento}`);
+    assert.equal('eventStatusAfter' in plano.trilha, false,
+      'não existe depois diferente do antes: um campo assim só pode mentir');
+    assert.equal('originalEventStatus' in plano.trilha, false);
+    assert.equal(plano.trilha.fromState, 'ATIVO');
+    assert.equal(plano.trilha.toState, 'SUSPENSO');
+  }
 });
 
 // --- obrigatórios e limites -------------------------------------------------
 
-test('correlação, evento, organização e status de partida são obrigatórios', () => {
+test('correlação, evento, organização e status observado são obrigatórios', () => {
   const veredito = decidirModeracao(pedido());
   const casos = [
     [{ correlationId: '' }, 'correlacao_obrigatoria'],
@@ -293,7 +317,7 @@ test('correlação, evento, organização e status de partida são obrigatórios
     [{ correlationId: 'c'.repeat(LIMITE_DA_CORRELACAO + 1) }, 'correlacao_muito_longa'],
     [{ eventId: '' }, 'evento_obrigatorio'],
     [{ organizationId: '' }, 'organizacao_obrigatoria'],
-    [{ statusDoEvento: '' }, 'status_anterior_obrigatorio'],
+    [{ statusDoEvento: '' }, 'status_do_evento_obrigatorio'],
     [{ statusDoEvento: 'S'.repeat(LIMITE_DO_STATUS + 1) }, 'status_muito_longo'],
     [{ acao: 'banir' }, 'acao_sem_equivalente_no_banco'],
   ];
@@ -306,37 +330,38 @@ test('correlação, evento, organização e status de partida são obrigatórios
 
 // --- ordem e atomicidade ----------------------------------------------------
 
-test('aplicarPlano escreve estado, depois status do evento, depois trilha', async () => {
+test('aplicarPlano escreve estado e depois trilha, e nada mais', async () => {
   const veredito = decidirModeracao(pedido());
   const plano = planejarGravacao(entrada({ veredito }));
   const { tx, chamadas } = clienteFalso();
   await aplicarPlano(tx, plano);
-  assert.deepEqual(chamadas.map((c) => c.nome), ['moderacao', 'evento', 'trilha'],
-    'a trilha descreve o que as outras duas fizeram: escrevê-la antes registraria fato não ocorrido');
+  assert.deepEqual(chamadas.map((c) => c.nome), ['moderacao', 'trilha'],
+    'a trilha descreve o que a escrita de estado fez: antes dela registraria fato não ocorrido');
+  semEscritaEmEvent(chamadas, 'suspender um evento publicado');
   assert.equal(chamadas[0].args.data.eventId, 'evt-1');
-  assert.equal(chamadas[1].args.data.status, 'SUSPENDED');
-  assert.equal(chamadas[2].args.data.correlationId, 'corr-1');
+  assert.equal(chamadas[1].args.data.correlationId, 'corr-1');
+  assert.equal(chamadas[1].args.data.eventStatusObserved, 'PUBLISHED');
 });
 
-test('falha ao mudar o status do evento impede a trilha de registrar o que não houve', async () => {
+test('falha ao gravar o estado impede a trilha de registrar o que não houve', async () => {
   const veredito = decidirModeracao(pedido());
   const plano = planejarGravacao(entrada({ veredito }));
-  const { tx, chamadas } = clienteFalso('evento');
+  const { tx, chamadas } = clienteFalso('moderacao');
   await assert.rejects(() => aplicarPlano(tx, plano), /falha injetada/);
-  assert.deepEqual(chamadas.map((c) => c.nome), ['moderacao'],
-    'a trilha foi escrita apesar de a mudança de status ter falhado');
+  assert.deepEqual(chamadas.map((c) => c.nome), [],
+    'a trilha foi escrita apesar de a gravação do estado ter falhado');
 });
 
-test('a criação da linha nunca deixa a fotografia implícita', async () => {
+test('a criação da linha carrega evento e organização, e nenhuma coluna de status', async () => {
   const veredito = decidirModeracao(pedido({ statusDoEvento: 'DRAFT' }));
   const plano = planejarGravacao(entrada({ veredito, statusDoEvento: 'DRAFT' }));
   const { tx, chamadas } = clienteFalso();
   await aplicarPlano(tx, plano);
   const criacao = chamadas[0].args;
-  assert.equal(criacao.data.originalEventStatus, 'DRAFT',
-    'sem linha anterior não há o que preservar, e a CHECK exige valor fora de ATIVO');
   assert.equal(criacao.data.eventId, 'evt-1');
   assert.equal(criacao.data.organizationId, 'org-1');
+  assert.equal('originalEventStatus' in criacao.data, false,
+    'a coluna saiu do esquema: mandá-la seria erro de banco, não preservação');
 });
 
 // HISTÓRICO, e o registro fica porque explica por que o caso mudou de forma.
@@ -352,22 +377,20 @@ test('a criação da linha nunca deixa a fotografia implícita', async () => {
 // INSERT não tem o que avaliar. O caso continua aqui afirmando as duas coisas
 // que seguem importando: a fotografia não é sobrescrita, e nenhuma criação é
 // tentada.
-test('ao preservar a fotografia, a linha existente é atualizada e nada é criado', async () => {
+test('linha existente é atualizada, nada é criado, e o where fixa o estado de partida', async () => {
   const veredito = decidirModeracao(pedido({
-    acao: 'remover', estadoAtual: 'SUSPENSO', statusOriginal: 'PUBLISHED',
-    statusDoEvento: 'SUSPENDED', segundaAprovacaoPor: 'master-2',
+    acao: 'remover', estadoAtual: 'SUSPENSO',
+    statusDoEvento: 'PUBLISHED', segundaAprovacaoPor: 'master-2',
   }));
   const plano = planejarGravacao(entrada({
-    acao: 'remover', veredito, statusDoEvento: 'SUSPENDED',
-    linhaAtual: { state: 'SUSPENSO', originalEventStatus: 'PUBLISHED' },
-    segundaAprovacaoPor: 'master-2',
+    acao: 'remover', veredito, statusDoEvento: 'PUBLISHED',
+    linhaAtual: { state: 'SUSPENSO' }, segundaAprovacaoPor: 'master-2',
   }));
   const { tx, chamadas } = clienteFalso();
   await aplicarPlano(tx, plano);
   const escrita = chamadas[0].args;
 
-  assert.equal(Object.prototype.hasOwnProperty.call(escrita.data, 'originalEventStatus'), false,
-    'mandar a coluna aqui sobrescreveria a fotografia que a restauração vai ler');
+  assert.deepEqual(chamadas.map((c) => c.nome), ['moderacao', 'trilha']);
   assert.equal(escrita.where.eventId, 'evt-1');
   assert.equal(escrita.where.state, 'SUSPENSO',
     'sem o estado no `where`, o plano velho se aplica sobre estado novo');
@@ -376,10 +399,10 @@ test('ao preservar a fotografia, a linha existente é atualizada e nada é criad
 // --- concorrência: o plano só se aplica ao estado de que partiu -------------
 
 test('linha existente só é escrita se ainda estiver no estado de partida', async () => {
-  const veredito = decidirModeracao(pedido({ estadoAtual: 'SUSPENSO', acao: 'liberar', statusOriginal: 'PUBLISHED', statusDoEvento: 'SUSPENDED' }));
+  const veredito = decidirModeracao(pedido({ estadoAtual: 'SUSPENSO', acao: 'liberar', statusDoEvento: 'SUSPENDED' }));
   const plano = planejarGravacao(entrada({
     acao: 'liberar', veredito, statusDoEvento: 'SUSPENDED',
-    linhaAtual: { state: 'SUSPENSO', originalEventStatus: 'PUBLISHED' },
+    linhaAtual: { state: 'SUSPENSO' },
   }));
   assert.equal(plano.gravar, true);
   assert.equal(plano.linhaExistia, true);
@@ -387,10 +410,10 @@ test('linha existente só é escrita se ainda estiver no estado de partida', asy
   const { tx, chamadas } = clienteFalso();
   await aplicarPlano(tx, plano);
 
-  assert.deepEqual(chamadas.map((c) => c.nome), ['moderacao', 'evento', 'trilha']);
-  assert.deepEqual(chamadas[0].args.where, { eventId: 'evt-1', state: 'SUSPENSO' });
-  assert.deepEqual(chamadas[1].args.where, { id: 'evt-1', status: 'SUSPENDED' },
-    'o status do evento também é condicional: a trilha afirma `eventStatusBefore`');
+  assert.deepEqual(chamadas.map((c) => c.nome), ['moderacao', 'trilha']);
+  assert.deepEqual(chamadas[0].args.where, { eventId: 'evt-1', state: 'SUSPENSO' },
+    'sem o estado no `where`, duas moderações concorrentes gravam uma sobre a outra');
+  semEscritaEmEvent(chamadas, 'liberar uma linha existente');
 });
 
 test('plano desatualizado é recusado e a trilha não registra o que não houve', async () => {
@@ -398,10 +421,10 @@ test('plano desatualizado é recusado e a trilha não registra o que não houve'
   // remoção grava primeiro, a liberação atrasada encontra REMOVIDO, a contagem
   // vem zero, e ela precisa FALHAR — antes, devolvia o evento ao ar e ainda
   // registrava `fromState: SUSPENSO`, que já não era o estado da linha.
-  const veredito = decidirModeracao(pedido({ estadoAtual: 'SUSPENSO', acao: 'liberar', statusOriginal: 'PUBLISHED', statusDoEvento: 'SUSPENDED' }));
+  const veredito = decidirModeracao(pedido({ estadoAtual: 'SUSPENSO', acao: 'liberar', statusDoEvento: 'SUSPENDED' }));
   const plano = planejarGravacao(entrada({
     acao: 'liberar', veredito, statusDoEvento: 'SUSPENDED',
-    linhaAtual: { state: 'SUSPENSO', originalEventStatus: 'PUBLISHED' },
+    linhaAtual: { state: 'SUSPENSO' },
   }));
 
   const { tx, chamadas } = clienteFalso('', { moderacao: 0 });
@@ -411,29 +434,19 @@ test('plano desatualizado é recusado e a trilha não registra o que não houve'
     'houve escrita depois da recusa: o estado do evento ou a trilha registraria um fato que não ocorreu');
 });
 
-test('status do evento mudado entre leitura e escrita também recusa', async () => {
-  const veredito = decidirModeracao(pedido());
-  const plano = planejarGravacao(entrada({ veredito }));
 
-  const { tx, chamadas } = clienteFalso('', { evento: 0 });
-  await assert.rejects(() => aplicarPlano(tx, plano), ModeracaoDesatualizadaError);
-
-  assert.deepEqual(chamadas.map((c) => c.nome), ['moderacao', 'evento'],
-    'a trilha foi escrita afirmando um `eventStatusBefore` que já não era verdade');
-});
-
-test('a recusa por desatualização nomeia o alvo e o estado esperado', async () => {
-  const veredito = decidirModeracao(pedido({ estadoAtual: 'SUSPENSO', acao: 'liberar', statusOriginal: 'PUBLISHED', statusDoEvento: 'SUSPENDED' }));
+test('a recusa por desatualização nomeia o evento e o estado esperado', async () => {
+  const veredito = decidirModeracao(pedido({ estadoAtual: 'SUSPENSO', acao: 'liberar', statusDoEvento: 'PUBLISHED' }));
   const plano = planejarGravacao(entrada({
-    acao: 'liberar', veredito, statusDoEvento: 'SUSPENDED',
-    linhaAtual: { state: 'SUSPENSO', originalEventStatus: 'PUBLISHED' },
+    acao: 'liberar', veredito, statusDoEvento: 'PUBLISHED',
+    linhaAtual: { state: 'SUSPENSO' },
   }));
   const { tx } = clienteFalso('', { moderacao: 0 });
   await assert.rejects(() => aplicarPlano(tx, plano), (erro) => {
     assert.equal(erro.name, 'ModeracaoDesatualizadaError');
     assert.equal(erro.eventId, 'evt-1');
     assert.equal(erro.estadoEsperado, 'SUSPENSO');
-    assert.equal(erro.alvo, 'moderacao');
+    assert.equal('alvo' in erro, false, 'o alvo existia para distinguir moderação de Event; não há mais Event');
     return true;
   });
 });

@@ -1,218 +1,166 @@
-// O ciclo de vida encerrado não é apagado por moderação.
-//
-// Decisão de produto em #691/7011426019 e correção pedida em #691/7012008651:
-// evento `FINISHED` ou `CANCELLED` pode ser moderado com motivo e auditoria, e
-// precisa continuar constando como encerrado ANTES, DURANTE e DEPOIS. A
-// restrição administrativa vem da linha de moderação.
-//
-// O defeito que estes casos fixam era meu, e de um tipo específico: o corpo da
-// #691 já declarava que "suspensão pela plataforma não é cancelamento pelo
-// organizador" e que por isso o estado vive em tabela separada — e o código
-// gravava `Event.status = SUSPENDED` em cima de `FINISHED`. A fotografia
-// garantia a volta, mas durante a investigação o histórico deixava de ser fiel,
-// que é exatamente quando ele importa.
-//
-// A varredura de ida-e-volta em `platform-moderation-transaction.test.mjs`
-// cobre `FINISHED` e `CANCELLED`, e segue verde porque alimenta `SUSPENDED`
-// como status atual na volta. Fica o registro de que, nessas duas pontas, ela
-// passa a modelar um estado que não é mais alcançável: o caminho real está
-// aqui.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ACOES, decidirModeracao } from '../src/platform-moderation-policy.ts';
-import {
-  STATUS_TERMINAIS,
-  aplicarPlano,
-  planejarGravacao,
-  statusTerminal,
-} from '../src/platform-moderation-transaction.ts';
+import * as transacao from '../src/platform-moderation-transaction.ts';
+import { aplicarPlano, planejarGravacao } from '../src/platform-moderation-transaction.ts';
+
+/**
+ * HISTÓRICO, e o arquivo continua existindo por causa dele.
+ *
+ * Este arquivo nasceu para uma regra de exceção: se o `Event.status` já era
+ * terminal — `FINISHED` ou `CANCELLED` —, a moderação não o escrevia. Sem a
+ * exceção, suspender um evento finalizado trocava `FINISHED` por `SUSPENDED` e
+ * só o devolvia na liberação; durante toda a investigação o evento deixava de
+ * constar como encerrado, que é justamente quando o histórico precisa ser fiel.
+ *
+ * A decisão arquitetural de 12/12/2026 (fundador) tornou a exceção
+ * desnecessária ao generalizá-la: a moderação NÃO escreve `Event.status` em
+ * nenhum caso. O que era ramo condicional passou a ser propriedade da
+ * construção, e propriedade de construção não tem como ser esquecida num
+ * caminho novo.
+ *
+ * Os casos abaixo afirmam a generalização, e não a exceção. Dois deles existem
+ * para impedir o retorno do caminho antigo: um recusa a volta da exceção
+ * nomeada, outro mostra que status terminal e status comum passaram a ser
+ * tratados do mesmo modo. Um arquivo que só repetisse o caso exaustivo da
+ * suíte de transação seria decoração; estes olham para o mesmo fato pelo lado
+ * da auditoria, que é onde ele foi descoberto.
+ */
+
+const TERMINAIS = ['FINISHED', 'CANCELLED'];
 
 const pedido = (extra = {}) => ({
   acao: 'suspender',
   estadoAtual: 'ATIVO',
-  statusDoEvento: 'FINISHED',
+  statusDoEvento: 'PUBLISHED',
   ehMaster: true,
   atorUserId: 'master-1',
-  classificacao: 'VIOLACAO_DE_REGRA',
-  motivo: 'Denúncia confirmada sobre evento encerrado.',
-  referenciaDoCaso: 'CASO-2026-010',
+  classificacao: 'FRAUDE_SUSPEITA',
+  motivo: 'Fraude confirmada em apuração.',
+  referenciaDoCaso: 'CASO-2026-009',
   ...extra,
 });
 
 const entrada = (extra = {}) => ({
-  eventId: 'evt-terminal',
+  eventId: 'evt-1',
   organizationId: 'org-1',
   acao: 'suspender',
-  classificacao: 'VIOLACAO_DE_REGRA',
+  classificacao: 'FRAUDE_SUSPEITA',
   linhaAtual: null,
-  statusDoEvento: 'FINISHED',
+  statusDoEvento: 'PUBLISHED',
   atorUserId: 'master-1',
-  correlationId: 'corr-terminal',
+  correlationId: 'corr-1',
   ...extra,
 });
 
-/** Cliente transacional de mentira: registra a ORDEM das escritas. */
 function clienteFalso() {
   const chamadas = [];
-  const registrar = (nome) => async (args) => {
+  const registrar = (nome, retorno = {}) => async (args) => {
     chamadas.push({ nome, args });
-    return {};
+    return retorno;
   };
   return {
     chamadas,
     tx: {
       platformEventModeration: {
         create: registrar('moderacao'),
-        updateMany: async (args) => { chamadas.push({ nome: 'moderacao', args }); return { count: 1 }; },
+        updateMany: registrar('moderacao', { count: 1 }),
       },
       platformEventModerationEvent: { create: registrar('trilha') },
+      // Armadilha: inalcançável enquanto a decisão valer. Ver a suíte de
+      // transação, que usa o mesmo recurso.
       event: {
-        updateMany: async (args) => { chamadas.push({ nome: 'evento', args }); return { count: 1 }; },
+        update: registrar('ESCREVEU_EM_EVENT'),
+        updateMany: registrar('ESCREVEU_EM_EVENT', { count: 1 }),
+        upsert: registrar('ESCREVEU_EM_EVENT'),
       },
     },
   };
 }
 
-test('o conjunto terminal é exatamente FINISHED e CANCELLED', () => {
-  assert.deepEqual([...STATUS_TERMINAIS], ['FINISHED', 'CANCELLED']);
-  assert.equal(statusTerminal('FINISHED'), true);
-  assert.equal(statusTerminal('CANCELLED'), true);
-  for (const vivo of ['DRAFT', 'SETUP', 'HOMOLOGATION', 'READY_TO_PUBLISH', 'PUBLISHED', 'SUSPENDED']) {
-    assert.equal(statusTerminal(vivo), false, vivo);
+test('a exceção do status terminal NÃO voltou como caso especial', () => {
+  for (const sumido of ['STATUS_TERMINAIS', 'statusTerminal']) {
+    assert.equal(sumido in transacao, false,
+      `${sumido} voltou: tratar terminal como exceção é mais frágil que não escrever status nenhum`);
   }
 });
 
-for (const status of STATUS_TERMINAIS) {
-  test(`suspender evento ${status} NÃO altera Event.status, e a trilha diz isso`, () => {
-    const veredito = decidirModeracao(pedido({ statusDoEvento: status }));
-    assert.equal(veredito.permitido, true, 'moderar evento terminal é permitido pela decisão de produto');
-    assert.equal(veredito.statusDoEventoNovo, 'SUSPENDED', 'a política segue pedindo SUSPENDED');
+test('moderar evento terminal registra o encerramento na trilha e não escreve em Event', async () => {
+  for (const statusDoEvento of TERMINAIS) {
+    const veredito = decidirModeracao(pedido({ statusDoEvento }));
+    assert.equal(veredito.permitido, true, `suspender falhou em ${statusDoEvento}`);
 
-    const plano = planejarGravacao(entrada({ veredito, statusDoEvento: status }));
+    const plano = planejarGravacao(entrada({ veredito, statusDoEvento }));
+    assert.equal(plano.gravar, true, `${statusDoEvento}: ${plano.motivo}`);
+    assert.equal(plano.trilha.eventStatusObserved, statusDoEvento,
+      'a trilha tem de dizer que o evento já estava encerrado quando foi moderado');
 
-    assert.equal(plano.gravar, true);
-    assert.equal(plano.statusDoEventoNovo, null, `${status} seria sobrescrito por SUSPENDED`);
-    assert.equal(plano.statusPreservadoPorSerTerminal, true, 'a supressão precisa ser afirmada, não inferida de um null');
+    const { tx, chamadas } = clienteFalso();
+    await aplicarPlano(tx, plano);
+    assert.deepEqual(chamadas.map((c) => c.nome), ['moderacao', 'trilha'],
+      `${statusDoEvento}: o número ou a ordem das escritas mudou`);
+    assert.equal(chamadas.some((c) => c.nome === 'ESCREVEU_EM_EVENT'), false,
+      `${statusDoEvento}: um evento encerrado foi reescrito por moderação`);
+  }
+});
 
-    // A restrição existe — só não mora no status do evento.
-    assert.equal(plano.moderacao.state, 'SUSPENSO');
-    assert.equal(plano.linhaResultante.originalEventStatus, status);
-
-    // E a trilha registra o que de fato houve: nada mudou no ciclo de vida.
-    assert.equal(plano.trilha.eventStatusBefore, status);
-    assert.equal(plano.trilha.eventStatusAfter, status);
-  });
-}
-
-test('as quatro ações preservam o status terminal, em todas as partidas alcançáveis', () => {
-  const partidas = [
-    { estadoAtual: 'ATIVO', linha: null },
-    { estadoAtual: 'SUSPENSO', linha: (s) => ({ state: 'SUSPENSO', originalEventStatus: s }) },
-    { estadoAtual: 'REMOVIDO', linha: (s) => ({ state: 'REMOVIDO', previousState: 'SUSPENSO', originalEventStatus: s }) },
-    { estadoAtual: 'REMOVIDO', linha: (s) => ({ state: 'REMOVIDO', previousState: 'ATIVO', originalEventStatus: s }) },
-  ];
-
-  let permitidas = 0;
-  for (const status of STATUS_TERMINAIS) {
-    for (const { estadoAtual, linha: montar } of partidas) {
-      const linha = typeof montar === 'function' ? montar(status) : montar;
-      for (const acao of ACOES) {
-        const veredito = decidirModeracao(pedido({
-          acao,
-          estadoAtual,
-          // O status do evento é o terminal em TODAS as partidas: é justamente
-          // isso que a correção garante, e por isso o cenário é montado assim.
-          statusDoEvento: status,
-          statusOriginal: linha?.originalEventStatus ?? null,
-          estadoAnterior: linha?.previousState ?? null,
-          permitirSemSuspensaoPrevia: true,
-          segundaAprovacaoPor: 'master-2',
-        }));
-        if (!veredito.permitido) continue;
-        permitidas += 1;
-
-        const plano = planejarGravacao(entrada({
-          acao, veredito, linhaAtual: linha, statusDoEvento: status,
-          segundaAprovacaoPor: 'master-2',
-        }));
-        assert.equal(plano.gravar, true, `${status}/${estadoAtual} -> ${acao}: ${plano.motivo}`);
-        assert.equal(
-          plano.statusDoEventoNovo, null,
-          `${status}/${estadoAtual} -> ${acao} escreveria Event.status`,
-        );
-        assert.equal(
-          plano.trilha.eventStatusAfter, status,
-          `${status}/${estadoAtual} -> ${acao}: a trilha afirmaria outro status`,
-        );
-      }
+test('as quatro ações tratam terminal e não terminal do MESMO modo', async () => {
+  // O ponto da generalização: se terminal ainda fosse exceção, haveria
+  // diferença observável entre as duas colunas desta varredura.
+  for (const acao of ACOES) {
+    const registros = {};
+    for (const statusDoEvento of ['PUBLISHED', ...TERMINAIS]) {
+      const veredito = decidirModeracao(pedido({
+        acao,
+        estadoAtual: acao === 'suspender' ? 'ATIVO' : acao === 'liberar' ? 'SUSPENSO' : 'SUSPENSO',
+        estadoAnterior: 'SUSPENSO',
+        statusDoEvento,
+        segundaAprovacaoPor: 'master-2',
+        permitirSemSuspensaoPrevia: true,
+      }));
+      if (!veredito.permitido) continue;
+      const plano = planejarGravacao(entrada({
+        acao, veredito, statusDoEvento,
+        linhaAtual: acao === 'suspender' ? null : { state: 'SUSPENSO' },
+        segundaAprovacaoPor: 'master-2',
+      }));
+      const { tx, chamadas } = clienteFalso();
+      await aplicarPlano(tx, plano);
+      registros[statusDoEvento] = {
+        escritas: chamadas.map((c) => c.nome),
+        estado: plano.moderacao.state,
+        observado: plano.trilha.eventStatusObserved,
+      };
+    }
+    const vistos = Object.keys(registros);
+    if (vistos.length === 0) continue;
+    const base = registros[vistos[0]];
+    for (const status of vistos) {
+      assert.deepEqual(registros[status].escritas, base.escritas,
+        `${acao}: ${status} produziu escritas diferentes de ${vistos[0]}`);
+      assert.equal(registros[status].estado, base.estado,
+        `${acao}: ${status} levou a estado de moderação diferente`);
+      assert.equal(registros[status].observado, status,
+        `${acao}: a trilha de ${status} registrou outro status`);
     }
   }
-  assert.ok(permitidas >= 8, `só ${permitidas} transições permitidas: a varredura não cobriu o esperado`);
 });
 
-test('liberar evento terminal apaga a fotografia e NÃO reabre nada', () => {
-  // O ponto da decisão de produto: liberar/restaurar nunca reabre publicação,
-  // inscrição nem cobrança — porque não há status para reabrir. Nada foi
-  // fechado por moderação.
-  const veredito = decidirModeracao(pedido({
-    acao: 'liberar', estadoAtual: 'SUSPENSO',
-    statusOriginal: 'FINISHED', statusDoEvento: 'FINISHED',
-  }));
-  const plano = planejarGravacao(entrada({
-    acao: 'liberar', veredito, statusDoEvento: 'FINISHED',
-    linhaAtual: { state: 'SUSPENSO', originalEventStatus: 'FINISHED' },
-  }));
+test('liberar evento terminal não reabre nada, porque não havia nada fechado por moderação', async () => {
+  for (const statusDoEvento of TERMINAIS) {
+    const veredito = decidirModeracao(pedido({
+      acao: 'liberar', estadoAtual: 'SUSPENSO', statusDoEvento,
+    }));
+    assert.equal(veredito.permitido, true);
+    const plano = planejarGravacao(entrada({
+      acao: 'liberar', veredito, statusDoEvento, linhaAtual: { state: 'SUSPENSO' },
+    }));
+    assert.equal(plano.moderacao.state, 'ATIVO');
+    assert.equal('originalEventStatus' in plano.moderacao, false);
 
-  assert.equal(plano.gravar, true);
-  assert.equal(plano.moderacao.state, 'ATIVO');
-  assert.equal(plano.linhaResultante.originalEventStatus, null, 'fotografia residual em ATIVO viola a CHECK');
-  assert.equal(plano.statusDoEventoNovo, null, 'liberar escreveria FINISHED de volta por cima de FINISHED');
-  assert.equal(plano.trilha.eventStatusAfter, 'FINISHED');
-});
-
-test('em evento terminal, aplicarPlano faz DUAS escritas e não toca Event', async () => {
-  const veredito = decidirModeracao(pedido({ statusDoEvento: 'CANCELLED' }));
-  const plano = planejarGravacao(entrada({ veredito, statusDoEvento: 'CANCELLED' }));
-  const { tx, chamadas } = clienteFalso();
-
-  await aplicarPlano(tx, plano);
-
-  assert.deepEqual(
-    chamadas.map((c) => c.nome), ['moderacao', 'trilha'],
-    'houve update em Event: o evento deixaria de constar como cancelado durante a moderação',
-  );
-  assert.equal(chamadas[0].args.data.originalEventStatus, 'CANCELLED');
-});
-
-test('CONTROLE POSITIVO: evento PUBLISHED continua indo para SUSPENDED', async () => {
-  // Sem este caso, a suíte passaria por eu ter desligado a mudança de status
-  // inteira em vez de restringi-la aos estados terminais — e aí a suspensão de
-  // um evento no ar deixaria de ter efeito no ciclo de vida.
-  const veredito = decidirModeracao(pedido({ statusDoEvento: 'PUBLISHED' }));
-  const plano = planejarGravacao(entrada({ veredito, statusDoEvento: 'PUBLISHED' }));
-
-  assert.equal(plano.statusDoEventoNovo, 'SUSPENDED', 'a regra terminal vazou para um evento no ar');
-  assert.equal(plano.statusPreservadoPorSerTerminal, false);
-  assert.equal(plano.trilha.eventStatusAfter, 'SUSPENDED');
-
-  const { tx, chamadas } = clienteFalso();
-  await aplicarPlano(tx, plano);
-  assert.deepEqual(chamadas.map((c) => c.nome), ['moderacao', 'evento', 'trilha']);
-  assert.equal(chamadas[1].args.data.status, 'SUSPENDED');
-});
-
-test('a flag não liga quando a política já não queria mudar o status', () => {
-  // Precisão do campo: "preservado por ser terminal" tem de significar que uma
-  // mudança PRETENDIDA foi suprimida. Ligar a flag quando não havia mudança
-  // nenhuma mentiria para quem auditar.
-  const veredito = {
-    permitido: true, motivo: null, idempotente: false,
-    estadoNovo: 'SUSPENSO', statusDoEventoNovo: null,
-    statusOriginalNovo: 'FINISHED', motivoTexto: 'x', referencia: 'y',
-  };
-  const plano = planejarGravacao(entrada({ veredito, statusDoEvento: 'FINISHED' }));
-
-  assert.equal(plano.gravar, true);
-  assert.equal(plano.statusDoEventoNovo, null);
-  assert.equal(plano.statusPreservadoPorSerTerminal, false, 'nada foi suprimido: não havia mudança pretendida');
+    const { tx, chamadas } = clienteFalso();
+    await aplicarPlano(tx, plano);
+    assert.equal(chamadas.some((c) => c.nome === 'ESCREVEU_EM_EVENT'), false,
+      `liberar devolveu ao ar um evento ${statusDoEvento}`);
+  }
 });

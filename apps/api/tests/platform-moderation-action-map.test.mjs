@@ -36,7 +36,6 @@ test('não aceitar nomes internos, poderes administrativos ou herança de protó
 const entrada = {
   estadoAtual: 'SUSPENSO',
   statusDoEvento: 'SUSPENDED',
-  statusOriginal: 'PUBLISHED',
   ehMaster: true,
   atorUserId: 'master-1',
   classificacao: 'VIOLACAO_DE_REGRA',
@@ -44,12 +43,17 @@ const entrada = {
   referenciaDoCaso: 'CASO-001',
 };
 
-test('desbloquear retoma o status original sem publicar um rascunho por engano', () => {
+// Era "desbloquear retoma o status original sem publicar um rascunho por
+// engano". Com a moderação em estado próprio (12/12/2026), desbloquear não
+// retoma status algum: o `Event.status` nunca foi alterado, então o rascunho
+// continua rascunho por construção. O caso afirma agora o que de fato importa.
+test('desbloquear volta ao estado ATIVO sem tocar no status do evento', () => {
   const acao = acaoDeModeracaoAutorizada('desbloquear');
-  const decisao = decidirModeracao({ ...entrada, acao, statusOriginal: 'DRAFT' });
+  const decisao = decidirModeracao({ ...entrada, acao, statusDoEvento: 'DRAFT' });
   assert.equal(decisao.permitido, true);
   assert.equal(decisao.estadoNovo, 'ATIVO');
-  assert.equal(decisao.statusDoEventoNovo, 'DRAFT');
+  assert.equal('statusDoEventoNovo' in decisao, false,
+    'desbloquear voltou a produzir status: um rascunho poderia reaparecer publicado');
 });
 
 test('excluir nunca contorna a exigência de segundo aprovador diferente do ator', () => {

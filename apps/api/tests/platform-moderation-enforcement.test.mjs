@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { OPERACOES } from '../src/platform-moderation-policy.ts';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ESTADOS, OPERACOES, barradasPor } from '../src/platform-moderation-policy.ts';
 import { PONTOS_DE_CONSUMO, estadoDe, podeOperar } from '../src/platform-moderation-enforcement.ts';
+
+const RAIZ_SRC = join(dirname(fileURLToPath(import.meta.url)), '../src');
+const ESTADOS_CONHECIDOS = ESTADOS;
 
 test('evento SEM linha de moderação se comporta como hoje', () => {
   for (const linha of [null, undefined]) {
@@ -59,4 +65,46 @@ test('a decisão devolve o estado observado, para a mensagem não mentir', () =>
   assert.equal(podeOperar({ state: 'SUSPENSO' }, 'nova_inscricao').estado, 'SUSPENSO');
   assert.equal(podeOperar(null, 'nova_inscricao').estado, 'ATIVO');
   assert.equal(podeOperar({ state: 'x' }, 'nova_inscricao').estado, 'INDETERMINADO');
+});
+
+// --- a fiação virou contrato, e não mais promessa ---------------------------
+//
+// Acrescentado com a decisão de 12/12/2026: a moderação deixou de escrever
+// `Event.status`, então a restrição passou a depender INTEIRAMENTE destes
+// pontos. Antes, um ponto sem guard ainda era barrado de raspão porque o evento
+// saía de `PUBLISHED`. Agora não há rede, e por isso o que era documentação
+// passa a ser conferido contra o código.
+test('toda operação que algum estado barra tem guarda LIGADA e conferível no código', () => {
+  const barradas = new Set(ESTADOS_CONHECIDOS.flatMap((estado) => barradasPor(estado)));
+  assert.ok(barradas.size >= 5, `só ${barradas.size} operações barradas: a varredura encolheu`);
+
+  for (const operacao of barradas) {
+    const pontos = PONTOS_DE_CONSUMO.filter((p) => p.operacao === operacao);
+    assert.ok(pontos.length > 0, `${operacao} é barrada e não tem ponto de consumo nomeado`);
+    const ligados = pontos.filter((p) => p.ligado);
+    assert.ok(ligados.length > 0,
+      `${operacao} é barrada e nenhum ponto está ligado: sem Event.status, isso é operação LIBERADA`);
+
+    for (const ponto of ligados) {
+      assert.ok(ponto.arquivos.length > 0, `${operacao}: ponto ligado sem arquivo declarado`);
+      let consultada = false;
+      for (const relativo of ponto.arquivos) {
+        const caminho = join(RAIZ_SRC, relativo);
+        assert.ok(existsSync(caminho), `${operacao}: ${relativo} não existe`);
+        if (readFileSync(caminho, 'utf8').includes(`'${operacao}'`)) consultada = true;
+      }
+      assert.ok(consultada,
+        `${operacao}: nenhum dos arquivos declarados consulta a operação — a fiação é só promessa`);
+    }
+  }
+});
+
+test('operação nunca barrada não precisa de guarda, e isso é deliberado', () => {
+  const barradas = new Set(ESTADOS_CONHECIDOS.flatMap((estado) => barradasPor(estado)));
+  for (const ponto of PONTOS_DE_CONSUMO.filter((p) => !p.ligado)) {
+    assert.equal(barradas.has(ponto.operacao), false,
+      `${ponto.operacao} é barrada por algum estado e está marcada como não ligada`);
+    assert.ok(/nunca barrad/u.test(ponto.efeitoEsperado),
+      `${ponto.operacao} não está ligada e o efeito esperado não diz que ela nunca é barrada`);
+  }
 });
