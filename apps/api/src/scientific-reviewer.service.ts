@@ -4,7 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { AuthorizationService } from './authorization.service';
 import { EVENT_EDITOR_ROLES } from './membership-policy';
 import { PrismaService } from './prisma.service';
-import { AuthorSubmissionPolicyError } from './scientific-author-policy';
+import { AuthorSubmissionPolicyError, assertPlainParticipantText } from './scientific-author-policy';
 import { canReviewerSeeAuthorIdentity, validateReviewForSubmit } from './scientific-review-policy';
 import { canTransitionSubmission } from './scientific-submission-policy';
 import { normalizeReviewerOpinion, normalizeScientificDecision } from './scientific-reviewer-policy';
@@ -316,6 +316,24 @@ export class ScientificReviewerService {
       if (error instanceof AuthorSubmissionPolicyError) throw new BadRequestException(error.message);
       throw error;
     }
+    const input = rawInput as { versionNumber?: unknown; authorMessage?: unknown };
+    const requestedVersion = input.versionNumber;
+    if (requestedVersion !== undefined && (typeof requestedVersion !== 'number' || !Number.isSafeInteger(requestedVersion) || requestedVersion < 1)) {
+      throw new BadRequestException('Informe uma versão válida para registrar a decisão.');
+    }
+    let authorMessage: string | null = null;
+    if (status === 'ACCEPTED_WITH_CHANGES') {
+      if (requestedVersion === undefined) throw new BadRequestException('Informe a versão para solicitar correções.');
+      authorMessage = typeof input.authorMessage === 'string' ? input.authorMessage.trim() : '';
+      if (!authorMessage || authorMessage.length > 2000) {
+        throw new BadRequestException('Informe as alterações para o autor em até 2.000 caracteres.');
+      }
+      try { assertPlainParticipantText(authorMessage, 'Orientação ao autor'); }
+      catch (error) {
+        if (error instanceof AuthorSubmissionPolicyError) throw new BadRequestException(error.message);
+        throw error;
+      }
+    }
     const organizationId = event.organizationId;
     // Read the quorum and decision state in one serializable snapshot.
     // Concurrent review/configuration changes abort instead of authorizing a stale decision.
@@ -332,6 +350,9 @@ export class ScientificReviewerService {
           select: { id: true, status: true, currentVersion: true },
         });
         if (!submission) throw new NotFoundException('Trabalho não encontrado.');
+        if (requestedVersion !== undefined && requestedVersion !== submission.currentVersion) {
+          throw new ConflictException('A versão do trabalho mudou. Atualize antes de decidir.');
+        }
         if (!canTransitionSubmission(submission.status, status)) {
           throw new BadRequestException('Este trabalho ainda não pode receber essa decisão.');
         }
@@ -359,10 +380,17 @@ export class ScientificReviewerService {
           if (!chair) throw new ForbiddenException('Só o coordenador científico pode registrar a decisão deste trabalho.');
         }
         const changed = await tx.scientificSubmission.updateMany({
-          where: { id: submission.id, eventId, organizationId, status: submission.status },
+          where: { id: submission.id, eventId, organizationId, status: submission.status, currentVersion: submission.currentVersion },
           data: { status: status as ScientificSubmissionStatus },
         });
         if (changed.count !== 1) throw new ConflictException('O trabalho mudou durante a decisão. Atualize e tente novamente.');
+        if (authorMessage !== null) {
+          const feedback = await tx.scientificSubmissionVersion.updateMany({
+            where: { submissionId: submission.id, eventId, organizationId, versionNumber: submission.currentVersion },
+            data: { decisionAuthorMessage: authorMessage },
+          });
+          if (feedback.count !== 1) throw new ConflictException('Versão da submissão indisponível para a decisão.');
+        }
         await tx.auditLog.create({
           data: {
             organizationId: organizationId, eventId, actorUserId: userId, action: 'scientific.submission_decided',
