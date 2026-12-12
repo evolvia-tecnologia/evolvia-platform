@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { ModeracaoBloqueouError, revalidarModeracao } from './platform-moderation-enforcement';
 
 type Scope = { reservationId: string; eventId: string; organizationId: string };
 type DayScope = Scope & { day: Date };
@@ -11,7 +12,7 @@ type CheckInRow = {
 };
 
 export class CheckInRecordError extends Error {
-  constructor(readonly code: 'SCOPE' | 'ABSENT' | 'STOCK' | 'SIZE' | 'SIZE_CHANGE' | 'ALREADY') {
+  constructor(readonly code: 'SCOPE' | 'ABSENT' | 'STOCK' | 'SIZE' | 'SIZE_CHANGE' | 'ALREADY' | 'MODERATION') {
     super(code);
     this.name = 'CheckInRecordError';
   }
@@ -59,6 +60,42 @@ async function activeDeliveries(
   return Number(rows[0]?.total ?? 0);
 }
 
+/**
+ * O ponto único por onde a moderação barra o registro de presença (#691).
+ *
+ * Por que AQUI e não em cada serviço: `recordCheckIn`, `recordMaterial` e
+ * `recordDayPresence` são o único caminho de escrita de presença do produto, e
+ * têm três chamadores — o balcão, o check-in por credencial e a catraca. Guarda
+ * em cada chamador é guarda que o próximo chamador esquece; guarda aqui é
+ * propriedade da escrita, e um chamador novo a herda sem saber que ela existe.
+ *
+ * Isto não é redundância do guard do balcão. Antes de 12/12/2026 estes três
+ * caminhos eram barrados de raspão, porque todos exigiam
+ * `Event.status = PUBLISHED` e a suspensão tirava o evento de lá. Com a
+ * moderação em estado próprio, `Event.status` não é mais escrito — e
+ * `check-in.service.ts` e `turnstile.service.ts` voltariam a registrar presença
+ * em evento suspenso. Esta função é o que fecha isso.
+ *
+ * Os estornos também passam por aqui, de propósito: durante uma apuração, a
+ * presença registrada é prova, e desfazê-la é operação de balcão como qualquer
+ * outra.
+ *
+ * Converte para `CheckInRecordError` em vez de deixar passar
+ * `ModeracaoBloqueouError`, porque `event-desk.service.ts` já traduz
+ * `CheckInRecordError` desconhecido para o mesmo "Evento não encontrado." do
+ * guard — a resposta não pode contar que há moderação em curso. Erro de leitura
+ * do banco sobe intacto: escrever sem saber se o evento está barrado é pior que
+ * falhar.
+ */
+async function exigirModeracaoLiberada(tx: Prisma.TransactionClient, scope: Scope): Promise<void> {
+  try {
+    await revalidarModeracao(tx, scope.eventId, 'acesso_operacional');
+  } catch (error) {
+    if (error instanceof ModeracaoBloqueouError) throw new CheckInRecordError('MODERATION');
+    throw error;
+  }
+}
+
 export function activeCheckedInAt(row: { checkedInAt: Date; reversedAt: Date | null } | null | undefined): string | null {
   if (!row || row.reversedAt) return null;
   return row.checkedInAt.toISOString();
@@ -100,6 +137,7 @@ export async function recordCheckIn(
   metadata: Prisma.InputJsonObject,
   repeatedAction?: string,
 ): Promise<{ checkedInAt: Date; alreadyCheckedIn: boolean; restored: boolean }> {
+  await exigirModeracaoLiberada(tx, scope);
   const existing = await tx.eventRegistrationCheckIn.findUnique({
     where: { reservationId: scope.reservationId },
     select: { eventId: true, organizationId: true, checkedInAt: true, reversedAt: true, reversalReason: true },
@@ -155,6 +193,7 @@ export async function reverseCheckIn(
   actorUserId: string,
   reason: string,
 ): Promise<{ reversedAt: Date; checkedInAt: Date }> {
+  await exigirModeracaoLiberada(tx, scope);
   const existing = await tx.eventRegistrationCheckIn.findUnique({
     where: { reservationId: scope.reservationId },
     select: { eventId: true, organizationId: true, checkedInAt: true, reversedAt: true },
@@ -189,6 +228,7 @@ export async function recordMaterial(
   actorUserId: string,
   request?: MaterialSizeRequest,
 ): Promise<{ deliveredAt: Date; alreadyDelivered: boolean; restored: boolean; sizeLabel: string | null; sizeChangeConfirmed: boolean }> {
+  await exigirModeracaoLiberada(tx, scope);
   if (request) return recordSizedMaterial(tx, scope, actorUserId, request);
   const existing = await tx.eventMaterialDelivery.findUnique({
     where: { reservationId: scope.reservationId },
@@ -308,6 +348,7 @@ export async function reverseMaterial(
   actorUserId: string,
   reason: string,
 ): Promise<{ reversedAt: Date }> {
+  await exigirModeracaoLiberada(tx, scope);
   const read = () => tx.eventMaterialDelivery.findUnique({
     where: { reservationId: scope.reservationId },
     select: materialSelect,
@@ -340,6 +381,7 @@ export async function recordDayPresence(
   scope: DayScope,
   actorUserId: string,
 ): Promise<{ recordedAt: Date; alreadyRecorded: boolean; restored: boolean }> {
+  await exigirModeracaoLiberada(tx, scope);
   const existing = await tx.eventDayPresence.findUnique({
     where: { reservationId_day: { reservationId: scope.reservationId, day: scope.day } },
     select: { eventId: true, organizationId: true, recordedAt: true, reversedAt: true, reversalReason: true },
@@ -384,6 +426,7 @@ export async function reverseDayPresence(
   actorUserId: string,
   reason: string,
 ): Promise<{ reversedAt: Date }> {
+  await exigirModeracaoLiberada(tx, scope);
   const existing = await tx.eventDayPresence.findUnique({
     where: { reservationId_day: { reservationId: scope.reservationId, day: scope.day } },
     select: { eventId: true, organizationId: true, recordedAt: true, reversedAt: true },

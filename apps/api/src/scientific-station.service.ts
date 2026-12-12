@@ -4,6 +4,7 @@ import { AuthorizationService } from './authorization.service';
 import { EVENT_EDITOR_ROLES } from './membership-policy';
 import { PrismaService } from './prisma.service';
 import { ScientificFileStorage } from './scientific-file.storage';
+import { podeOperar } from './platform-moderation-enforcement';
 import { ScientificStationPolicyError, StationSearchField, normalizeStationSearch, stationFileName } from './scientific-station-policy';
 
 const ACCEPTED = [ScientificSubmissionStatus.ACCEPTED, ScientificSubmissionStatus.ACCEPTED_WITH_CHANGES];
@@ -164,6 +165,17 @@ export class ScientificStationService {
       select: { id: true, name: true, slug: true, organizationId: true },
     });
     if (!event?.organizationId) throw new NotFoundException('Estação científica indisponível.');
+    // Moderação administrativa (#691): estação pública é divulgação. Busca,
+    // detalhe e e-pôster passam todos por aqui, então a conferência fica em um
+    // lugar só. Mesma frase de indisponível: quem consulta não é informado de
+    // apuração.
+    const moderacao = await this.prisma.platformEventModeration.findUnique({
+      where: { eventId: event.id },
+      select: { state: true },
+    });
+    if (!podeOperar(moderacao, 'divulgacao_publica').permitido) {
+      throw new NotFoundException('Estação científica indisponível.');
+    }
     return event;
   }
 
