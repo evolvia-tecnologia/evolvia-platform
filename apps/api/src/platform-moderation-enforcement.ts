@@ -154,6 +154,16 @@ export async function revalidarModeracao(
  * `leitura_administrativa` e `historico_e_auditoria` não são barradas por
  * nenhum estado — são por onde o problema é investigado e a prova é lida —, e
  * por isso não exigem ponto ligado.
+ *
+ * A varredura que produziu esta lista (12/12/2026) comparou os 23 arquivos da
+ * `develop` que dependiam de `EventStatus.PUBLISHED` com as cinco operações
+ * barradas. Sete caminhos ficavam liberados sem a rede de segurança:
+ * check-in por credencial, autoatendimento de totem, catraca, confirmação de
+ * impressão de credencial, criação de cobrança no Asaas, entrada e promoção na
+ * fila de espera, e a exposição pública da programação e da estação
+ * científica. A presença foi fechada no ponto ÚNICO de escrita,
+ * `check-in-record.ts`, em vez de em cada um dos três chamadores: guarda por
+ * chamador é guarda que o próximo chamador esquece.
  */
 export const PONTOS_DE_CONSUMO: ReadonlyArray<{
   readonly operacao: Operacao;
@@ -166,10 +176,16 @@ export const PONTOS_DE_CONSUMO: ReadonlyArray<{
 }> = [
   {
     operacao: 'divulgacao_publica',
-    onde: 'event-publication/event-publication-public.service.ts',
-    efeitoEsperado: 'a página pública responde a indisponibilidade em vez do conteúdo',
+    onde: 'event-publication/event-publication-public.service.ts, scientific-program-public.service.ts '
+      + 'e scientific-station.service.ts',
+    efeitoEsperado: 'a página pública, a programação e a estação científica respondem a indisponibilidade '
+      + 'em vez do conteúdo',
     ligado: true,
-    arquivos: ['event-publication/event-publication-public.service.ts'],
+    arquivos: [
+      'event-publication/event-publication-public.service.ts',
+      'scientific-program-public.service.ts',
+      'scientific-station.service.ts',
+    ],
   },
   {
     operacao: 'listagem_publica',
@@ -180,10 +196,11 @@ export const PONTOS_DE_CONSUMO: ReadonlyArray<{
   },
   {
     operacao: 'nova_inscricao',
-    onde: 'registration-reservations.service.ts',
-    efeitoEsperado: 'reserva nova recusada; reservas existentes preservadas',
+    onde: 'registration-reservations.service.ts e registration-waitlist.service.ts (entrar na fila e promover)',
+    efeitoEsperado: 'reserva nova recusada, fila fechada e promoção recusada; reservas existentes preservadas, '
+      + 'e sair da fila continua possível',
     ligado: true,
-    arquivos: ['registration-reservations.service.ts'],
+    arquivos: ['registration-reservations.service.ts', 'registration-waitlist.service.ts'],
   },
   {
     operacao: 'novo_pagamento',
@@ -191,14 +208,21 @@ export const PONTOS_DE_CONSUMO: ReadonlyArray<{
     efeitoEsperado: 'checkout novo recusado; cobrança em andamento conservada para conciliação, '
       + 'inclusive leitura de status e reembolso — que a suspensão existe para permitir, não para impedir',
     ligado: true,
-    arquivos: ['registration-order-checkout.service.ts'],
+    arquivos: ['registration-order-checkout.service.ts', 'asaas-checkout.service.ts'],
   },
   {
     operacao: 'acesso_operacional',
-    onde: 'event-desk.service.ts (via guard, ao lado de OperatorCapabilityGuard)',
-    efeitoEsperado: 'balcão recusa operação; leitura do painel continua',
+    onde: 'check-in-record.ts (ponto único de escrita de presença), event-desk.service.ts (guard e '
+      + 'revalidação), turnstile.service.ts, credential-print-confirmation.service.ts',
+    efeitoEsperado: 'balcão, catraca, check-in por credencial e confirmação de impressão recusam; leitura '
+      + 'do painel continua',
     ligado: true,
-    arquivos: ['event-desk.service.ts'],
+    arquivos: [
+      'check-in-record.ts',
+      'event-desk.service.ts',
+      'turnstile.service.ts',
+      'credential-print-confirmation.service.ts',
+    ],
   },
   {
     operacao: 'leitura_administrativa',

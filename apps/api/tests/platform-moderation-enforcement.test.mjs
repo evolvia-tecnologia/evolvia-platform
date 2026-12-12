@@ -87,14 +87,16 @@ test('toda operação que algum estado barra tem guarda LIGADA e conferível no 
 
     for (const ponto of ligados) {
       assert.ok(ponto.arquivos.length > 0, `${operacao}: ponto ligado sem arquivo declarado`);
-      let consultada = false;
+      // TODO-nenhum: a exigência é de TODOS os arquivos, e não de ao menos um.
+      // Com "ao menos um", apagar a guarda de seis dos sete caminhos passaria
+      // calado enquanto o sétimo sobrasse — e foi justamente caminho sem
+      // guarda o que a varredura de 12/12/2026 encontrou.
       for (const relativo of ponto.arquivos) {
         const caminho = join(RAIZ_SRC, relativo);
         assert.ok(existsSync(caminho), `${operacao}: ${relativo} não existe`);
-        if (readFileSync(caminho, 'utf8').includes(`'${operacao}'`)) consultada = true;
+        assert.ok(readFileSync(caminho, 'utf8').includes(`'${operacao}'`),
+          `${operacao}: ${relativo} está declarado como guarda e não consulta a operação`);
       }
-      assert.ok(consultada,
-        `${operacao}: nenhum dos arquivos declarados consulta a operação — a fiação é só promessa`);
     }
   }
 });
@@ -106,6 +108,48 @@ test('operação nunca barrada não precisa de guarda, e isso é deliberado', ()
       `${ponto.operacao} é barrada por algum estado e está marcada como não ligada`);
     assert.ok(/nunca barrad/u.test(ponto.efeitoEsperado),
       `${ponto.operacao} não está ligada e o efeito esperado não diz que ela nunca é barrada`);
+  }
+});
+
+// --- o ponto único de escrita de presença -----------------------------------
+//
+// `check-in-record.ts` é o único caminho de escrita de presença do produto, e
+// tem três chamadores: o balcão, o check-in por credencial e a catraca. Os dois
+// últimos eram barrados apenas de raspão, por `EventStatus.PUBLISHED`, e
+// voltariam a registrar presença em evento suspenso quando a moderação parou de
+// escrever `Event.status`.
+//
+// Este teste é estático de propósito: `check-in-record.ts` importa
+// `@prisma/client`, logo não roda em suíte pura. Conferir o texto do arquivo
+// detecta o que importa aqui — a guarda ter sido removida, ou ter descido para
+// depois da primeira escrita.
+test('as seis funções de escrita de presença chamam a guarda antes de qualquer coisa', () => {
+  const caminho = join(RAIZ_SRC, 'check-in-record.ts');
+  assert.ok(existsSync(caminho), 'check-in-record.ts não existe');
+  const fonte = readFileSync(caminho, 'utf8');
+
+  assert.ok(fonte.includes("'acesso_operacional'"),
+    'check-in-record.ts não consulta acesso_operacional');
+  assert.ok(/\| 'MODERATION'/u.test(fonte),
+    "CheckInRecordError perdeu o código MODERATION: o balcão deixa de traduzir a recusa");
+
+  const funcoes = [
+    'recordCheckIn',
+    'reverseCheckIn',
+    'recordMaterial',
+    'reverseMaterial',
+    'recordDayPresence',
+    'reverseDayPresence',
+  ];
+  for (const nome of funcoes) {
+    const i = fonte.indexOf(`export async function ${nome}(`);
+    assert.ok(i >= 0, `${nome} não é mais exportada de check-in-record.ts`);
+    const corpo = fonte.slice(i);
+    const abre = corpo.indexOf('> {\n');
+    assert.ok(abre > 0, `${nome}: não achei o início do corpo`);
+    const primeiras = corpo.slice(abre + 4).split('\n').slice(0, 2).join('\n');
+    assert.ok(primeiras.includes('await exigirModeracaoLiberada(tx, scope)'),
+      `${nome} não chama a guarda de moderação como primeira instrução`);
   }
 });
 

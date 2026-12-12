@@ -25,6 +25,7 @@ import {
 import type { ConfirmedRegistrationNotice } from './integration-foundation.policy';
 import { IntegrationFoundationService } from './integration-foundation.service';
 import { PrismaService } from './prisma.service';
+import { podeOperar } from './platform-moderation-enforcement';
 import { categoryProofPaymentBlock } from './registration-category-proof.policy';
 import {
   PaidEventCommissionError,
@@ -79,6 +80,17 @@ export class AsaasCheckoutService {
       select: { id: true, organizationId: true, name: true, status: true, profileCode: true, eventType: true },
     });
     if (!event?.organizationId || event.status !== EventStatus.PUBLISHED) throw new NotFoundException('Reserva não encontrada.');
+    // Moderação administrativa (#691): pagamento NOVO é barrado em evento
+    // suspenso ou removido. Só este caminho — `getStatus` e o webhook seguem
+    // abertos de propósito, porque cobrança em andamento, conciliação e
+    // reembolso são exatamente o que a suspensão existe para preservar.
+    const moderacao = await this.prisma.platformEventModeration.findUnique({
+      where: { eventId: event.id },
+      select: { state: true },
+    });
+    if (!podeOperar(moderacao, 'novo_pagamento').permitido) {
+      throw new NotFoundException('Reserva não encontrada.');
+    }
     const organizationId = event.organizationId;
     const [responsibility, seller] = await Promise.all([
       this.prisma.eventFinancialResponsibility.findUnique({ where: { eventId: event.id } }),
@@ -607,4 +619,3 @@ export class AsaasCheckoutService {
     };
   }
 }
-
