@@ -59,6 +59,17 @@ export class ExhibitorCompanyController {
     return this.companies.visitForm(request.user!.id, request.user!.email, slug, companyId, formId);
   }
 
+  @Post('companies/:companyId/messages')
+  sendMessage(
+    @Req() request: CompanyRequest,
+    @Param('slug') slug: string,
+    @Param('companyId') companyId: string,
+    @Body() input: unknown,
+  ) {
+    assertAccessRate(request, 'exhibitor-company-message', 10);
+    return this.companies.sendMessage(request.user!.id, request.user!.email, slug, companyId, input);
+  }
+
   @Post('companies/:companyId/credentials')
   addCredential(
     @Req() request: CompanyRequest,

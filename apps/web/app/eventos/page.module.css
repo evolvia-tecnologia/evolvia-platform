@@ -26,7 +26,8 @@
 .pagination a:focus-visible,
 .filters input:focus-visible,
 .filters select:focus-visible,
-.filters button:focus-visible {
+.filters button:focus-visible,
+.resultsHeading h2:focus-visible {
   outline: 3px solid var(--color-brand-blue-600);
   outline-offset: 3px;
 }
@@ -39,7 +40,7 @@
   color: var(--color-on-dark);
 }
 
-.hero > p:not(.eyebrow) {
+.hero > p:not(.eyebrow):not(.filterStatus) {
   max-width: 720px;
   margin: var(--space-12) 0 0;
   color: var(--color-on-dark-muted);
@@ -57,6 +58,16 @@
   font-size: var(--font-size-display-sm);
   line-height: var(--line-height-heading);
   letter-spacing: var(--letter-spacing-tight);
+}
+
+.filterStatus {
+  max-width: 720px;
+  min-width: 0;
+  margin: var(--space-12) 0 0;
+  color: var(--color-on-dark-muted);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-body);
+  overflow-wrap: anywhere;
 }
 
 .eyebrow {
@@ -257,6 +268,8 @@
 
 .resultsHeading h2 {
   margin: var(--space-4) 0 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--color-text-strong);
   font-size: var(--font-size-title-responsive);
   line-height: var(--line-height-heading);
@@ -377,7 +390,8 @@
 
 .pagination {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
   gap:var(--space-16);
   margin-top:var(--space-32);
 }
@@ -385,7 +399,17 @@
 .pagination a {
   display: inline-flex;
   min-height: 44px;
+  min-width: 0;
   align-items: center;
+  overflow-wrap: anywhere;
+}
+
+.pageStatus {
+  margin: 0;
+  min-width: 0;
+  text-align: center;
+  font-weight: var(--font-weight-semibold);
+  overflow-wrap: anywhere;
 }
 
 .pagination a:last-child {

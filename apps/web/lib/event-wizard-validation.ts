@@ -33,6 +33,46 @@ export function wizardStepIssues(index: number, answers: WizardStepAnswers, requ
   }
   return issues;
 }
+/** Revisão pedida pelo painel permanece no formulário. A tela de conclusão só aparece fora desse pedido. */
+export function showWizardCompletion(status: string, search: string | null, reviewing: boolean): boolean {
+  if (status !== 'COMPLETED' || reviewing) return false;
+  if (search == null) return true;
+  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  return params.get('review') !== 'foundation' && params.get('step') !== 'identity';
+}
+
+/** Quem já saiu da conclusão, por revisão do painel ou por “Revisar respostas”, permanece no formulário nos salvamentos seguintes. */
+export function nextWizardCompletion(previousCompleted: boolean, firstApply: boolean, status: string, search: string | null, reviewing: boolean): boolean {
+  if (!firstApply && !previousCompleted) return false;
+  return showWizardCompletion(status, search, reviewing);
+}
+
+/**
+ * Abre a etapa pedida pelo atalho do painel.
+ * `currentStep` é a última etapa salva; se as respostas já cobrem as etapas
+ * anteriores, o atalho pode ir além dela (ex.: Local depois de salvar Datas).
+ * Rascunhos incompletos continuam sem pular etapa pendente.
+ */
+export function openedWizardStep<T extends string>(
+  currentStep: string,
+  requestedStep: string | null,
+  stepIds: readonly T[],
+  answers?: WizardStepAnswers,
+  required: readonly string[] = ['registration'],
+): T {
+  const indexOf = (value: string | null) => value ? stepIds.findIndex((step) => step === value) : -1;
+  const currentIndex = indexOf(currentStep);
+  const safeCurrent = currentIndex >= 0 ? currentIndex : 0;
+  const requestedIndex = indexOf(requestedStep);
+  if (requestedIndex < 0) return stepIds[safeCurrent];
+  if (requestedIndex <= safeCurrent) return stepIds[requestedIndex];
+  if (answers) {
+    const incomplete = firstIncompleteWizardStep(answers, requestedIndex - 1, required);
+    if (!incomplete) return stepIds[requestedIndex];
+  }
+  return stepIds[safeCurrent];
+}
+
 export function firstIncompleteWizardStep(answers: WizardStepAnswers, lastStep = 5, required: readonly string[] = ['registration']): { index: number; issues: string[] } | null {
   for (let index = 0; index <= Math.min(lastStep, 5); index++) {
     const issues = wizardStepIssues(index, answers, required);

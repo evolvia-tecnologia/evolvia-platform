@@ -12,6 +12,8 @@ function fixture(capabilities = ['credential', 'payment', 'scientific_submission
     eventRegistrationForm: { findUnique: read('form', { fields: [], revision: 1, publishedVersion: 1 }) },
     eventRegistrationFormVersion: { findMany: read('versions', []) },
     eventCapability: { findMany: read('capabilities', capabilities.map(code => ({ code }))) },
+    $queryRaw: async () => [{ issued: 0, confirmed: 0 }],
+    sandboxRefundOperation: { aggregate: async () => ({ _sum: { amountCents: null } }) },
     eventPublicPageView: { findMany: read('visits', [{ day: '2026-10-10', count: 4 }]) },
     scientificSubmission: { groupBy: read('scientific', [{ status: 'ACCEPTED', _count: { _all: 2 } }]) },
     scientificProgramActivity: { count: read('activities', 3) },

@@ -2,6 +2,7 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import { CapabilityStatus, EventActivityEnrollmentStatus, Prisma, RegistrationReservationStatus, ScientificProgramActivityStatus } from '@prisma/client';
 import { ACTIVITY_COURTESY_CODE, readCourtesyQuotas } from './activity-courtesy.policy';
 import { ACTIVITY_ENROLLMENT_LIMIT_CODE, readEnrollmentRule, type ActivityEnrollmentLimit } from './activity-enrollment-limit.policy';
+import { ActivityTransmissionService } from './activity-transmission.service';
 import { ParticipantAreaService } from './participant-area.service';
 import {
   classifyAgenda,
@@ -29,6 +30,7 @@ export class ParticipantAgendaService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly participants: ParticipantAreaService,
+    private readonly activityTransmissions: ActivityTransmissionService,
   ) {}
 
   async get(slug: string, authorization?: string) {
@@ -335,7 +337,22 @@ export class ParticipantAgendaService {
       })),
       maxPerPerson: rule.max,
     });
-    return { timeZone: reservation.event.timeZone, confirmationRequired: rule.confirmByOrganization, ...agenda };
+    const links = await this.activityTransmissions.forActivities(scope.eventId, scope.organizationId, [
+      ...agenda.speaking.map((item) => item.id),
+      ...agenda.enrolled.map((item) => item.id),
+    ]);
+    const withLink = <T extends { id: string }>(item: T) => {
+      const transmission = links.get(item.id);
+      return transmission ? { ...item, transmission } : item;
+    };
+    return {
+      timeZone: reservation.event.timeZone,
+      confirmationRequired: rule.confirmByOrganization,
+      speaking: agenda.speaking.map(withLink),
+      enrolled: agenda.enrolled.map(withLink),
+      requested: agenda.requested,
+      open: agenda.open,
+    };
   }
 
   private async speakingActivities(db: PrismaService | Prisma.TransactionClient, scope: Scope, emailHash?: string | null, registrationData?: unknown): Promise<SpeakingSlot[]> {

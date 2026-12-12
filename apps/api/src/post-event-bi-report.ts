@@ -18,6 +18,10 @@ export function postEventBiReport(report: Source) {
   add('reservation.cancelled', r.cancelled);
   if (report.attendanceEnabled) {
     add('attendance.present', r.present); add('attendance.absent', r.absent);
+    if (report.credentialPrints) {
+      add('credential.issued', report.credentialPrints.issued);
+      add('credential.print_confirmed', report.credentialPrints.confirmed);
+    }
     for (const row of report.firstCheckInByDay) {
       if (/^\d{4}-\d{2}-\d{2}$/.test(row.label)) add('attendance.first_by_day', row.count, 'count', row.label);
     }
@@ -27,6 +31,9 @@ export function postEventBiReport(report: Source) {
     add('payment.paid', p.paid); add('payment.exempt', p.exempt);
     add('payment.review', p.review); add('payment.unverified', p.unverified);
     add('payment.received', p.receivedCents, 'BRL_cents');
+    add('registration.list_price', p.listPriceCents, 'BRL_cents');
+    add('registration.discount', p.discountCents, 'BRL_cents');
+    add('payment.sandbox_refunded', p.sandboxRefundedCents, 'BRL_cents');
     add('registration.confirmed_price', p.confirmedPriceCents, 'BRL_cents');
   }
   if (report.visits) {

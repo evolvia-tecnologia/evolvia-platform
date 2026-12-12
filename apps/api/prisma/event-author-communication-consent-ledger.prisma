@@ -1,0 +1,91 @@
+// G6.8 — razão append-only do consentimento de comunicação com autores
+// científicos (#764). Complementa `event-author-communication-consent.prisma`,
+// que guarda o estado VIGENTE.
+//
+// O QUE ESTA TABELA RESOLVE, E QUE A OUTRA NÃO RESOLVE
+// ---------------------------------------------------
+// A tabela de estado vigente tem uma linha por (organização, evento, titular,
+// finalidade). Reconceder depois de revogar sobrescreve `grantedAt` e limpa
+// `revokedAt` — e o instante da revogação anterior SE PERDE. Para
+// consentimento isso não é detalhe de implementação: a prova de que alguém
+// revogou em determinado dia é justamente o que se precisa poder mostrar
+// depois. O cabeçalho da outra tabela já dizia, nas palavras de quem a
+// escreveu, que "a razão append-only é item separado e ainda não entregue; não
+// finja que esta tabela a substitui". Esta é a entrega desse item.
+//
+// Divisão idêntica à de `operator-capability.prisma`, no mesmo repositório:
+//
+//   EventOperatorGrantEvent  (razão)    <->  EventAuthorCommunicationConsentEvent
+//   EventOperatorGrant       (projeção) <->  EventAuthorCommunicationConsent
+//
+// E pela razão declarada lá: a projeção existe para a consulta quente ser um
+// índice, e pode ser RECONSTRUÍDA a partir da razão. O reconstrutor aqui é
+// `projectConsentFromLedger` em `apps/api/src/event-communication-consent.policy.ts`,
+// que é puro — então a projeção pode ser conferida contra a razão sem banco. É
+// isso que torna a trilha auditável, e não apenas armazenada.
+//
+// ESCOPO MÍNIMO, COMO PEDIDO
+// --------------------------
+// Dois tipos de entrada, e só: `GRANTED` e `REVOKED`. Reconcessão é um
+// `GRANTED` posterior a um `REVOKED`, não um terceiro tipo. Sem diff de
+// campos, sem versionamento de texto, sem trilha de leitura.
+//
+// APPEND-ONLY É CONVENÇÃO AQUI, E A RAZÃO É MEDIDA
+// ------------------------------------------------
+// `EventOperatorGrantEvent` também garante append-only por convenção e revisão
+// de código, não por trigger. Eu considerei um trigger `BEFORE UPDATE OR
+// DELETE` que lançasse exceção, que seria garantia mais forte, e NÃO o
+// incluí por um motivo concreto: as suítes de `apps/api/tests-postgres/`
+// limpam o banco com `deleteMany`, e um trigger de DELETE as quebraria em
+// massa — trocaria uma garantia por um impedimento. Fica declarado como opção
+// consciente, não como esquecimento, e quem quiser endurecer isso depois tem
+// de resolver a limpeza dos testes primeiro.
+//
+// SEM RELAÇÃO PRISMA, PELA MESMA RAZÃO DA TABELA IRMÃ
+// --------------------------------------------------
+// `EventOperatorGrantEvent` declara `event Event @relation(...)`, o que exige
+// campo inverso em `model Event`, dentro de `schema.prisma` — 112.202 bytes que
+// só consigo reescrever por inteiro através do gateway. Reescrever esse arquivo
+// para acrescentar uma linha é o maior risco de dano disponível nesta entrega.
+// A tabela irmã tomou essa mesma decisão e a declarou; manter as duas iguais
+// vale mais que alinhar uma delas com a razão de operador. A integridade
+// referencial composta segue em aberto como item próprio da ordem do G6.8,
+// para as DUAS tabelas, e não está declarada como feita.
+
+/// Entrada imutável da razão de consentimento. NUNCA sofre UPDATE nem DELETE:
+/// revogar é inserir uma linha nova. É a fonte da verdade do histórico — quem
+/// agiu, quando, por qual procedência e sobre qual finalidade.
+///
+/// Sem `@@unique`, de propósito, como na razão de operador: duas entradas
+/// idênticas são legítimas numa razão append-only, e a unicidade mora na
+/// projeção. O que a política recusa não é a repetição, é a AMBIGUIDADE —
+/// `GRANTED` e `REVOKED` no mesmo instante, em que a ordem decidiria.
+model EventAuthorCommunicationConsentEvent {
+  id             String    @id @default(cuid())
+  organizationId String
+  eventId        String
+  /// `ScientificPerson.id`, no mesmo evento e organização. Sem FK: ver a nota
+  /// de cabeçalho deste arquivo.
+  personId       String
+  /// Espelha COMMUNICATION_CONSENT_PURPOSES.
+  purpose        String    @db.VarChar(40)
+  /// Espelha CONSENT_LEDGER_KINDS: GRANTED ou REVOKED.
+  kind           String    @db.VarChar(16)
+  /// Procedência da AÇÃO, exigida também na revogação: "como isto foi colhido"
+  /// é parte da demonstração do consentimento, e vale para os dois sentidos.
+  source         String    @db.VarChar(24)
+  occurredAt     DateTime  @db.Timestamptz(6)
+  /// Só faz sentido em GRANTED; o CHECK recusa em REVOKED.
+  expiresAt      DateTime? @db.Timestamptz(6)
+  /// Quem agiu. Nulo quando a ação é do próprio titular por link assinado, e
+  /// aí a procedência AUTHOR_PORTAL é o que identifica a via.
+  actorUserId    String?
+  reason         String?   @db.VarChar(200)
+  /// Instante em que a linha foi gravada, distinto de `occurredAt`: importação
+  /// registra hoje um consentimento colhido antes, e confundir os dois é
+  /// perder a diferença entre o fato e o registro do fato.
+  recordedAt     DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([organizationId, eventId, occurredAt], map: "EventAuthorCommunicationConsentEvent_scope_time_idx")
+  @@index([organizationId, eventId, personId, purpose, occurredAt], map: "EventAuthorCommunicationConsentEvent_titular_idx")
+}

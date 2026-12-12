@@ -23,8 +23,15 @@ const FALLBACK: Field[] = [
   { code: 'institution', label: 'Empresa' },
   { code: 'city_state', label: 'Cidade / Estado' },
   { code: 'qr', label: 'Código QR' },
+  { code: 'barcode', label: 'Código de barras' },
   { code: 'job_title', label: 'Cargo / função' },
 ];
+// Os códigos de exemplo têm o MESMO comprimento dos reais: o QR assinado (EVQ1) e o
+// alias compacto de 32 dígitos do código de barras. Assim a prévia oficial calcula o
+// mesmo layout (largura Code 128, zona silenciosa, bloqueio) do posto, do totem e da
+// reimpressão. Nunca usar um marcador curto: ele esconderia uma etiqueta que não cabe.
+export const PREVIEW_QR_SAMPLE = `EVQ1.${'a'.repeat(25)}.${'0123456789abcdef'.repeat(4)}`;
+export const PREVIEW_BARCODE_SAMPLE = '92' + '720485193640271859304627185041';
 const SAMPLES: Record<string, string> = {
   preferred_name: 'Ana Pesquisadora', full_name: 'Ana Beatriz Martins',
   institution: 'Empresa Exemplo', city_state: 'Osasco / SP', job_title: 'Palestrante',
@@ -78,7 +85,23 @@ export default function CredentialCategoryTemplates({
     .filter((field) =>
       !field.appliesToCategoryIds?.length || field.appliesToCategoryIds.includes(categoryId))
     .filter((field, index, all) => all.findIndex((candidate) => candidate.code === field.code) === index);
-  const available = choices.filter((field) => !draft.includes(field.code));
+  const available = choices.filter((field) => !draft.includes(field.code) && field.code !== 'qr' && field.code !== 'barcode');
+  const hasQr = draft.includes('qr');
+  const hasBarcode = draft.includes('barcode');
+  const categoryCodeMode = hasQr && hasBarcode ? 'BOTH' : hasQr ? 'QR' : hasBarcode ? 'BARCODE' : 'NONE';
+  function changeCodeMode(mode: 'QR' | 'BARCODE' | 'BOTH' | 'NONE') {
+    const codes = mode === 'BOTH' ? ['qr', 'barcode'] : mode === 'QR' ? ['qr'] : mode === 'BARCODE' ? ['barcode'] : [];
+    const firstCode = draft.findIndex((field) => field === 'qr' || field === 'barcode');
+    const withoutCodes = draft.filter((field) => field !== 'qr' && field !== 'barcode');
+    if (withoutCodes.length + codes.length > 12) {
+      onError('A etiqueta admite até 12 itens. Remova um campo antes de selecionar dois códigos.');
+      return;
+    }
+    const index = firstCode < 0 ? Math.min(3, withoutCodes.length) : Math.min(firstCode, withoutCodes.length);
+    setDraft([...withoutCodes.slice(0, index), ...codes, ...withoutCodes.slice(index)]);
+    setSelectedField('');
+    setIsEditing(true);
+  }
   const move = (index: number, step: number) => {
     setIsEditing(true);
     setDraft((current) => {
@@ -116,11 +139,11 @@ export default function CredentialCategoryTemplates({
   const preview: CredentialLabelData = visibleTemplate ? {
     eventName: 'Exemplo de evento', name: null, company: null, lines: [], category: null,
     protocol: 'EXEMPLO-0001',
-    qr: visibleTemplate.fields.includes('qr') ? 'EVQ1.preview' : null,
-    barcode: null, widthMm, heightMm,
+    qr: visibleTemplate.fields.includes('qr') ? PREVIEW_QR_SAMPLE : null,
+    barcode: visibleTemplate.fields.includes('barcode') ? PREVIEW_BARCODE_SAMPLE : null, widthMm, heightMm,
     orderedContent: visibleTemplate.fields.map((code) => ({
-      code, kind: code === 'qr' ? 'qr' as const : 'text' as const,
-      value: code === 'qr' ? '' : sample(code),
+      code, kind: code === 'qr' ? 'qr' as const : code === 'barcode' ? 'barcode' as const : 'text' as const,
+      value: code === 'qr' || code === 'barcode' ? '' : sample(code),
       style: Object.prototype.hasOwnProperty.call(visibleTemplate.styles ?? {}, code)
         ? visibleTemplate.styles?.[code] : undefined,
     })),
@@ -131,8 +154,8 @@ export default function CredentialCategoryTemplates({
     lines: legacyExtraFields.map(legacyValue).filter(Boolean),
     category: labelConfig?.showCategory !== false ? selectedCategory?.name ?? 'Categoria' : null,
     protocol: 'EXEMPLO-0001', codeMode: legacyCodeMode,
-    qr: legacyCodeMode === 'BARCODE' ? null : 'EVQ1.preview',
-    barcode: legacyCodeMode === 'QR' ? null : 'EVB1.preview',
+    qr: legacyCodeMode === 'BARCODE' ? null : PREVIEW_QR_SAMPLE,
+    barcode: legacyCodeMode === 'QR' ? null : PREVIEW_BARCODE_SAMPLE,
     widthMm, heightMm,
   };
 
@@ -213,6 +236,19 @@ export default function CredentialCategoryTemplates({
             {!savedTemplate && !isEditing && <button type="button" disabled={busy || !organizer}
               onClick={() => setIsEditing(true)}>Preparar modelo padrão desta categoria</button>}
             <p>Organize de cima para baixo com as setas. Em cada campo, escolha alinhamento, negrito, cor, família e tamanho da fonte. A prévia acompanha as mudanças.</p>
+            <fieldset className={styles.codeChoices}>
+              <legend>Códigos da etiqueta (campo 4 do modelo padrão)</legend>
+              <p>Escolha o que será impresso na mesma prévia e no crachá real da categoria.</p>
+              <label>Tipo de código
+                <select aria-label="Códigos da etiqueta da categoria" value={categoryCodeMode} disabled={busy || !organizer}
+                  onChange={(event) => changeCodeMode(event.target.value as 'QR' | 'BARCODE' | 'BOTH' | 'NONE')}>
+                  <option value="QR">Somente QR Code</option>
+                  <option value="BARCODE">Somente código de barras</option>
+                  <option value="BOTH">Código de barras e QR Code</option>
+                  <option value="NONE">Sem código (modelo excepcional)</option>
+                </select>
+              </label>
+            </fieldset>
             {draft.length === 0 && <p>Nenhum campo selecionado. Adicione um campo abaixo.</p>}
             <ol className={styles.fields}>
               {draft.map((code, index) => <li key={code}>
@@ -227,13 +263,14 @@ export default function CredentialCategoryTemplates({
                     onClick={() => { setIsEditing(true); setDraft((current) => current.filter((item) => item !== code)); }}>Remover</button>
                 </div>
                 <div className={styles.formatBar} role="group" aria-label={`Formatação de ${display(code)}`}>
-                  <label>Alinhamento
-                    <select aria-label={`Alinhamento de ${display(code)}`} value={(ownStyle(code) ?? (code === 'qr' ? DEFAULT_QR_STYLE : DEFAULT_STYLE)).align}
+                  {code !== 'barcode' && <label>Alinhamento
+                    <select aria-label={`Alinhamento de ${display(code)}`} value={(ownStyle(code) ?? (code === 'qr' || code === 'barcode' ? DEFAULT_QR_STYLE : DEFAULT_STYLE)).align}
                       disabled={busy || !organizer} onChange={(event) => changeStyle(code, { align: event.target.value as LabelFieldStyle['align'] })}>
                       <option value="left">À esquerda</option><option value="center">Centralizado</option><option value="right">À direita</option>
                     </select>
-                  </label>
-                  {code !== 'qr' && <>
+                  </label>}
+                  {code === 'barcode' && <p>O código de barras fica lado a lado com o QR na largura útil reservada, preservando a proporção do Code128.</p>}
+                  {code !== 'qr' && code !== 'barcode' && <>
                     <label className={styles.boldOption}><input type="checkbox" aria-label={`Negrito de ${display(code)}`} disabled={busy || !organizer}
                       checked={(ownStyle(code) ?? DEFAULT_STYLE).bold} onChange={(event) => changeStyle(code, { bold: event.target.checked })} /> Negrito</label>
                     <label>Cor do texto
@@ -286,7 +323,7 @@ export default function CredentialCategoryTemplates({
               : savedTemplate
                 ? 'Modelo salvo e utilizado na impressão desta categoria.'
                 : 'Etiqueta histórica em uso nesta categoria (sem modelo próprio salvo).'}</p>
-            <p>Dados fictícios para visualização · {widthMm / 10} × {heightMm / 10} cm. A impressão utiliza dados reais da inscrição.</p>
+            <p>Dados fictícios para visualização · {widthMm / 10} × {heightMm / 10} cm. Reduzir para caber ativo. A impressão utiliza o mesmo layout e dados reais da inscrição.</p>
             <CredentialLabel label={preview} preview />
           </aside>
         </div>

@@ -4,7 +4,8 @@ export type PostEventReport = {
   event: { id: string; name: string; profileCode: string; profileLabel: string; status: string; startDate: string | null; endDate: string | null; timeZone: string; timeZoneConfirmed: boolean };
   generatedAt: string; formRevision: number; publishedFormVersion: number; ageReferenceDay: string | null; enabledModules: string[]; attendanceEnabled: boolean;
   registration: { confirmed: number; present: number; absent: number; pending: number; expired: number; cancelled: number; attendancePercent: number | null };
-  payment: { paid: number; exempt: number; review: number; unverified: number; receivedCents: number; confirmedPriceCents: number; categories?: ReportPaymentCategory[] } | null;
+  credentialPrints?: { issued: number; confirmed: number } | null;
+  payment: { listPriceCents?: number; discountCents?: number; sandboxRefundedCents?: number; settledFeesCents?: number | null; settledRefundedCents?: number | null; settledNetRevenueCents?: number | null; paid: number; exempt: number; review: number; unverified: number; receivedCents: number; confirmedPriceCents: number; categories?: ReportPaymentCategory[] } | null;
   categories: PostEventBucket[];
   firstCheckInByDay: Array<{ label: string; count: number }>;
   firstCheckInByHour: Array<{ label: string; count: number }>;
@@ -23,6 +24,26 @@ export function reportCsvCell(value: unknown): string {
   if (/^[\s\uFEFF]*[=+@-]/u.test(text)) text = `'${text}`;
   return `"${text.replace(/"/gu, '""')}"`;
 }
+export function reportPaymentAmounts(payment: NonNullable<PostEventReport['payment']>) {
+  return [
+    { label: 'Valor de tabela', cents: payment.listPriceCents },
+    { label: 'Descontos concedidos', cents: payment.discountCents },
+    { label: 'Valor nominal após descontos', cents: payment.confirmedPriceCents },
+    { label: 'Valor recebido no checkout', cents: payment.receivedCents },
+    { label: 'Reembolsos conciliados no Sandbox', cents: payment.sandboxRefundedCents },
+    { label: 'Taxas efetivas', cents: payment.settledFeesCents },
+    { label: 'Reembolsos do extrato', cents: payment.settledRefundedCents },
+    { label: 'Receita líquida conciliada', cents: payment.settledNetRevenueCents },
+  ];
+}
+
+export function reportCredentialCounts(prints: NonNullable<PostEventReport['credentialPrints']>) {
+  return [
+    { label: 'Credenciais emitidas', value: prints.issued },
+    { label: 'Impressões confirmadas', value: prints.confirmed },
+  ];
+}
+
 export function postEventReportCsv(report: PostEventReport): string {
   const rows: unknown[][] = [
     ['Evento', report.event.name], ['Perfil', report.event.profileLabel], ['Gerado em UTC', report.generatedAt], ['Fuso do evento', report.event.timeZone], ['Revisão da ficha', report.formRevision], ['Data de referência da idade', report.ageReferenceDay],
@@ -38,9 +59,13 @@ export function postEventReportCsv(report: PostEventReport): string {
   });
   (report.attendanceEnabled ? (report.firstCheckInByDay ?? []) : []).forEach((b) => rows.push(['Primeiro credenciamento por dia', b.label, b.count]));
   (report.attendanceEnabled ? (report.firstCheckInByHour ?? []) : []).forEach((b) => rows.push(['Primeiro credenciamento por hora', b.label, b.count]));
+  if (report.credentialPrints) {
+    for (const row of reportCredentialCounts(report.credentialPrints)) rows.push(['Credenciamento', row.label, row.value]);
+  }
   if (report.payment) {
     const p = report.payment;
-    rows.push(['Pagamentos', 'Pagos (checkout PAID)', p.paid], ['Pagamentos', 'Isentos', p.exempt], ['Pagamentos', 'Em revisão', p.review], ['Pagamentos', 'Sem confirmação de checkout', p.unverified], ['Pagamentos', 'Valor pago em centavos', p.receivedCents], ['Pagamentos', 'Preço de inscrições confirmadas em centavos', p.confirmedPriceCents]);
+    rows.push(['Pagamentos', 'Pagos (checkout PAID)', p.paid], ['Pagamentos', 'Isentos', p.exempt], ['Pagamentos', 'Em revisão', p.review], ['Pagamentos', 'Sem confirmação de checkout', p.unverified]);
+    for (const row of reportPaymentAmounts(p)) rows.push(['Pagamentos', row.label + ' em centavos', row.cents ?? 'Indisponível']);
     if (p.categories) {
       rows.push(['Pagamentos por categoria', 'Categoria', 'Confirmadas', 'Pagas', 'Isentas', 'Em revisão', 'Sem confirmação de pagamento', 'Recebido em centavos', 'Previsto em centavos']);
       p.categories.forEach((row) => rows.push(['Pagamentos por categoria', row.label, row.confirmed, row.paid, row.exempt, row.review, row.unverified, row.receivedCents, row.confirmedPriceCents]));

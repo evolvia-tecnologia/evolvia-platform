@@ -59,3 +59,29 @@ test('payloads sem horários ou distribuições continuam exportáveis sem inven
     assert.match(selectedReportCsv(partial,'all'),/Pagamentos por categoria/);
   }
 });
+
+test('CSV completo e selecionado preservam os valores exibidos e os dados indisponíveis', () => {
+  const data = {
+    ...report,
+    credentialPrints: { issued: 7, confirmed: 6 },
+    payment: {
+      ...report.payment, listPriceCents: 150000, discountCents: 60000,
+      confirmedPriceCents: 90000, receivedCents: 90000, sandboxRefundedCents: 1500,
+      settledFeesCents: null, settledRefundedCents: null, settledNetRevenueCents: null,
+    },
+  };
+  for (const csv of [selectedReportCsv(data, 'all'), selectedReportCsv(data, 'payment')]) {
+    for (const [label, value] of [
+      ['Valor de tabela', 150000], ['Descontos concedidos', 60000],
+      ['Valor nominal após descontos', 90000], ['Valor recebido no checkout', 90000],
+      ['Reembolsos conciliados no Sandbox', 1500], ['Taxas efetivas', 'Indisponível'],
+      ['Reembolsos do extrato', 'Indisponível'], ['Receita líquida conciliada', 'Indisponível'],
+    ]) {
+      assert.ok(csv.includes('"'+label+' em centavos";"'+value+'"'), label);
+    }
+  }
+  for (const csv of [selectedReportCsv(data, 'all'), selectedReportCsv(data, 'attendance')]) {
+    assert.ok(csv.includes('"Credenciais emitidas";"7"'));
+    assert.ok(csv.includes('"Impressões confirmadas";"6"'));
+  }
+});

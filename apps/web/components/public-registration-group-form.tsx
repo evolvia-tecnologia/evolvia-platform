@@ -8,7 +8,10 @@ type Answer = string | number | boolean | string[] | undefined;
 type Field = { code: string; label: string; type: string; required: boolean; help?: string; options?: Array<{ id: string; label: string }>; appliesToCategoryIds?: string[] };
 type Lot = { id: string; name: string; priceCents: number; remaining: number | null };
 type Category = { id: string; name: string; proofRequirement: string; remaining?: number | null; lots: Lot[] };
+import RegistrationHoldNotice from './registration-hold-notice';
+
 type Options = {
+  reservationMinutes?: number;
   event: { name: string; registrationMode: 'FREE' | 'PAID' | 'INVITATION' };
   categories: Category[];
   fields: Field[];
@@ -279,6 +282,7 @@ export default function PublicRegistrationGroupForm({ slug, initialOrderId }: { 
       <Link href={returnHref}>← Inscrição individual</Link>
       <p className={styles.eyebrow}>COMPRA MÚLTIPLA</p>
       <h1>{options.event.name}</h1>
+      <RegistrationHoldNotice minutes={options.reservationMinutes} />
       <p>Inscreva de 2 a 10 pessoas com fichas e documentos individuais, em um único pedido e pagamento.</p>
       <p>Vagas e valores só ficam reservados após confirmação do servidor.</p>
     </header>

@@ -1,0 +1,89 @@
+// G6.8 — registro verificável de consentimento de comunicação com autores
+// científicos (#764).
+//
+// Arquivo separado de propósito, no modo multi-arquivo do Prisma: `generator` e
+// `datasource` continuam em schema.prisma, porque no modo multi-arquivo existe
+// exatamente um de cada em toda a pasta.
+//
+// POR QUE ESTA TABELA EXISTE
+// --------------------------
+// `event-communication-audience.service.ts` recusa o despacho para autores:
+//
+//     if (consentOnly) throw new BadRequestException('Autores exigem base
+//       legal e consentimento de comunicação específicos antes do envio em lote.')
+//
+// A recusa está certa. O que falta é o substituto: um registro que se possa
+// CONFERIR — titular, escopo, finalidade, instante e revogação. Sem ele, a
+// recusa é a única resposta honesta, e por isso ela NÃO é removida neste
+// commit. Esta tabela é o lastro de `event-communication-consent.policy.ts`;
+// o serviço só muda quando houver leitura, escrita e prova em PostgreSQL.
+//
+// SEM RELAÇÃO PRISMA, E A RAZÃO MEDIDA
+// ------------------------------------
+// O titular é `ScientificPerson`, cuja chave composta é
+// `@@unique([id, eventId, organizationId])`. Declarar
+// `person ScientificPerson @relation(...)` exigiria um campo inverso em
+// `model ScientificPerson`, dentro de schema.prisma — 112.202 bytes que eu só
+// consigo reescrever por inteiro. Reescrever esse arquivo para acrescentar uma
+// linha é o maior risco de dano disponível nesta entrega, e o ganho é menor do
+// que parece: consentimento órfão NÃO autoriza envio. A seleção parte das
+// AUTORIAS existentes e busca o consentimento por titular; uma linha apontando
+// para pessoa inexistente nunca encontra autoria, logo nunca produz
+// destinatário. A FK aqui é higiene, não fronteira de segurança.
+//
+// Precedente desta forma no repositório: `scientific-notice-dispatch.prisma`
+// (G5.8), também com escopo escalar e sem relação.
+//
+// PENDENTE, DECLARADO: a chave estrangeira composta
+// `(personId, eventId, organizationId) -> ScientificPerson(id, eventId,
+// organizationId)` continua em aberto como item próprio — "integridade
+// referencial" da ordem do G6.8 —, junto do campo inverso em ScientificPerson.
+// Ela NÃO foi omitida por engano nem declarada como feita.
+//
+// O QUE ESTE MODELO NÃO É
+// -----------------------
+// Não é histórico. Guarda a decisão VIGENTE de cada titular por finalidade —
+// mesma divisão de `EventOperatorGrant` (projeção) e `EventOperatorGrantEvent`
+// (razão append-only) em operator-capability.prisma. Reconceder depois de
+// revogar sobrescreve `grantedAt` e limpa `revokedAt`, e o instante da
+// revogação anterior se perde. É exatamente por isso que a razão append-only é
+// item separado e ainda não entregue; não finja que esta tabela a substitui.
+
+/// Consentimento específico de comunicação em lote com autor científico.
+///
+/// A unicidade abaixo é a invariante em que `decidirTitular()` se apoia para
+/// recusar por `registros_conflitantes`: dois registros para o mesmo titular e
+/// a mesma finalidade fariam a autorização depender de qual linha o SELECT
+/// trouxe primeiro. Com esta chave, o banco torna esse estado inalcançável —
+/// e a recusa na política CONTINUA valendo, porque ela também decide sobre
+/// registros que não vieram do banco (importação, fixture, cache).
+///
+/// Pelo mesmo motivo `grantedAt` é NOT NULL aqui enquanto a política mantém o
+/// motivo `sem_instante_de_concessao`: duas camadas, e a de cima não some
+/// porque a de baixo passou a existir.
+model EventAuthorCommunicationConsent {
+  id              String    @id @default(cuid())
+  organizationId  String
+  eventId         String
+  /// `ScientificPerson.id`, no mesmo evento e organização. Sem FK: ver a nota
+  /// de cabeçalho deste arquivo.
+  personId        String
+  /// Espelha COMMUNICATION_CONSENT_PURPOSES. Finalidade fora da lista é
+  /// recusada pelo CHECK no banco e pela política, nas duas pontas.
+  purpose         String    @db.VarChar(40)
+  grantedAt       DateTime  @db.Timestamptz(6)
+  /// Preenchido é revogação, qualquer que seja a data: a política nega sem
+  /// comparar com o instante atual, e o banco não impõe direção.
+  revokedAt       DateTime? @db.Timestamptz(6)
+  expiresAt       DateTime? @db.Timestamptz(6)
+  /// Como o consentimento foi colhido. NOT NULL de propósito: quem escrever a
+  /// primeira linha terá de registrar a procedência, não deixá-la implícita.
+  source          String    @db.VarChar(24)
+  grantedByUserId String?
+  revokedByUserId String?
+  createdAt       DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @db.Timestamptz(6)
+
+  @@unique([organizationId, eventId, personId, purpose], map: "EventAuthorCommunicationConsent_person_purpose_key")
+  @@index([organizationId, eventId, purpose], map: "EventAuthorCommunicationConsent_scope_purpose_idx")
+}

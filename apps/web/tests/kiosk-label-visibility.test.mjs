@@ -24,13 +24,25 @@ const labelModules = {
   './credential-barcode': data('export default "barcode";'),
   './credential-qr': data('export default "qr";'),
   './credential-label.module.css': cssProxy,
+  '../lib/code128': data(compile('../lib/code128.ts')),
+  '../lib/credential-label-layout': (() => {
+    const metrics = data(compile('../lib/label-text-metrics.ts'));
+    const code128 = data(compile('../lib/code128.ts'));
+    return data(compile('../lib/credential-label-layout.ts')
+      .replace(/from ['"]\.\/label-text-metrics['"]/g, `from ${JSON.stringify(metrics)}`)
+      .replace(/from ['"]\.\/code128['"]/g, `from ${JSON.stringify(code128)}`));
+  })(),
 };
-const labelSource = compile('../components/credential-label.tsx').replace(/from ['"]([^'"]+)['"]/g, (_, key) => `from ${JSON.stringify(labelModules[key])}`);
+const labelSource = compile('../components/credential-label.tsx').replace(/from ['"]([^'"]+)['"]/g, (_, key) => {
+  assert.ok(labelModules[key], `módulo de etiqueta não mapeado: ${key}`);
+  return `from ${JSON.stringify(labelModules[key])}`;
+});
 const labelUrl = data(labelSource);
 const kioskModules = {
   react: hooksUrl,
   'react/jsx-runtime': jsxUrl,
   '../lib/api': apiUrl,
+  '../lib/kiosk-copy': data(compile('../lib/kiosk-copy.ts')),
   './credential-label': labelUrl,
   './eva-screen-support': data('export default "eva";'),
   './self-service-kiosk.module.css': cssProxy,
@@ -169,7 +181,7 @@ function render() {
 }
 
 async function openSuccess(badge) {
-  globalThis.window = { setTimeout() { return 1; }, clearTimeout() {}, print() { globalThis.__kioskPrinted = (globalThis.__kioskPrinted ?? 0) + 1; } };
+  globalThis.window = { location: { search: '', href: 'http://localhost/totem', pathname: '/totem', hash: '' }, history: { replaceState() {} }, setTimeout() { return 1; }, clearTimeout() {}, print() { globalThis.__kioskPrinted = (globalThis.__kioskPrinted ?? 0) + 1; } };
   globalThis.__kioskPrinted = 0;
   render();
   hooks.run();

@@ -29,6 +29,25 @@ export interface RespostaDeCapacidades {
   readonly escopado: boolean;
   readonly papel: string;
   readonly acoes: readonly ItemPermitido[];
+  /**
+   * Identidade do evento, para a moldura do operador restrito (CL01-B).
+   *
+   * O servidor JÁ a envia: `minhasAcoes` devolve `evento: { nome, organizacao }`
+   * por lista branca de dois campos — ver `operator-event-identity.ts` na API.
+   * Este comentário dizia o contrário enquanto só a metade pura existia, e
+   * ficou falso quando a metade de servidor entrou.
+   *
+   * Segue OPCIONAL no tipo, e não por inércia: um cliente mais antigo em cache,
+   * ou uma resposta de instância que ainda não subiu, chega sem o campo. Com
+   * ele ausente, `identidadeDoEvento` cai no payload do construtor; com ele
+   * presente, o operador deixa de depender daquele payload — que ele não
+   * consegue buscar, porque a consulta do construtor exige
+   * OWNER/ADMIN/MANAGER.
+   */
+  readonly evento?: {
+    readonly nome?: string | null;
+    readonly organizacao?: string | null;
+  } | null;
 }
 
 export interface EntradaDaJornada {
@@ -122,6 +141,52 @@ export function areaDaAcao(acao: string): AreaDoBalcao {
  */
 export function rotaDoPosto(eventId: string): string {
   return `/eventos/${encodeURIComponent(eventId)}/painel/check-in`;
+}
+
+/** Identidade do evento como a moldura restrita deve exibi-la. */
+export interface IdentidadeDoEvento {
+  /** Nome do evento, ou string vazia quando não há fonte. */
+  readonly evento: string;
+  /** Nome da organização, ou string vazia quando não há fonte. */
+  readonly organizacao: string;
+  /** false = nenhuma fonte trouxe identidade; a moldura deve omitir o bloco. */
+  readonly conhecida: boolean;
+}
+
+function texto(valor: unknown): string {
+  return typeof valor === 'string' ? valor.trim() : '';
+}
+
+/**
+ * Resolve a identidade do evento para a moldura do operador restrito.
+ *
+ * POR QUE ESTA FUNÇÃO EXISTE
+ * --------------------------
+ * A moldura restrita recebia nome do evento e da organização do payload do
+ * CONSTRUTOR de eventos. Mas aquela consulta exige OWNER/ADMIN/MANAGER: para
+ * OPERATOR ela responde 403, o payload não chega, e a moldura ficava sem
+ * identidade — o que, na ordem anterior de despacho, nem chegava a importar,
+ * porque o retorno de erro vinha antes e a moldura era inalcançável.
+ *
+ * Precedência, nesta ordem: o que o SERVIDOR mandou na própria resposta de
+ * capacidades; depois o payload do construtor, quando existir; e, se nenhuma
+ * das duas trouxer nada, string vazia com `conhecida: false`.
+ *
+ * NUNCA INVENTA. Sem fonte, devolve vazio e avisa que é vazio, para a moldura
+ * omitir o bloco em vez de exibir um rótulo fabricado como se fosse o nome do
+ * evento — mostrar "Evento" no lugar do nome seria mentir na tela, que é
+ * exatamente o que este módulo existe para não fazer.
+ */
+export function identidadeDoEvento(
+  resposta: RespostaDeCapacidades | null | undefined,
+  doPayload?: {
+    readonly name?: string | null;
+    readonly organization?: { readonly name?: string | null } | null;
+  } | null,
+): IdentidadeDoEvento {
+  const evento = texto(resposta?.evento?.nome) || texto(doPayload?.name);
+  const organizacao = texto(resposta?.evento?.organizacao) || texto(doPayload?.organization?.name);
+  return { evento, organizacao, conhecida: evento !== '' || organizacao !== '' };
 }
 
 /**

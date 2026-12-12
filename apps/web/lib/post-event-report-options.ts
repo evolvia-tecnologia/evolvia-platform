@@ -1,4 +1,4 @@
-import { postEventReportCsv, reportCsvCell, reportPercent, submissionStatusLabels, type PostEventReport } from './post-event-report';
+import { postEventReportCsv, reportCredentialCounts, reportPaymentAmounts, reportCsvCell, reportPercent, submissionStatusLabels, type PostEventReport } from './post-event-report';
 
 export type ReportOption = { id: string; title: string; description: string; group: string };
 export function postEventReportOptions(report: PostEventReport): ReportOption[] {
@@ -50,6 +50,9 @@ export function selectedReportCsv(report: PostEventReport, id: string, day = 'al
     {label:'Confirmadas', count:report.registration.confirmed}, {label:'Reservas pendentes', count:report.registration.pending},
     {label:'Reservas expiradas', count:report.registration.expired}, {label:'Canceladas', count:report.registration.cancelled},
   ]);
+  if (id === 'attendance' && report.credentialPrints) {
+    for (const row of reportCredentialCounts(report.credentialPrints)) rows.push([row.label, row.value]);
+  }
   if (id.startsWith('attendance')) {
     rows.push(['Dia selecionado', day === 'all' ? 'Todos os dias com registro' : day], ['Critério', 'Cada inscrição conta uma vez, no primeiro credenciamento. Não representa fluxo de entradas e saídas.']);
     if (id !== 'attendance-hour') counted('Credenciados por dia', (report.firstCheckInByDay ?? []).filter((row) => day === 'all' || row.label === day));
@@ -64,7 +67,8 @@ export function selectedReportCsv(report: PostEventReport, id: string, day = 'al
   if (id === 'payment' && report.payment) {
     const p = report.payment;
     counted(option.title, [{label:'Pagas',count:p.paid},{label:'Isentas',count:p.exempt},{label:'Em revisão',count:p.review},{label:'Sem confirmação de pagamento',count:p.unverified}]);
-    rows.push(['Valor recebido em centavos',p.receivedCents],['Valor previsto em centavos',p.confirmedPriceCents],['Critério','Somente inscrições confirmadas. Valor recebido é o valor de pagamentos confirmados no checkout; não representa caixa presencial ou receita líquida.']);
+    for (const row of reportPaymentAmounts(p)) rows.push([row.label + ' em centavos', row.cents ?? 'Indisponível']);
+    rows.push(['Critério','Somente inscrições confirmadas. Valor recebido é o valor de pagamentos confirmados no checkout; não representa caixa presencial ou receita líquida.']);
   }
   if (id === 'payment-category' && report.payment?.categories) {
     rows.push(['Categoria','Confirmadas','Pagas','Isentas','Em revisão','Sem confirmação de pagamento','Valor recebido em centavos','Valor previsto em centavos']);

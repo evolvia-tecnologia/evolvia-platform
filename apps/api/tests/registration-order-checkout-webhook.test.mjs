@@ -18,9 +18,15 @@ function fixture({ amount = 6000, eventType = 'CHECKOUT_PAID', secondExpired = f
     id: 'checkout_grouped', provider: 'ASAAS', providerCheckoutId,
     eventId: 'event_1', organizationId: 'tenant_1', orderId: 'order_1',
     amountCents: 6000, status: 'ACTIVE', paidAt: null,
+    sellerSnapshot: { kind: 'COMPANY', legalName: 'Org', taxId: '00000000000191', revision: 1 },
+    commissionLines: [
+      { reservationId: 'r_1', buyerCents: 3000 },
+      { reservationId: 'r_2', buyerCents: 3000 },
+    ],
     order: { status: 'PENDING_PAYMENT', expiresAt: new Date(now + (orderExpired ? -60_000 : 600_000)), entries: rows.map((reservation) => ({ reservation })) },
   };
   const events = new Map();
+  const receipts = [];
   let isolation;
   let checkoutVisible = !checkoutInitiallyMissing;
   const reservationUpdates = [];
@@ -71,6 +77,21 @@ function fixture({ amount = 6000, eventType = 'CHECKOUT_PAID', secondExpired = f
         return { count: 1 };
       },
     },
+    eventRegistrationPaymentReceipt: {
+      createMany: async ({ data, skipDuplicates }) => {
+        assert.equal(skipDuplicates, true);
+        const batch = Array.isArray(data) ? data : [data];
+        let count = 0;
+        for (const row of batch) {
+          assert.equal(row.orderCheckoutId, checkout.id);
+          assert.equal(row.checkoutId, undefined);
+          if (receipts.some((item) => item.reservationId === row.reservationId)) continue;
+          receipts.push(row);
+          count += 1;
+        }
+        return { count };
+      },
+    },
     event: { findFirst: async ({ where }) => {
       assert.equal(where.organizationId, 'tenant_1');
       return { slug: 'congresso' };
@@ -88,7 +109,7 @@ function fixture({ amount = 6000, eventType = 'CHECKOUT_PAID', secondExpired = f
   );
   const payload = asaasStubPaidWebhook(providerCheckoutId, amount);
   payload.event = eventType;
-  return { service, payload, rows, checkout, notices, audit, events, reservationUpdates,
+  return { service, payload, rows, checkout, notices, audit, events, receipts, reservationUpdates,
     revealCheckout: () => { checkoutVisible = true; }, isolation: () => isolation };
 }
 
@@ -107,13 +128,18 @@ test('G2.10: one authenticated paid webhook confirms all entries in Serializable
   assert.equal(f.checkout.order.status, 'CONFIRMED');
   assert.equal(f.checkout.status, 'PAID');
   assert.equal(f.notices.length, 2);
-  assert.equal(f.audit.length, 1);
+  assert.equal(f.receipts.length, 2);
+  assert.deepEqual(f.receipts.map((row) => row.reservationId).sort(), ['r_1', 'r_2']);
+  assert.equal(f.audit.length, 2);
+  assert.equal(f.audit[0].action, 'registration.order_payment_confirmed');
+  assert.equal(f.audit[1].action, 'registration.order_payment_receipts_issued');
   const inbox = [...f.events.values()][0];
   assert.equal(inbox.orderCheckoutId, f.checkout.id);
   assert.equal(inbox.checkoutId, undefined, 'legacy checkout relation must remain untouched');
   assert.deepEqual(await f.service.receiveWebhook(token, f.payload), { accepted: true, queued: false, duplicate: true });
   assert.equal(f.notices.length, 2);
-  assert.equal(f.audit.length, 1);
+  assert.equal(f.receipts.length, 2);
+  assert.equal(f.audit.length, 2);
 });
 
 
@@ -132,7 +158,8 @@ test('G2.10: failed confirmation dispatch is logged without PII and never rolls 
   assert.deepEqual(result, { accepted: true, queued: false, duplicate: false });
   assert.deepEqual(f.rows.map((row) => row.status), ['CONFIRMED', 'CONFIRMED']);
   assert.equal(f.checkout.status, 'PAID', 'failure after commit must not revert provider payment');
-  assert.equal(f.audit.length, 1);
+  assert.equal(f.receipts.length, 2);
+  assert.equal(f.audit.length, 2);
   assert.equal(logs.length, 1, 'failed notification dispatch must be observable');
   assert.match(logs[0], /2 notificação\(ões\)/u);
   assert.doesNotMatch(logs[0], /private@example\.org|must-not-appear/u);
@@ -154,6 +181,7 @@ test('G2.10: amount mismatch and late participant never partially confirm', asyn
     assert.equal(f.checkout.order.status, 'PENDING_PAYMENT', 'webhook tardio não confirma pedido pai');
     assert.equal(f.reservationUpdates.length, 0, 'sem confirmação parcial ou escrita nas reservas');
     assert.equal(f.notices.length, 0);
+    assert.equal(f.receipts.length, 0);
     assert.equal(f.audit.length, 1);
   }
 });
@@ -207,9 +235,32 @@ test('G2.10: early webhook is durably queued and reconciled once checkout is vis
   });
   assert.deepEqual(f.rows.map((row) => row.status), ['CONFIRMED', 'CONFIRMED']);
   assert.equal(f.notices.length, 2);
+  assert.equal(f.receipts.length, 2);
   const inbox = [...f.events.values()][0];
   assert.equal(inbox.orderCheckoutId, f.checkout.id);
   assert.equal(inbox.processedAt instanceof Date, true);
+});
+
+test('G2.14: pedido agrupado PAID emite um recibo por inscrição e replay é idempotente', async () => {
+  process.env.ASAAS_MODE = 'ci_stub';
+  process.env.EVOLVIA_CI_MODE = '1';
+  process.env.NODE_ENV = 'test';
+  process.env.ASAAS_WEBHOOK_TOKEN = token;
+  const f = fixture();
+  await f.service.receiveWebhook(token, f.payload);
+  assert.equal(f.receipts.length, 2);
+  assert.equal(f.receipts.every((row) => row.amountCents === 3000), true);
+  assert.equal(f.receipts.every((row) => row.orderCheckoutId === f.checkout.id), true);
+  assert.equal(f.audit.filter((row) => row.action === 'registration.order_payment_receipts_issued').length, 1);
+  // Second provider event for the same paid checkout still backfills without duplicates.
+  const second = structuredClone(f.payload);
+  second.id = 'evt_grouped_paid_replay_2';
+  f.checkout.status = 'PAID';
+  f.checkout.order.status = 'CONFIRMED';
+  f.rows.forEach((row) => { row.status = 'CONFIRMED'; });
+  assert.deepEqual(await f.service.receiveWebhook(token, second), { accepted: true, queued: false, duplicate: false });
+  assert.equal(f.receipts.length, 2);
+  assert.equal(f.audit.filter((row) => row.action === 'registration.order_payment_receipts_issued').length, 1);
 });
 
 test('G2.10: webhook pago tardio não reabre pedido agrupado expirado nem confirma inscrições', async () => {

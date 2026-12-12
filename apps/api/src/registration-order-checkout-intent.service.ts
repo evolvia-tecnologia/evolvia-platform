@@ -103,6 +103,7 @@ export class RegistrationOrderCheckoutIntentService {
           let platformCents = 0;
           let percent: number;
           let bearer: ReturnType<typeof normalizeFeeBearer>;
+          const commissionLines: Array<{ reservationId: string; buyerCents: number }> = [];
           try {
             percent = negotiatedCommissionPercent();
             bearer = normalizeFeeBearer(responsibility.feeBearer);
@@ -112,6 +113,7 @@ export class RegistrationOrderCheckoutIntentService {
                 surface: 'registration', ticketCents: reservation.finalPriceCents,
                 percent, bearer, country: registrationCountry(reservation.registrationData),
               });
+              commissionLines.push({ reservationId: reservation.id, buyerCents: quote.buyerCents });
               amountCents += quote.buyerCents;
               organizerCents += quote.organizerCents;
               platformCents += quote.platformCents;
@@ -127,6 +129,11 @@ export class RegistrationOrderCheckoutIntentService {
           if (!seller.asaasWalletId) {
             throw new ConflictException('A carteira Asaas do organizador deve estar configurada.');
           }
+          // Snapshot mínimo do vendedor e linhas congeladas na preparação: o PAID
+          // emite um recibo por inscrição sem recalcular comissão depois do fato.
+          const sellerSnapshot = {
+            kind: seller.kind, legalName: seller.legalName, taxId: seller.taxId, revision: seller.revision,
+          };
           const requestHash = digest(JSON.stringify({
             eventId: event.id, organizationId, orderId, subtotal, amountCents,
             organizerCents, platformCents, percent, bearer, sellerRevision: seller.revision,
@@ -155,6 +162,7 @@ export class RegistrationOrderCheckoutIntentService {
               status: RegistrationCheckoutStatus.CREATING,
               failureCode: 'provider_not_started',
               amountCents, expiresAt: order.expiresAt,
+              sellerSnapshot, commissionLines,
             },
           });
           await tx.auditLog.create({

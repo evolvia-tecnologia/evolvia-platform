@@ -10,6 +10,7 @@ export function printedCredential(
   reservationId: string,
   secret: string,
   config: LabelConfig,
+  compactBarcode?: string | null,
 ) {
   return {
     eventName,
@@ -19,6 +20,6 @@ export function printedCredential(
     heightMm: config.heightMm,
     codeMode: config.codeMode,
     qr: config.codeMode === 'BARCODE' ? null : issueCheckInCode(eventId, reservationId, secret),
-    barcode: config.codeMode === 'QR' ? null : issueBarcodeValue(eventId, reservationId, secret),
+    barcode: config.codeMode === 'QR' ? null : compactBarcode === undefined ? issueBarcodeValue(eventId, reservationId, secret) : compactBarcode,
   };
 }

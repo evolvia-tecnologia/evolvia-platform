@@ -1,0 +1,9 @@
+# Opt-in: somente projeto isolado de homologação autorizado.
+# Não carregar automaticamente em produção. Valores vazios desabilitam o fluxo.
+services:
+  api:
+    environment:
+      ASAAS_REFUND_SANDBOX_ORGANIZATION_ID: ${ASAAS_REFUND_SANDBOX_ORGANIZATION_ID:-}
+      ASAAS_REFUND_SANDBOX_EXECUTION_ORGANIZATION_ID: ${ASAAS_REFUND_SANDBOX_EXECUTION_ORGANIZATION_ID:-}
+      ASAAS_REFUND_SANDBOX_TOKEN: ${ASAAS_REFUND_SANDBOX_TOKEN:-}
+      ASAAS_REFUND_SANDBOX_WEBHOOK_TOKEN: ${ASAAS_REFUND_SANDBOX_WEBHOOK_TOKEN:-}

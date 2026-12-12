@@ -271,25 +271,27 @@ export class PlatformMasterRepository {
     });
   }
 
-  /** Concessões vigentes de uma pessoa, na forma que a política consome. */
+  /** Concessões vigentes com escopo reconhecido pelo autorizador. */
   async concessoes(targetUserId: string): Promise<Concessao[]> {
     const linhas = await this.prisma.platformGrant.findMany({
       where: { targetUserId },
       select: { action: true, scopeKind: true, organizationId: true, eventId: true, expiresAt: true },
     });
-    return linhas.map((l) => ({
-      acao: l.action,
-      escopo: this.escopoDaLinha(l.scopeKind, l.organizationId, l.eventId),
-      expiraEm: l.expiresAt,
-      revogadaEm: null,
-    }));
+    const concessoes: Concessao[] = [];
+    for (const linha of linhas) {
+      const escopo = this.escopoDaLinha(linha.scopeKind, linha.organizationId, linha.eventId);
+      if (escopo === null) continue;
+      concessoes.push({ acao: linha.action, escopo, expiraEm: linha.expiresAt, revogadaEm: null });
+    }
+    return concessoes;
   }
 
-  private escopoDaLinha(scopeKind: unknown, organizationId: string, eventId: string): Concessao['escopo'] {
+  private escopoDaLinha(scopeKind: unknown, organizationId: string, eventId: string): Concessao['escopo'] | null {
     const tipo = String(scopeKind);
+    if (tipo === 'GLOBAL') return { tipo: 'GLOBAL' };
     if (tipo === 'ORGANIZACAO') return { tipo: 'ORGANIZACAO', organizationId };
     if (tipo === 'EVENTO') return { tipo: 'EVENTO', eventId };
-    return { tipo: 'GLOBAL' };
+    return null;
   }
 
   /** A organização persistida de um evento, ou `null` se ele não existe. */

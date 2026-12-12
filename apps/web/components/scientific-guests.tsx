@@ -4,7 +4,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { api, getToken } from '../lib/api';
+import { publicPortraitUrl } from '../lib/public-event-program';
 import ScientificEvaHelp from './scientific-eva-help';
+import PublicationPlainTextField from './publication-plain-text-field';
 import styles from './scientific-guests.module.css';
 
 type ParticipationType = 'SPEAKER' | 'GUEST' | 'MODERATOR' | 'DEBATER' | 'SESSION_CHAIR' | 'OTHER';
@@ -27,6 +29,7 @@ type Guest = {
   displayName?: string | null;
   professionalTitle?: string | null;
   miniBio?: string | null;
+  portraitUrl?: string | null;
   internalNotes?: string | null;
   accessibilityNotes?: string | null;
   technicalSupportNotes?: string | null;
@@ -100,9 +103,11 @@ export default function ScientificGuests({ eventId }: { eventId: string }) {
     customRoleLabel: '',
     professionalTitle: '',
     miniBio: '',
+    portraitUrl: '',
     accessibilityNotes: '',
     technicalSupportNotes: '',
   });
+  const [portraitDrafts, setPortraitDrafts] = useState<Record<string, string>>({});
   const [template, setTemplate] = useState({ subject: '', body: '', expiresInDays: 14 });
 
   useEffect(() => {
@@ -216,6 +221,7 @@ export default function ScientificGuests({ eventId }: { eventId: string }) {
           customRoleLabel: guest.customRoleLabel || undefined,
           professionalTitle: guest.professionalTitle || undefined,
           miniBio: guest.miniBio || undefined,
+          portraitUrl: guest.portraitUrl || undefined,
           accessibilityNotes: guest.accessibilityNotes || undefined,
           technicalSupportNotes: guest.technicalSupportNotes || undefined,
         }
@@ -227,12 +233,16 @@ export default function ScientificGuests({ eventId }: { eventId: string }) {
           customRoleLabel: guest.customRoleLabel || undefined,
           professionalTitle: guest.professionalTitle || undefined,
           miniBio: guest.miniBio || undefined,
+          portraitUrl: guest.portraitUrl || undefined,
           accessibilityNotes: guest.accessibilityNotes || undefined,
           technicalSupportNotes: guest.technicalSupportNotes || undefined,
         };
 
     if (mode === 'existing' && !guest.personId) return setError('Escolha um membro da Grade científica.');
     if (mode === 'new' && !guest.name.trim()) return setError('Informe o Nome do Membro da Programação Científica.');
+    if (guest.portraitUrl.trim() && !publicPortraitUrl(guest.portraitUrl)) {
+      return setError('A foto pública precisa ser um endereço https de até 300 caracteres, sem usuário ou senha na URL.');
+    }
 
     const result = await mutate<Payload>(`/scientific-events/${eventId}/guests`, {
       method: 'POST', body: JSON.stringify(body),
@@ -242,9 +252,29 @@ export default function ScientificGuests({ eventId }: { eventId: string }) {
     setNotice('Membro adicionado à programação científica.');
     setGuest({
       personId: '', name: '', email: '', institution: '', participationType: 'SPEAKER', customRoleLabel: '',
-      professionalTitle: '', miniBio: '', accessibilityNotes: '', technicalSupportNotes: '',
+      professionalTitle: '', miniBio: '', portraitUrl: '', accessibilityNotes: '', technicalSupportNotes: '',
     });
     setMode(result.people.some((item) => !item.hasGuestProfile) ? 'existing' : 'new');
+  }
+
+  async function savePortrait(event: FormEvent, guestId: string, current: string) {
+    event.preventDefault();
+    const portraitUrl = (portraitDrafts[guestId] ?? current).trim();
+    if (portraitUrl && !publicPortraitUrl(portraitUrl)) {
+      setError('A foto pública precisa ser um endereço https de até 300 caracteres, sem usuário ou senha na URL.');
+      return;
+    }
+    const result = await mutate<Payload>(`/scientific-events/${eventId}/guests/${guestId}`, {
+      method: 'PATCH', body: JSON.stringify({ portraitUrl }),
+    }, `portrait-${guestId}`);
+    if (!result) return;
+    setPayload(result);
+    setPortraitDrafts((drafts) => {
+      const next = { ...drafts };
+      delete next[guestId];
+      return next;
+    });
+    setNotice(portraitUrl ? 'Foto pública salva. Ela aparece na programação quando o convite estiver confirmado.' : 'Foto pública removida da programação.');
   }
 
   async function saveTemplate(event: FormEvent) {
@@ -377,19 +407,41 @@ export default function ScientificGuests({ eventId }: { eventId: string }) {
                   <span className={styles.fieldHelp}>Use quando essa informação deve aparecer no perfil ou ajudar a identificar o convidado. Ex.: Professora Titular de Cardiologia.</span>
                   <input placeholder="Ex.: Professora Titular de Cardiologia" value={guest.professionalTitle} onChange={(e) => setGuest({ ...guest, professionalTitle: e.target.value })} />
                 </label>
-                <label>Mini bio <small>opcional</small>
-                  <span className={styles.fieldHelp}>Use para apresentar o membro ao público. Prefira 2 a 4 frases objetivas. Ex.: Cardiologista, pesquisadora em insuficiência cardíaca e professora da UFMG.</span>
-                  <textarea placeholder="Ex.: Cardiologista, pesquisadora em insuficiência cardíaca e professora da UFMG." value={guest.miniBio} onChange={(e) => setGuest({ ...guest, miniBio: e.target.value })} />
+                <PublicationPlainTextField
+                  id="guest-mini-bio"
+                  label="Minibiografia"
+                  value={guest.miniBio}
+                  onChange={value => setGuest(current => ({ ...current, miniBio: value }))}
+                  help="Use para apresentar o membro ao público. Prefira 2 a 4 frases objetivas. Ex.: Cardiologista, pesquisadora em insuficiência cardíaca e professora da UFMG."
+                  placeholder="Ex.: Cardiologista, pesquisadora em insuficiência cardíaca e professora da UFMG."
+                  rows={3}
+                  optional
+                />
+                <label>Foto pública <small>opcional</small>
+                  <span className={styles.fieldHelp}>Informe um endereço https da foto. Ela aparece na programação quando o convite estiver confirmado. Link de rede social não entra aqui.</span>
+                  <input type="url" inputMode="url" autoComplete="off" maxLength={300} placeholder="https://exemplo.org/foto.jpg" value={guest.portraitUrl} onChange={(e) => setGuest({ ...guest, portraitUrl: e.target.value })} />
                 </label>
                 <div className={styles.row}>
-                  <label>Acessibilidade <small>opcional</small>
-                    <span className={styles.fieldHelp}>Preencha somente quando houver uma necessidade operacional. Ex.: acesso sem escadas, intérprete de Libras ou assento adaptado.</span>
-                    <textarea placeholder="Ex.: Necessita acesso sem escadas e assento adaptado." value={guest.accessibilityNotes} onChange={(e) => setGuest({ ...guest, accessibilityNotes: e.target.value })} />
-                  </label>
-                  <label>Apoio técnico <small>opcional</small>
-                    <span className={styles.fieldHelp}>Use para necessidades de apresentação ou palco. Ex.: notebook próprio, entrada HDMI, microfone de lapela e retorno de vídeo.</span>
-                    <textarea placeholder="Ex.: Notebook próprio, HDMI e microfone de lapela." value={guest.technicalSupportNotes} onChange={(e) => setGuest({ ...guest, technicalSupportNotes: e.target.value })} />
-                  </label>
+                  <PublicationPlainTextField
+                    id="guest-accessibility-notes"
+                    label="Acessibilidade"
+                    value={guest.accessibilityNotes}
+                    onChange={value => setGuest(current => ({ ...current, accessibilityNotes: value }))}
+                    help="Preencha somente quando houver uma necessidade operacional. Ex.: acesso sem escadas, intérprete de Libras ou assento adaptado."
+                    placeholder="Ex.: Necessita acesso sem escadas e assento adaptado."
+                    rows={3}
+                    optional
+                  />
+                  <PublicationPlainTextField
+                    id="guest-technical-notes"
+                    label="Apoio técnico"
+                    value={guest.technicalSupportNotes}
+                    onChange={value => setGuest(current => ({ ...current, technicalSupportNotes: value }))}
+                    help="Use para necessidades de apresentação ou palco. Ex.: notebook próprio, entrada HDMI, microfone de lapela e retorno de vídeo."
+                    placeholder="Ex.: Notebook próprio, HDMI e microfone de lapela."
+                    rows={3}
+                    optional
+                  />
                 </div>
               </div>
             </details>
@@ -401,14 +453,25 @@ export default function ScientificGuests({ eventId }: { eventId: string }) {
         <section className={styles.card}>
           <div className={styles.cardHead}><div><span>2</span><h2>Modelo de convite</h2></div><p>Defina um texto-base uma única vez. Depois, a Evolvia reaproveita o modelo para cada convite individual.</p></div>
           <form className={styles.form} onSubmit={saveTemplate}>
-            <label>Assunto
-              <span className={styles.fieldHelp}>É o título do convite que o organizador usará no envio. Ex.: Convite para participar do Congresso Brasileiro de Cardiologia 2026.</span>
-              <input placeholder="Ex.: Convite para participar do Congresso Brasileiro de Cardiologia 2026" value={template.subject} onChange={(e) => setTemplate({ ...template, subject: e.target.value })} required />
-            </label>
-            <label>Mensagem
-              <span className={styles.fieldHelp}>Use as tags para não digitar os dados de cada convidado: {'{NOME}'}, {'{EVENTO}'} e {'{FUNCAO}'}. Ex.: Olá {'{NOME}'}, convidamos você para participar do {'{EVENTO}'} como {'{FUNCAO}'}.</span>
-              <textarea className={styles.bigText} placeholder="Ex.: Olá {NOME}, convidamos você para participar do {EVENTO} como {FUNCAO}. Acesse o link para confirmar." value={template.body} onChange={(e) => setTemplate({ ...template, body: e.target.value })} required />
-            </label>
+            <PublicationPlainTextField
+              id="guest-invitation-subject"
+              label="Assunto"
+              value={template.subject}
+              onChange={value => setTemplate(current => ({ ...current, subject: value }))}
+              help="É o título do convite que o organizador usará no envio. Ex.: Convite para participar do Congresso Brasileiro de Cardiologia 2026."
+              placeholder="Ex.: Convite para participar do Congresso Brasileiro de Cardiologia 2026"
+              required
+            />
+            <PublicationPlainTextField
+              id="guest-invitation-body"
+              label="Mensagem"
+              value={template.body}
+              onChange={value => setTemplate(current => ({ ...current, body: value }))}
+              help="Use as tags para não digitar os dados de cada convidado: {NOME}, {EVENTO} e {FUNCAO}. Ex.: Olá {NOME}, convidamos você para participar do {EVENTO} como {FUNCAO}."
+              placeholder="Ex.: Olá {NOME}, convidamos você para participar do {EVENTO} como {FUNCAO}. Acesse o link para confirmar."
+              rows={7}
+              required
+            />
             <label>Validade do link em dias
               <span className={styles.fieldHelp}>Define por quantos dias o link de confirmação ficará válido. Ex.: 14 dias para dar duas semanas de prazo ao convidado.</span>
               <input type="number" min={1} max={90} value={template.expiresInDays} onChange={(e) => setTemplate({ ...template, expiresInDays: Number(e.target.value) })} />
@@ -439,17 +502,28 @@ export default function ScientificGuests({ eventId }: { eventId: string }) {
           </label>
         </div>}
 
-        {payload.guests.length === 0 ? <div className={styles.empty}>Nenhum palestrante ou convidado cadastrado ainda. Comece pelo bloco “Adicionar membro da programação científica”.</div> : filteredGuests.length === 0 ? <div className={styles.empty}>Nenhum membro corresponde aos filtros atuais. Limpe a busca ou escolha “Todos”.</div> : <div className={styles.guestGrid}>{filteredGuests.map((item) => <article className={styles.guestCard} key={item.id}>
+        {payload.guests.length === 0 ? <div className={styles.empty}>Nenhum palestrante ou convidado cadastrado ainda. Comece pelo bloco “Adicionar membro da programação científica”.</div> : filteredGuests.length === 0 ? <div className={styles.empty}>Nenhum membro corresponde aos filtros atuais. Limpe a busca ou escolha “Todos”.</div> : <div className={styles.guestGrid}>{filteredGuests.map((item) => {
+          const portraitPreview = publicPortraitUrl(portraitDrafts[item.id] ?? item.portraitUrl ?? '');
+          return <article className={styles.guestCard} key={item.id}>
           <div className={styles.guestHead}><div><strong>{item.displayName || item.person.name}</strong><span>{item.roleLabel}{item.person.institution ? ` · ${item.person.institution}` : ''}</span></div><span className={`${styles.status} ${styles[`status${item.invitationStatus}`]}`}>{invitationLabels[item.invitationStatus]}</span></div>
           {item.professionalTitle && <p className={styles.title}>{item.professionalTitle}</p>}
           {item.miniBio && <p className={styles.bio}>{item.miniBio}</p>}
+          <form className={styles.portraitForm} onSubmit={(event) => savePortrait(event, item.id, item.portraitUrl || '')}>
+            <label>Foto pública <small>https, opcional</small>
+              <span className={styles.fieldHelp}>Aparece na programação do evento quando o convite estiver confirmado. Link de rede social não entra aqui.</span>
+              <input type="url" inputMode="url" autoComplete="off" maxLength={300} placeholder="https://exemplo.org/foto.jpg" value={portraitDrafts[item.id] ?? item.portraitUrl ?? ''} onChange={(event) => setPortraitDrafts((current) => ({ ...current, [item.id]: event.target.value }))} />
+            </label>
+            {portraitPreview && <img className={styles.portraitPreview} src={portraitPreview} alt={`Foto de ${item.displayName || item.person.name}`} width={72} height={72} decoding="async" referrerPolicy="no-referrer" />}
+            <button className={styles.portraitSave} type="submit" disabled={Boolean(busy)}>{busy === `portrait-${item.id}` ? 'Salvando…' : 'Salvar foto'}</button>
+          </form>
           <div className={styles.meta}><span>{item.person.email || 'Sem e-mail cadastrado'}</span>{item.invitationExpiresAt && <span>Link válido até {new Date(item.invitationExpiresAt).toLocaleDateString('pt-BR')}</span>}</div>
           <div className={styles.guestActions}>
-            {!['CONFIRMED', 'CANCELLED'].includes(item.invitationStatus) && <button onClick={() => prepareInvitation(item.id)} disabled={Boolean(busy)}>{busy === `prepare-${item.id}` ? 'Preparando…' : item.invitationStatus === 'DECLINED' ? 'Preparar novo convite' : 'Preparar convite'}</button>}
-            {item.invitationStatus === 'PREPARED' && <button onClick={() => setInvitationStatus(item.id, 'SENT')} disabled={Boolean(busy)}>Registrar envio</button>}
-            {!['CANCELLED', 'CONFIRMED', 'DECLINED'].includes(item.invitationStatus) && <button className={styles.danger} onClick={() => setInvitationStatus(item.id, 'CANCELLED')} disabled={Boolean(busy)}>Cancelar</button>}
+            {!['CONFIRMED', 'CANCELLED'].includes(item.invitationStatus) && <button type="button" onClick={() => prepareInvitation(item.id)} disabled={Boolean(busy)}>{busy === `prepare-${item.id}` ? 'Preparando…' : item.invitationStatus === 'DECLINED' ? 'Preparar novo convite' : 'Preparar convite'}</button>}
+            {item.invitationStatus === 'PREPARED' && <button type="button" onClick={() => setInvitationStatus(item.id, 'SENT')} disabled={Boolean(busy)}>Registrar envio</button>}
+            {!['CANCELLED', 'CONFIRMED', 'DECLINED'].includes(item.invitationStatus) && <button type="button" className={styles.danger} onClick={() => setInvitationStatus(item.id, 'CANCELLED')} disabled={Boolean(busy)}>Cancelar</button>}
           </div>
-        </article>)}</div>}
+        </article>;
+        })}</div>}
       </section>
 
       <div className={styles.footerNote}><strong>A4 preparado para A5 e certificados</strong><p>Identidade, tipo de participação, convite e confirmação ficam auditáveis. O A5 vinculará esses membros às atividades e horários; presença e carga horária serão evidências separadas.</p></div>

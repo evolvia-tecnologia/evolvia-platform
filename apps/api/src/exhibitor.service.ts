@@ -210,6 +210,37 @@ export class ExhibitorService {
     return { page, hasMore: rows.length > 50, items: rows.slice(0, 50) };
   }
 
+  async caexCredentials(userId: string, eventId: string, query = '', audience = 'EXHIBITOR', kind = 'ALL', rawPage = '0') {
+    const event = await this.organizerEvent(userId, eventId);
+    const page = this.caexPage(rawPage);
+    if (typeof query !== 'string' || query.length > 120 || !['EXHIBITOR', 'PROVIDER'].includes(audience)
+      || !['ALL', 'EXHIBITOR', 'ASSEMBLER', 'SERVICE'].includes(kind)) {
+      throw new BadRequestException('Informe filtros de credenciais válidos.');
+    }
+    const q = query.trim();
+    const scope = { eventId: event.id, organizationId: event.organizationId };
+    const where: Prisma.EventExhibitorCredentialWhereInput = {
+      ...scope,
+      company: { ...scope, kind: audience as 'EXHIBITOR' | 'PROVIDER' },
+      ...(kind !== 'ALL' ? { kind: kind as 'EXHIBITOR' | 'ASSEMBLER' | 'SERVICE' } : {}),
+      ...(q ? { OR: [
+        { fullName: { contains: q, mode: 'insensitive' } },
+        { badgeName: { contains: q, mode: 'insensitive' } },
+        { company: { ...scope, tradeName: { contains: q, mode: 'insensitive' } } },
+      ] } : {}),
+    };
+    const rows = await this.prisma.eventExhibitorCredential.findMany({
+      where, orderBy: [{ fullName: 'asc' }, { id: 'asc' }], skip: page * 100, take: 101,
+      select: { id: true, companyId: true, kind: true, fullName: true, badgeName: true, role: true,
+        credentialedAt: true, printedAt: true, company: { select: { tradeName: true, kind: true } } },
+    });
+    return { page, hasMore: rows.length > 100, items: rows.slice(0, 100).map(({ company, ...item }) => ({
+      ...item, companyTradeName: company.tradeName, companyKind: company.kind,
+      credentialedAt: item.credentialedAt?.toISOString() ?? null,
+      printedAt: item.printedAt?.toISOString() ?? null,
+    })) };
+  }
+
   async caexCompany(userId: string, eventId: string, companyId: string, rawPage = '0', rawFormsPage = '0') {
     const event = await this.organizerEvent(userId, eventId);
     const page = this.caexPage(rawPage);

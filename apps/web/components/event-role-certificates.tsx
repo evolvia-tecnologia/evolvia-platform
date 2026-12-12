@@ -1,10 +1,12 @@
 'use client';
 
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { FormEvent, useContext, useEffect, useRef, useState } from 'react';
 import { api, getToken } from '../lib/api';
 import { communicationDraftId } from '../lib/event-communication-draft';
 import PublicationRichTextField from './publication-rich-text-field';
 import styles from './event-certificate.module.css';
+import { showsProgramRoleCertificateNavigation, showsWorkRoleCertificateNavigation } from '../lib/event-flow';
+import { EventCapabilityContext } from './event-workspace';
 
 const ROLES = ['activity', 'approved_submission', 'presentation', 'guest', 'reviewer'] as const;
 type RoleId = (typeof ROLES)[number];
@@ -51,7 +53,16 @@ export default function EventRoleCertificates({ eventId }: { eventId: string }) 
   return <RoleCertificateForm key={eventId} eventId={eventId} />;
 }
 
+const WORK_ROLES = new Set<RoleId>(['approved_submission', 'presentation', 'reviewer']);
+const PROGRAM_ROLES = new Set<RoleId>(['activity', 'guest']);
+
 function RoleCertificateForm({ eventId }: { eventId: string }) {
+  const { capabilities, profileCode } = useContext(EventCapabilityContext);
+  const allowWorkRoles = showsWorkRoleCertificateNavigation(capabilities);
+  const allowProgramRoles = showsProgramRoleCertificateNavigation(capabilities, profileCode);
+  const visibleRoles = ROLES.filter((role) => (
+    (WORK_ROLES.has(role) && allowWorkRoles) || (PROGRAM_ROLES.has(role) && allowProgramRoles)
+  ));
   const commands = useRef(new Map<string, string>());
   const inFlight = useRef(false);
   const historyVersion = useRef(0);
@@ -73,6 +84,11 @@ function RoleCertificateForm({ eventId }: { eventId: string }) {
   const [refreshRequired, setRefreshRequired] = useState(false);
 
   useEffect(() => {
+    if (visibleRoles.length === 0) return;
+    if (!visibleRoles.includes(selected)) setSelected(visibleRoles[0]);
+  }, [selected, visibleRoles]);
+
+  useEffect(() => {
     let active = true;
     api<RoleSnapshot>(`/events/${encodeURIComponent(eventId)}/certificate-roles`)
       .then((result) => {
@@ -82,7 +98,7 @@ function RoleCertificateForm({ eventId }: { eventId: string }) {
           return;
         }
         setRoles(result.roles);
-        setDrafts(Object.fromEntries(result.roles.map((role) => [role.role, toDraft(role)])));
+        setDrafts(Object.fromEntries(result.roles.filter((role) => visibleRoles.includes(role.role)).map((role) => [role.role, toDraft(role)])));
         setRecent(result.recent);
       })
       .catch((reason: unknown) => {
@@ -142,7 +158,7 @@ function RoleCertificateForm({ eventId }: { eventId: string }) {
 
   function applySnapshot(snapshot: RoleSnapshot) {
     setRoles(snapshot.roles);
-    setDrafts(Object.fromEntries(snapshot.roles.map((role) => [role.role, toDraft(role)])));
+    setDrafts(Object.fromEntries(snapshot.roles.filter((role) => visibleRoles.includes(role.role)).map((role) => [role.role, toDraft(role)])));
     setRecent(snapshot.recent);
     setRefreshRequired(false);
   }
@@ -292,7 +308,9 @@ function RoleCertificateForm({ eventId }: { eventId: string }) {
     {refreshRequired && <button className={styles.secondary} type="button" onClick={() => void recover()} disabled={busy}>Atualizar lista</button>}
     <fieldset className={styles.form} disabled={busy || refreshRequired}>
       <legend>Papel do certificado</legend>
-      {ROLES.map((role) => {
+      {visibleRoles.length === 0
+        ? <p>Nenhum papel de certificado está disponível com os recursos ativos deste evento.</p>
+        : visibleRoles.map((role) => {
         const item = roles.find((entry) => entry.role === role);
         return <label key={role} className={styles.choice}>
           <input type="radio" name="certificate-role" checked={selected === role} onChange={() => setSelected(role)} />

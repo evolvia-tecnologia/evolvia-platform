@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { EventStatus, Prisma, RegistrationBenefitKind, RegistrationMode, RegistrationReservationStatus, RegistrationTermsDocumentState, RegistrationWaitlistStatus } from '@prisma/client';
+import { CapabilityStatus, EventStatus, Prisma, RegistrationBenefitKind, RegistrationMode, RegistrationReservationStatus, RegistrationTermsDocumentState, RegistrationWaitlistStatus } from '@prisma/client';
 import { createHash, randomBytes } from 'node:crypto';
 import { IntegrationFoundationService } from './integration-foundation.service';
 import type { ConfirmedRegistrationNotice } from './integration-foundation.policy';
@@ -25,6 +25,14 @@ import {
   publicOfferCategories,
 } from './registration-reservations-policy';
 import { combinedFreeSeats, freeSeats, waitlistAcceptsEntries } from './registration-waitlist-policy';
+import { DEFAULT_HOLD_MINUTES, REGISTRATION_HOLD_CAPABILITY, readHoldMinutes } from './registration-hold.policy';
+import {
+  LOT_DISPLAY_CAPABILITY,
+  earliestLotClose,
+  lotDisplayName,
+  readLotDisplayMode,
+  selectDisplayedLots,
+} from './registration-lot-display.policy';
 import { PublicRegistrationOrderInput, normalizeRegistrationOrder, prepareRegistrationOrderReservation, previewRegistrationOrder } from './registration-order-policy';
 
 /**
@@ -48,7 +56,6 @@ export function validateGroupedRefundConsent(
   return formAnswers;
 }
 
-const RESERVATION_MINUTES = 20;
 const ACTIVE_STATUSES = [
   RegistrationReservationStatus.PENDING_PAYMENT,
   RegistrationReservationStatus.CONFIRMED,
@@ -209,10 +216,10 @@ export class RegistrationReservationsService {
                 capacity: true,
                 proofRequirement: true,
                 lots: {
-                  where: { active: true, startsAt: { lte: now }, endsAt: { gt: now } },
-                  orderBy: [{ sortOrder: 'asc' }, { startsAt: 'asc' }],
+                  where: { active: true, endsAt: { gt: now } },
+                  orderBy: [{ sortOrder: 'asc' }, { startsAt: 'asc' }, { id: 'asc' }],
                   select: {
-                    id: true, name: true, priceCents: true, quantity: true, endsAt: true,
+                    id: true, name: true, priceCents: true, quantity: true, startsAt: true, endsAt: true,
                     waitlistEnabled: true, waitlistClosesAt: true, waitlistOfferMinutes: true,
                   },
                 },
@@ -246,15 +253,52 @@ export class RegistrationReservationsService {
     const offeredByLot = new Map(offers.map((item) => [item.lotId, item._count._all]));
     const offeredByCategory = new Map(categoryOffers.map((item) => [item.categoryId, item._count._all]));
     const waitingByLot = new Map(waiting.map((item) => [item.lotId, item._count._all]));
+    const mode = await this.lotDisplayMode(this.prisma, event.id);
     const waitlist: Array<{
       categoryId: string; categoryName: string; lotId: string; lotName: string; priceCents: number;
       endsAt: string; closesAt: string | null; offerMinutes: number | null;
     }> = [];
+    const schedule: Array<{
+      categoryName: string; lotName: string; priceCents: number; remaining: number | null;
+      startsAt: string; endsAt: string; state: 'OPEN' | 'UPCOMING';
+    }> = [];
+    const shownOpenLots: Array<{ endsAt: Date }> = [];
     const categories = (event.registrationCatalog?.categories ?? []).map((category) => {
       const categoryFree = freeSeats(category.capacity, reservedByCategory.get(category.id) ?? 0, offeredByCategory.get(category.id) ?? 0);
-      const lots = category.lots.flatMap((lot) => {
-        const lotFree = freeSeats(lot.quantity, reservedByLot.get(lot.id) ?? 0, offeredByLot.get(lot.id) ?? 0);
-        const { waitlistEnabled, waitlistClosesAt, waitlistOfferMinutes, ...publicLot } = lot;
+      const display = selectDisplayedLots(mode, category.lots, now);
+      const shownOpen = display.open;
+      const upcoming = display.upcoming;
+      const remainingOf = (lot: { id: string; quantity: number | null }) => freeSeats(
+        lot.quantity,
+        reservedByLot.get(lot.id) ?? 0,
+        offeredByLot.get(lot.id) ?? 0,
+      );
+      for (const lot of shownOpen) {
+        shownOpenLots.push(lot);
+        schedule.push({
+          categoryName: lotDisplayName(category.name, 'Categoria'),
+          lotName: lotDisplayName(lot.name),
+          priceCents: lot.priceCents,
+          remaining: remainingOf(lot),
+          startsAt: lot.startsAt.toISOString(),
+          endsAt: lot.endsAt.toISOString(),
+          state: 'OPEN',
+        });
+      }
+      for (const lot of upcoming) {
+        schedule.push({
+          categoryName: lotDisplayName(category.name, 'Categoria'),
+          lotName: lotDisplayName(lot.name),
+          priceCents: lot.priceCents,
+          remaining: remainingOf(lot),
+          startsAt: lot.startsAt.toISOString(),
+          endsAt: lot.endsAt.toISOString(),
+          state: 'UPCOMING',
+        });
+      }
+      const lots = shownOpen.flatMap((lot) => {
+        const lotFree = remainingOf(lot);
+        const { waitlistEnabled, waitlistClosesAt, waitlistOfferMinutes, startsAt: _startsAt, ...publicLot } = lot;
         if (waitlistEnabled && (combinedFreeSeats(lotFree, categoryFree) === 0 || (waitingByLot.get(lot.id) ?? 0) > 0)) {
           if (waitlistAcceptsEntries(lot, now)) {
             waitlist.push({
@@ -302,8 +346,11 @@ export class RegistrationReservationsService {
       currency: 'BRL',
       benefitCodeAccepted: true,
       paymentEnabled: this.asaas.isConfigured(),
-      reservationMinutes: RESERVATION_MINUTES,
+      reservationMinutes: await this.holdMinutes(this.prisma, event.id),
       platformCommission: await this.platformCommission(event.id),
+      mode,
+      closesAt: earliestLotClose(shownOpenLots),
+      schedule,
     };
   }
 
@@ -388,6 +435,10 @@ export class RegistrationReservationsService {
             where: { slug: slug.trim().toLowerCase() },
             select: {
               id: true, organizationId: true, status: true, registrationMode: true,
+              capabilities: {
+                where: { code: REGISTRATION_HOLD_CAPABILITY },
+                select: { status: true, config: true },
+              },
               registrationForm: { select: { id: true, fields: true, publishedVersion: true } },
             },
           });
@@ -558,7 +609,8 @@ export class RegistrationReservationsService {
           }
 
           const paid = event.registrationMode === RegistrationMode.PAID;
-          const expiresAt = paid ? new Date(now.getTime() + RESERVATION_MINUTES * 60_000) : null;
+          const hold = event.capabilities?.[0];
+          const expiresAt = paid ? new Date(now.getTime() + readHoldMinutes(hold?.status ?? null, hold?.config) * 60_000) : null;
           const subtotalCents = order.entries.reduce((total, entry) => total + (lotPrices.get(entry.lotId) ?? 0), 0);
           if (!Number.isSafeInteger(subtotalCents)) throw new BadRequestException('Total da compra fora do limite permitido.');
           // Antes da primeira escrita: não prender estoque em PENDING_PAYMENT
@@ -635,7 +687,9 @@ export class RegistrationReservationsService {
           };
         }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
       } catch (error) {
-        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') continue;
+        // Prisma reports Serializable conflicts from raw row locks as P2010 with the PostgreSQL SQLSTATE.
+        if (error instanceof Prisma.PrismaClientKnownRequestError &&
+            (error.code === 'P2034' || (error.code === 'P2010' && error.meta?.code === '40001'))) continue;
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
           // Two identical requests may both pass the initial lookup. The unique
           // constraint selects the winner; replay it instead of reporting a
@@ -721,7 +775,7 @@ export class RegistrationReservationsService {
       currency: 'BRL',
       benefitCodeAccepted: true,
       paymentEnabled: this.asaas.isConfigured(),
-      reservationMinutes: RESERVATION_MINUTES,
+      reservationMinutes: await this.holdMinutes(this.prisma, event.id),
       platformCommission: await this.platformCommission(event.id),
     };
   }
@@ -730,7 +784,7 @@ export class RegistrationReservationsService {
     slug: string,
     rawInput: PublicRegistrationInput,
     rawIdempotencyKey?: string,
-    options?: { actorUserId?: string; desk?: boolean; waitlistUserId?: string },
+    options?: { actorUserId?: string; desk?: boolean; waitlistUserId?: string; participantAccount?: { id: string; email: string } },
   ) {
     let input: PublicRegistrationInput;
     let idempotencyKey: string;
@@ -748,6 +802,7 @@ export class RegistrationReservationsService {
     const emailHash = sha256(String(input.answers.email));
     for (let attempt = 0; attempt < 3; attempt += 1) {
       let notice: ConfirmedRegistrationNotice | null = null;
+      let committed = false;
       try {
         const result = await this.prisma.$transaction(async (tx) => {
           notice = null;
@@ -761,6 +816,10 @@ export class RegistrationReservationsService {
               registrationMode: true,
               profileCode: true,
               eventType: true,
+              capabilities: {
+                where: { code: REGISTRATION_HOLD_CAPABILITY },
+                select: { status: true, config: true },
+              },
               registrationForm: { select: { id: true, fields: true, publishedVersion: true } },
             },
           });
@@ -773,7 +832,7 @@ export class RegistrationReservationsService {
             where: { eventId_idempotencyKeyHash: { eventId: event.id, idempotencyKeyHash } },
           });
           if (existing) {
-            if (existing.payloadHash !== payloadHash) {
+            if (existing.organizationId !== event.organizationId || existing.payloadHash !== payloadHash) {
               throw new ConflictException('A chave de idempotência já foi usada com dados diferentes.');
             }
             return this.toPublicReservation(existing, isPublicTicketOffer(event.profileCode, event.eventType));
@@ -814,6 +873,22 @@ export class RegistrationReservationsService {
             },
           });
           if (!category || !lot) throw new BadRequestException('A categoria ou o lote não está mais disponível.');
+          if (!options?.waitlistUserId && await this.lotDisplayMode(tx, event.id) === 'CURRENT') {
+            const current = await tx.eventRegistrationLot.findMany({
+              where: {
+                categoryId: lot.categoryId,
+                eventId: event.id,
+                organizationId: event.organizationId,
+                active: true,
+                startsAt: { lte: now },
+                endsAt: { gt: now },
+              },
+              orderBy: [{ sortOrder: 'asc' }, { startsAt: 'asc' }, { id: 'asc' }],
+              select: { id: true },
+              take: 1,
+            });
+            if (current[0]?.id !== lot.id) throw new BadRequestException('A organização está mostrando só o lote atual.');
+          }
 
           const offer = options?.waitlistUserId
             ? await tx.eventRegistrationWaitlistEntry.findUnique({
@@ -883,7 +958,8 @@ export class RegistrationReservationsService {
           const status = requiresPayment
             ? RegistrationReservationStatus.PENDING_PAYMENT
             : RegistrationReservationStatus.CONFIRMED;
-          const expiresAt = requiresPayment ? new Date(now.getTime() + RESERVATION_MINUTES * 60_000) : null;
+          const hold = event.capabilities?.[0];
+          const expiresAt = requiresPayment ? new Date(now.getTime() + readHoldMinutes(hold?.status ?? null, hold?.config) * 60_000) : null;
           const confirmedAt = requiresPayment ? null : now;
 
           const reservation = await tx.eventRegistrationReservation.create({
@@ -929,13 +1005,15 @@ export class RegistrationReservationsService {
             data: {
               organizationId: event.organizationId,
               eventId: event.id,
-              actorUserId: options?.actorUserId ?? options?.waitlistUserId,
+              actorUserId: options?.actorUserId ?? options?.waitlistUserId ?? options?.participantAccount?.id,
               action: 'registration.reservation_created',
               entityType: 'EventRegistrationReservation',
               entityId: reservation.id,
               metadata: {
                 status,
-                channel: options?.desk ? 'desk' : offer ? 'waitlist' : 'public',
+                channel: options?.desk ? 'desk' : offer ? 'waitlist'
+                  : options?.participantAccount && sha256(options.participantAccount.email.trim().toLowerCase()) === emailHash
+                    ? 'participant_account' : 'public',
                 hasBenefit: Boolean(benefit),
                 benefitKind: benefit?.kind ?? null,
                 basePriceCents: lot.priceCents,
@@ -956,12 +1034,31 @@ export class RegistrationReservationsService {
           }
           return this.toPublicReservation(reservation, isPublicTicketOffer(event.profileCode, event.eventType));
         }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+        committed = true;
         if (notice) await this.webhooks.notifyRegistrationConfirmed(notice);
         return result;
       } catch (error) {
+        // A post-commit transport failure must never enter the database retry path.
+        if (committed) throw error;
         notice = null;
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') continue;
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+          // The failed transaction has rolled back; only replay the winner.
+          const event = await this.prisma.event.findUnique({
+            where: { slug: slug.trim().toLowerCase() },
+            select: { id: true, organizationId: true, status: true, profileCode: true, eventType: true },
+          });
+          if (event?.organizationId && event.status === EventStatus.PUBLISHED) {
+            const winner = await this.prisma.eventRegistrationReservation.findUnique({
+              where: { eventId_idempotencyKeyHash: { eventId: event.id, idempotencyKeyHash } },
+            });
+            if (winner && winner.organizationId === event.organizationId) {
+              if (winner.payloadHash !== payloadHash) {
+                throw new ConflictException('A chave de idempotência já foi usada com dados diferentes.');
+              }
+              return this.toPublicReservation(winner, isPublicTicketOffer(event.profileCode, event.eventType));
+            }
+          }
           throw new ConflictException('Já existe uma inscrição para este documento ou a solicitação foi repetida.');
         }
         throw error;
@@ -1006,6 +1103,24 @@ export class RegistrationReservationsService {
       where: { id: { in: stale.map((item) => item.id) }, status: RegistrationReservationStatus.PENDING_PAYMENT },
       data: { status: RegistrationReservationStatus.EXPIRED },
     });
+  }
+
+  private async holdMinutes(db: PrismaService | Prisma.TransactionClient, eventId: string) {
+    const row = await db.eventCapability.findUnique({
+      where: { eventId_code: { eventId, code: REGISTRATION_HOLD_CAPABILITY } },
+      select: { status: true, config: true },
+    });
+    if (row?.status !== CapabilityStatus.ACTIVE) return DEFAULT_HOLD_MINUTES;
+    return readHoldMinutes(row.status, row.config);
+  }
+
+  private async lotDisplayMode(db: PrismaService | Prisma.TransactionClient, eventId: string) {
+    const row = await db.eventCapability.findUnique({
+      where: { eventId_code: { eventId, code: LOT_DISPLAY_CAPABILITY } },
+      select: { status: true, config: true },
+    });
+    if (row?.status !== CapabilityStatus.ACTIVE) return 'LADDER' as const;
+    return readLotDisplayMode(row.config);
   }
 
   private toPublicReservation(reservation: {

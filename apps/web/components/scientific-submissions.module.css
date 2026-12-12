@@ -103,3 +103,7 @@
   .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .formatList li { padding: var(--space-12); }
 }
+
+.anchor {
+  scroll-margin-top: calc(var(--event-header-height, var(--space-72)) + var(--event-navigation-controls-height, var(--space-56)) + var(--space-8));
+}

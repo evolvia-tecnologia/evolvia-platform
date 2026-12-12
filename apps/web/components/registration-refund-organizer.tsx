@@ -1,13 +1,14 @@
 'use client';
 
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import styles from './registration-refund.module.css';
 
 type WindowCode = 'NONE' | 'DAYS_30' | 'DAYS_7' | 'DAYS_1' | 'ANYTIME';
 type Policy = { window: WindowCode | null; message: string; pending: string | null; version: number | null };
-type Item = { id: string; protocol: string; reason: string; status: string; statusLabel: string; decisionNote: string | null; createdAt: string; preparedAmountCents?: number | null; sandboxPaymentIdentified?: boolean; mockRefundStatus?: 'ISSUED' | 'RECONCILED' | null };
-type RequestPage = { canSimulateRefund?: boolean; items: Item[]; nextCursor: string | null };
+type SandboxStatus = 'PROCESSING' | 'FAILED' | 'RECONCILED';
+type Item = { id: string; protocol: string; reason: string; status: string; statusLabel: string; decisionNote: string | null; createdAt: string; preparedAmountCents?: number | null; sandboxPaymentIdentified?: boolean; sandboxProcessingStatus?: SandboxStatus | 'UNKNOWN' | null; canCheckSandboxRetry?: boolean; canRetrySandboxRefund?: boolean };
+type RequestPage = { canProcessSandboxRefund?: boolean; items: Item[]; nextCursor: string | null };
 type RequestFilter = '' | 'REQUESTED' | 'APPROVED' | 'REJECTED';
 
 const OPTIONS: Array<[WindowCode, string]> = [
@@ -18,17 +19,16 @@ const OPTIONS: Array<[WindowCode, string]> = [
   ['ANYTIME', 'A qualquer momento'],
 ];
 
-const simulationLabels = {
+const sandboxLabels = {
   preparation: 'Preparar valor',
   'sandbox-payment-reference': 'Identificar cobrança de teste',
-  'mock-refund': 'Emitir comprovante simulado',
-  'mock-reconciliation': 'Conciliar simulação',
+  'sandbox-processing': 'Processar estorno Pix no Sandbox',
 };
 
-function simulationStep(item: Item): keyof typeof simulationLabels {
+function sandboxStep(item: Item): keyof typeof sandboxLabels {
   if (item.preparedAmountCents == null) return 'preparation';
   if (!item.sandboxPaymentIdentified) return 'sandbox-payment-reference';
-  return item.mockRefundStatus === 'ISSUED' ? 'mock-reconciliation' : 'mock-refund';
+  return 'sandbox-processing';
 }
 
 export default function RegistrationRefundOrganizer({ eventId }: { eventId: string }) {
@@ -41,12 +41,14 @@ function RefundPanel({ eventId }: { eventId: string }) {
   const [listLoaded, setListLoaded] = useState(false);
   const [items, setItems] = useState<Item[]>([]);
   const [requestFilter, setRequestFilter] = useState<RequestFilter>('');
+  const [refresh, setRefresh] = useState(0);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [canSimulate, setCanSimulate] = useState(false);
+  const [canProcessSandbox, setCanProcessSandbox] = useState(false);
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const processing = useRef(false);
   const [busyId, setBusyId] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -54,7 +56,7 @@ function RefundPanel({ eventId }: { eventId: string }) {
   useEffect(() => {
     let active = true;
     setLoading(true);
-    setCanSimulate(false);
+    setCanProcessSandbox(false);
     setItems([]);
     setNextCursor(null);
     const params = new URLSearchParams();
@@ -77,7 +79,7 @@ function RefundPanel({ eventId }: { eventId: string }) {
         }
         if (requestsResult.status === 'fulfilled') {
           setItems(requestsResult.value.items);
-          setCanSimulate(requestsResult.value.canSimulateRefund === true);
+          setCanProcessSandbox(requestsResult.value.canProcessSandboxRefund === true);
           setNextCursor(requestsResult.value.nextCursor);
           setListLoaded(true);
         } else {
@@ -87,7 +89,7 @@ function RefundPanel({ eventId }: { eventId: string }) {
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [eventId, requestFilter]);
+  }, [eventId, requestFilter, refresh]);
 
   async function loadMore() {
     if (!nextCursor || loading || saving || busyId) return;
@@ -97,7 +99,7 @@ function RefundPanel({ eventId }: { eventId: string }) {
       const params = new URLSearchParams({ cursor: nextCursor });
       if (requestFilter) params.set('status', requestFilter);
       const page = await api<RequestPage>(`/events/${encodeURIComponent(eventId)}/refunds/requests?${params.toString()}`);
-      setCanSimulate(page.canSimulateRefund === true);
+      setCanProcessSandbox(page.canProcessSandboxRefund === true);
       setItems((current) => [...current, ...page.items]);
       setNextCursor(page.nextCursor);
     } catch (reason) {
@@ -151,9 +153,34 @@ function RefundPanel({ eventId }: { eventId: string }) {
     }
   }
 
-  async function advanceSimulation(item: Item) {
-    if (!canSimulate || busyId || item.status !== 'APPROVED' || item.mockRefundStatus === 'RECONCILED') return;
-    const step = simulationStep(item);
+  async function checkSandboxRetry(item: Item) {
+    if (!canProcessSandbox || busyId || processing.current || item.status !== 'APPROVED' ||
+        item.sandboxProcessingStatus !== 'FAILED' || !item.canCheckSandboxRetry) return;
+    processing.current = true;
+    setBusyId(item.id);
+    setError('');
+    setNotice('');
+    setItems(current => current.map(row => row.id === item.id ? { ...row, canRetrySandboxRefund: false } : row));
+    try {
+      const result = await api<{ requestId: string; environment: string; eligible: boolean }>(
+        `/events/${encodeURIComponent(eventId)}/refunds/requests/${encodeURIComponent(item.id)}/sandbox-retry-eligibility`,
+      );
+      if (result.requestId !== item.id || result.environment !== 'SANDBOX' || typeof result.eligible !== 'boolean')
+        throw new Error('Resposta de elegibilidade inesperada.');
+      setItems(current => current.map(row => row.id === item.id ? { ...row, canRetrySandboxRefund: result.eligible } : row));
+      setNotice(result.eligible ? 'Nova tentativa disponível; o servidor verificará novamente antes de executar.' : 'O provedor não permite nova tentativa para este pedido.');
+    } catch {
+      setError('Não foi possível confirmar a elegibilidade. Nenhuma nova tentativa foi autorizada.');
+    } finally {
+      processing.current = false;
+      setBusyId('');
+    }
+  }
+
+  async function advanceSandbox(item: Item) {
+    if (!canProcessSandbox || busyId || processing.current || item.status !== 'APPROVED') return;
+    if (item.sandboxProcessingStatus && !(item.sandboxProcessingStatus === 'FAILED' && item.canRetrySandboxRefund)) return;
+    const step = sandboxStep(item);
     let amountCents = item.preparedAmountCents;
     if (step === 'preparation') {
       const value = (amounts[item.id] ?? '').trim();
@@ -164,25 +191,36 @@ function RefundPanel({ eventId }: { eventId: string }) {
         return;
       }
     }
+    processing.current = true;
     setBusyId(item.id);
     setError('');
     setNotice('');
     try {
-      const result = await api<{ id: string; amountCents?: number; moneyReturned: boolean; processingStatus?: string; simulated?: boolean; mockRefundStatus?: Item['mockRefundStatus'] }>(
+      const result = await api<{ id?: string; requestId?: string; amountCents?: number; moneyReturned: boolean; processingStatus?: string; environment?: string; sandboxRefundConfirmed?: boolean }>(
         `/events/${encodeURIComponent(eventId)}/refunds/requests/${encodeURIComponent(item.id)}/${step}`,
         { method: 'POST', ...(step === 'preparation' ? { body: JSON.stringify({ amountCents }) } : {}) },
       );
       let update: Partial<Item>;
-      if (result.id !== item.id || result.moneyReturned !== false) throw new Error('Resposta inesperada. Recarregue os pedidos.');
+      if ((step === 'sandbox-processing' ? result.requestId : result.id) !== item.id || result.moneyReturned !== false) throw new Error('Resposta inesperada. Recarregue os pedidos.');
       if (step === 'preparation' && result.amountCents === amountCents) update = { preparedAmountCents: amountCents };
       else if (step === 'sandbox-payment-reference' && result.processingStatus === 'SANDBOX_PAYMENT_IDENTIFIED') update = { sandboxPaymentIdentified: true };
-      else if ((step === 'mock-refund' || step === 'mock-reconciliation') && result.simulated === true && result.mockRefundStatus === (step === 'mock-refund' ? 'ISSUED' : 'RECONCILED')) update = { mockRefundStatus: result.mockRefundStatus };
+      else if (step === 'sandbox-processing' && result.environment === 'SANDBOX' && result.amountCents === item.preparedAmountCents &&
+        (result.processingStatus === 'PROCESSING' || result.processingStatus === 'FAILED' ||
+          (result.processingStatus === 'RECONCILED' && result.sandboxRefundConfirmed === true))) {
+        update = { sandboxProcessingStatus: result.processingStatus, canCheckSandboxRetry: false, canRetrySandboxRefund: false };
+      }
       else throw new Error('Não foi possível confirmar a etapa. Recarregue os pedidos.');
       setItems(current => current.map(row => row.id === item.id ? { ...row, ...update } : row));
-      setNotice(`Etapa de simulação concluída para ${item.protocol}.`);
+      setNotice(`Pedido ${item.protocol} atualizado.`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Não foi possível concluir a simulação.');
+      if (step === 'sandbox-processing') {
+        setItems(current => current.map(row => row.id === item.id ? { ...row, sandboxProcessingStatus: 'UNKNOWN', canCheckSandboxRetry: false, canRetrySandboxRefund: false } : row));
+        setError('O estado do processamento Pix não foi confirmado. Atualize os pedidos antes de tentar outra ação.');
+      } else {
+        setError(reason instanceof Error ? reason.message : 'Não foi possível concluir a etapa de homologação.');
+      }
     } finally {
+      processing.current = false;
       setBusyId('');
     }
   }
@@ -213,6 +251,8 @@ function RefundPanel({ eventId }: { eventId: string }) {
           <option value="REJECTED">Recusado</option>
         </select>
       </label>
+      {listLoaded && <button type="button" disabled={loading || saving || Boolean(busyId)}
+        onClick={() => setRefresh(current => current + 1)}>Atualizar pedidos</button>}
     </div>
     {listLoaded && !loading && items.length === 0 && <p role="status">Nenhum pedido de reembolso.</p>}
     {items.length > 0 && <table className={styles.table}>
@@ -239,14 +279,22 @@ function RefundPanel({ eventId }: { eventId: string }) {
               <button type="button" disabled={busyId === item.id} onClick={() => void decide(item, 'REJECT')}>Recusar</button>
             </div>
           </form> : <p>{item.decisionNote}</p>}
-            {canSimulate && !loading && item.status === 'APPROVED' && <fieldset disabled={Boolean(busyId)}>
-              <legend>Simulação de estorno · {item.protocol}</legend>
-              <p>Nenhum valor será transferido.</p>
+            {canProcessSandbox && !loading && item.status === 'APPROVED' && <fieldset disabled={Boolean(busyId)}>
+              <legend>Estorno Pix no Asaas Sandbox · {item.protocol}</legend>
+              <p>Operação de homologação. Nenhum valor real será transferido.</p>
               {item.preparedAmountCents == null
-                ? <label>Valor a simular (R$)<input inputMode="decimal" value={amounts[item.id] ?? ''} onChange={event => setAmounts({ ...amounts, [item.id]: event.target.value })} /></label>
+                ? <label>Valor do estorno no Sandbox (R$)<input inputMode="decimal" value={amounts[item.id] ?? ''} onChange={event => setAmounts({ ...amounts, [item.id]: event.target.value })} /></label>
                 : <p>Valor preparado: {(item.preparedAmountCents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</p>}
-              {item.mockRefundStatus === 'RECONCILED' ? <p>Simulação conciliada.</p>
-                : <button type="button" onClick={() => void advanceSimulation(item)}>{simulationLabels[simulationStep(item)]}</button>}
+              {item.sandboxProcessingStatus === 'RECONCILED' && <p>Estorno conciliado no Sandbox.</p>}
+              {item.sandboxProcessingStatus === 'PROCESSING' && <p>Aguardando conciliação. Atualize os pedidos para consultar o estado.</p>}
+              {item.sandboxProcessingStatus === 'UNKNOWN' && <p>Estado não confirmado. Atualize os pedidos para consultar.</p>}
+              {item.sandboxProcessingStatus === 'FAILED' && <p>O Asaas Sandbox recusou o processamento.</p>}
+              {item.sandboxProcessingStatus === 'FAILED' && item.canCheckSandboxRetry && !item.canRetrySandboxRefund &&
+                <button type="button" onClick={() => void checkSandboxRetry(item)}>Verificar elegibilidade de nova tentativa</button>}
+              {(!item.sandboxProcessingStatus || (item.sandboxProcessingStatus === 'FAILED' && item.canRetrySandboxRefund)) &&
+                <button type="button" onClick={() => void advanceSandbox(item)}>
+                  {item.sandboxProcessingStatus === 'FAILED' ? 'Tentar novamente no Sandbox' : sandboxLabels[sandboxStep(item)]}
+                </button>}
             </fieldset>}
           </td>
         </tr>)}
