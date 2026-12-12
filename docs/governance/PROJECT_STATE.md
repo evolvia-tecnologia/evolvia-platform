@@ -8,7 +8,73 @@ delivery_mode: "Modo Lançamento — EVO-015"
 active_phase: "Operação de inscrição e aceitação pública em homologação"
 ---
 
-## Reconciliação vigente — 27/10/2026, 10h11 (São Paulo)
+## Homologação de 2 de dezembro e reconciliação de G6.8
+
+Implementação **96,9%**; conclusão comprovada **73,0%**; **89/93** unidades integradas; **0/11 Gates encerrados**.
+
+A #754 publicou a comunicação em lote para inscrições confirmadas. G6.8 permanece parcial: o envio em lote a autores científicos é bloqueado até existir base legal e consentimento específicos; I/T/D/F integrais não são creditados. A jornada com destinatário autorizado aguarda aceite. O gateway publicou `469c0fecf4353a370fd73c58770e792eee2fc3fa` e confirmou HTTPS 200 e readiness da API e do PostgreSQL. [Publicação de G6.8](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/46268837171/job/141367575904) · [Publicação mais recente](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/46803100550/job/143197827613).
+
+
+## Publicação verificada em 24/11/2026
+
+O deploy da `develop` em `ab02d8d859f29061ff45ec0ebfc27f17aa0ffe3a` passou na verificação pública do Nginx (#108), incluindo HTTPS, cabeçalhos e a ocultação da versão. A coleta das imagens atualmente ativas e o aceite autenticado por perfil continuam pendentes. [Job de publicação](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/45313903366/job/138180865264) · [Coleta no VPS](https://github.com/evolvia-tecnologia/evolvia-platform/issues/571#issuecomment-7200660810).
+
+## Reconciliação de #719 e #743 — 27/11/2026
+
+Implementação **96,9%**; conclusão comprovada **73,0%**; **89/93** unidades integradas; **0/11 Gates encerrados**.
+
+Na tentativa 2 da execução 45259500761, o publicador registrou `99a041a128ac6d8d3cd35c908d5e6e5bf01b1204`, contendo G5.8 e G7.4. A API e o PostgreSQL responderam prontos e o redirecionamento HTTP retornou 308. A matriz incorpora a publicação desses dois critérios uma única vez. O recebimento autorizado do aviso e o aceite da jornada autenticada das cartas continuam pendentes. O registro de 24/11 para `ab02d8d8` permanece como evidência de publicação posterior. A identificação das imagens em execução depende da coleta no host. [Publicação](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/45259500761/job/138127736334)
+
+## Reconciliação G5.8 I/T — 23/11/2026 (PR #708 integrada)
+
+Implementação **96,9%**; conclusão comprovada **72,3%**; **89/93** unidades integradas; **0/11 Gates encerrados**.
+
+Fonte canônica da matriz: `393ab9930d205dcb592cbf283b55c3fd1d2d86e3`. G5.8 I/T comprovados pela #610 e #708, CI #45105953160 COMPLETED/SUCCESS (qualidade, PostgreSQL e ARM64). **D/F continuam falsos**: não há evidência de envio externo autorizado, SHA implantado ou aceite humano. A PR #702 foi fechada sem merge como superada. G2.11, G2.13, G2.14 e G6.8 permanecem pendentes de implementação completa. O gate público Nginx #108 continua externo. Não inferir prontidão de produção. Registros históricos abaixo permanecem como histórico.
+
+
+## Reconciliação pós-merge #518 — 22/11/2026 (G7.4 somente I/T)
+
+Implementação **95,8%**; conclusão comprovada **71,7%**; **88/93** unidades integradas; **0/11 Gates encerrados**.
+
+Fonte canônica da matriz: `865bf03f2315642612c1e251559701bca87a993e`. A PR #518 foi integrada em `develop@e46268121378b77343231366922fd6a6b723830d`; os testes PostgreSQL e CI foram comprovados. G7.4: I=true, T=true, D=false, F=false. A publicação teve gate público reprovado pelo cabeçalho Nginx (#108); faltam correção autorizada, correlação do SHA servido, jornada autenticada e aceite humano. Os registros históricos abaixo são preservados.
+
+
+## Reconciliação de 19/11/2026
+
+Implementação **94,3%**; conclusão comprovada **71,0%**; **87/93** unidades integradas; **0/11 Gates encerrados**.
+
+Base integrada `865bf03f2315642612c1e251559701bca87a993e`. G2.10 e G10.10 têm integração, CI e publicação demonstrados. O aceite autenticado segue pendente. Ambos os jobs registraram a prontidão da API e do banco e depois reprovaram o cabeçalho Server. [Compra múltipla](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/42683330025/job/129390430705) · [Permissões de operador](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/42715129263/job/129500945850).
+
+
+## Homologação em 17/11/2026, 15h34 de São Paulo
+
+O gateway anunciou a implantação de `c4512c2deb2e406f888b6572c2ad3c4b9813c2ad` às 18h34min32s UTC. O runner observou readiness da API e do PostgreSQL, HTTPS 200, HTTP 308 com destino canônico, HSTS, nosniff, Referrer-Policy, SAMEORIGIN e ausência de X-Powered-By. A versão exposta em `Server: nginx/1.24.0 (Ubuntu)` reprovou o gate. O diagnóstico posterior do alias removido retornou 127 em etapa tolerante a falha. A resposta pública medida não identifica o SHA servido. A implantação de 06/11 e o registro de 27/10 são históricos. [job de publicação](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/44146606412/job/134271238197).
+
+## Estado verificado — 06/11/2026
+
+- Base integrada: `develop@49aeae51e4f2b35eab08558ca9997a0ff900fc09`, com [#637](https://github.com/evolvia-tecnologia/evolvia-platform/pull/637) e [#647](https://github.com/evolvia-tecnologia/evolvia-platform/pull/647). Sugestão do primeiro nome editável, telefone internacional sem área oculta e etiquetas consistentes no posto/totem.
+- HEAD validado `9cb2940f`, [CI42229498792](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/42229498792) completo aplicável verde: 948 testes da API, 729 da Web, PostgreSQL/migration, acessibilidade runtime e ARM64 Web. Árvores validada e integrada idênticas. Revisão independente Codex sem novos bloqueadores; não confundir com a revisão Gemini histórica.
+- Publicação pós-merge [42231851766/job127946099903](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/42231851766/job/127946099903) comprovou `develop@4cf655b5`, containers saudáveis, API/PostgreSQL prontos e HTTPS acessível em 06/11 às 11h28 São Paulo. O gate público falhou depois por `Server: nginx/1.24.0` e pelo alias `dev` com certificado/redirect divergentes. Isso comprova implantação, sem aprovar o gate público nem a jornada autenticada.
+- [#647](https://github.com/evolvia-tecnologia/evolvia-platform/pull/647) integrado por squash `49aeae51`, HEAD final `7dd48da9`, CI aplicável completo verde, zero threads e revisão independente final sem bloqueadores. A prévia ilegível permanece visível em tela e excluída da impressão; publicação e jornada física continuam pendentes.
+- Direção atual: Work integra; Codex responde por G2/financeiro/fiscal; Claude por operadores/operação/CAEX; Gemini por ciência/comunicações; Cursor retomado para etiquetas e Sports. Contrato [#571/6685989083](https://github.com/evolvia-tecnologia/evolvia-platform/issues/571#issuecomment-6685989083), decisão EVO-021. Esta distribuição substitui atribuições históricas incompatíveis abaixo.
+- A correção refina um critério já integrado. A última medição continua histórica: **92,9% implementado / 70,0% comprovado, 85/93, 0/11 Gates encerrados**. Sem novo crédito por branch, agenda ou refinamento.
+
+Detalhes da entrega e limitações no [Master Codex](EVOLVIA_MASTER_CODEX.md); próximas ações no [Backlog](BACKLOG.md). Histórico preservado abaixo.
+
+
+## Checkpoint de execução — 05/11/2026
+
+Base integrada verificada: `develop@9fd3bed60347a8f6eefb2a0bcda46f4ff18cca21`.
+Este checkpoint registra entregas e coordenação; não recalcula a matriz de 93 critérios.
+
+- [#643](https://github.com/evolvia-tecnologia/evolvia-platform/pull/643): recuperação segura da Transmissão integrada em `dd5285b0ea01070e4dd07a29fa59e1b2ecf30c06`, HEAD validado `f3872c30e5d02af9fd2d89f97abe388efc9a1e23`. CI [42029015343](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/42029015343) completo aplicável aprovado: 944 testes API, 708 Web, integração/PostgreSQL/migration e ARM64 Web. Leitura obrigatória antes de editar, trava síncrona e recuperação por GET após resultado de escrita desconhecido; sem nova entidade, ACL ou envio externo.
+- Publicação do #643 comprovada no [run42030834086/job127262197907](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/42030834086/job/127262197907): Commit `dd5285b0` em 05/11 às 13:06:53 UTC (10h06 São Paulo), API/PostgreSQL prontos e HTTPS200 às 13:06:54 UTC. O check público falhou depois por `Server: nginx/1.24.0` e certificado do alias `dev` incompatível com o hostname. Isso comprova publicação, sem aprovar o gate público ou o ensaio autenticado.
+- [#644](https://github.com/evolvia-tecnologia/evolvia-platform/pull/644): contraste integrado em `9fd3bed6`, HEAD `2b4ef9cd7fe67d8084d8d325dfaa029c961504cb`, CI [42030957167](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/42030957167) completo aplicável verde, Gemini sem apontamentos e zero threads. Reaproveita a linha revisada do #636 sobre a base atual; branch Codex preservada. #636 foi encerrado como substituído após o merge. Contraste calculado entre 5,21:1 e 6,06:1 nas cinco superfícies claras canônicas. Publicação desse squash e avaliação humana global exigem evidência separada.
+- Refinamentos de Transmissão e contraste não criam critério novo. A última medição permanece **92,9% implementado / 70,0% comprovado, 85/93, 0/11 Gates encerrados**. Não confundir essa medição de 27/10 com uma nova auditoria funcional em 05/11.
+- Direção vigente do fundador: Codex mantém G2/financeiro/etiquetas/integrações; Claude mantém operadores/credenciamento/expositores na #640; Gemini mantém científico/comunicações/cartas/Sports na #641, respeitando locks anteriores; Work coordena, implementa cortes independentes e integra. Essa distribuição substitui a exclusividade de implementação registrada nos checkpoints históricos. Detalhes em EVO-020 e #571.
+- Atividade externa só é confirmada por ACK/commit verificável. Comentários em filas não iniciam sessões de Claude/Gemini; não existe executor externo conectado nesta sessão. Work atua nesta execução e registra o handoff, sem promessa de implementação automática entre mensagens.
+
+## Última medição dos Gates — 27/10/2026, 10h11 (São Paulo)
 
 Implementação **92,9%**; conclusão comprovada **70,0%**; **85/93** unidades integradas; **0/11 Gates encerrados**. Recálculo pelos mesmos 93 critérios e pesos iguais dos 11 Gates: 92,9154% de integração e 69,9707% de I/T/D/F. Nenhum marco foi alterado por refinamento, branch, comentário ou espera.
 
@@ -516,3 +582,7 @@ não são habilitados por este quadro.
 - #497 continua reservado e serializado com #515/#516. Sem alterações em main, produção, infra ou secrets. Rollback de #541/#536: reversão da aplicação, sem migration/destruição de dados. Revisão do diff não é auditoria total.
 
 
+
+## Checkpoint proposto — 14/11/2026, 19h BRT
+
+Auditoria de fechamento: `develop@8741613681c55f60de93f6f6072d7ba1c5c895dc`. Nenhum PR integrado ou deploy comprovado neste ciclo. #676 CI43637885633 falhou (5 casos de isolamento/autorização), #675 CI43598175714 falhou (HTTP/PG e base main), #672 CI43464220927 verde mas 2 threads abertas, #491 Draft/conflitos, #674 Draft/5 threads. **Não alterar marcos I/T/D/F**. Detalhes, owners, riscos e próximos passos em [CLOSING_2026-11-14_19H.md](./CLOSING_2026-11-14_19H.md). Este checkpoint permanece como proposta até a revisão/merge do PR documental.

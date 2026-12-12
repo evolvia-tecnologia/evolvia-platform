@@ -36,3 +36,24 @@
 @media (max-width: 700px) { .customForm { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 1150px) { .layout { grid-template-columns: minmax(0, 1fr); } .preview { position: static; } }
 @media (max-width: 700px) { .fieldCard { grid-template-columns: 44px minmax(0, 1fr); } .fieldSettings { grid-template-columns: minmax(0, 1fr); } .fieldHeading { flex-wrap: wrap; } }
+
+.optionEditor{margin-top:var(--space-12);border:1px solid var(--color-border);border-radius:var(--radius-field);padding:var(--space-12);display:grid;gap:var(--space-8)}
+.optionEditor legend{font-weight:var(--font-weight-bold);padding:0 var(--space-4)}
+.optionEditor>p{margin:0;color:var(--color-text-muted);font-size:var(--font-size-xs);font-weight:var(--font-weight-regular);line-height:var(--line-height-body)}
+.optionList{list-style:none;margin:0;padding:0;display:grid;gap:var(--space-8)}
+.optionRow{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:var(--space-8);align-items:end}
+.optionOrder{display:grid;gap:var(--space-4);justify-items:center}
+.optionOrder button,.optionRemove{min-width:44px;min-height:44px;border:1px solid var(--color-border);border-radius:var(--radius-control);background:var(--color-surface-soft);color:var(--color-text);cursor:pointer}
+.optionRemove{border:0;background:transparent;color:var(--color-danger);font-weight:var(--font-weight-semibold)}
+.optionOrder button:disabled,.optionRemove:disabled,.optionEditor>.secondary:disabled{opacity:.5;cursor:not-allowed}
+.optionRow label{display:grid;gap:var(--space-4);font-size:var(--font-size-sm);font-weight:var(--font-weight-semibold)}
+.optionRow input{width:100%;min-height:44px;box-sizing:border-box;border:1px solid var(--color-border-strong);border-radius:var(--radius-sm);background:var(--color-surface);color:var(--color-text);padding:var(--space-8);font:inherit}
+.previewField{display:grid;gap:var(--space-4);font-size:var(--font-size-sm);font-weight:var(--font-weight-semibold)}
+.previewField input,.previewField select,.previewField textarea{width:100%;box-sizing:border-box;border:1px solid var(--color-border-strong);border-radius:var(--radius-sm);background:var(--color-surface-subtle);color:var(--color-text);padding:var(--space-8);font:inherit}
+.previewField textarea{min-height:70px}
+.previewField b{color:var(--color-danger)}
+.previewField small{color:var(--color-text-muted);font-weight:var(--font-weight-regular)}
+.previewChoice{display:grid;gap:var(--space-8)}
+.previewChoiceItem{display:flex;align-items:center;gap:var(--space-8);min-height:44px;font-weight:var(--font-weight-regular)}
+.previewChoiceItem input{width:auto;min-width:20px;accent-color:var(--color-brand-blue-600)}
+@media(max-width:700px){.optionRow{grid-template-columns:44px minmax(0,1fr)}.optionRemove{grid-column:2;justify-self:start}.optionEditor>.secondary{width:100%}}

@@ -71,6 +71,12 @@ exporta uma planilha daquele evento. Cada campo da ficha é uma coluna e cada
 inscrito é uma linha. A exportação não inclui outro evento nem o histórico
 pessoal do documento.
 
+Nesta entrega, quem edita o evento vê os confirmados e baixa a planilha
+daquele evento. A tela mostra nome, categoria e protocolo. A planilha inclui
+os campos habilitados da ficha; foto não entra. A auditoria guarda a
+quantidade de linhas e de colunas, sem os valores. O recorte para em 5.000
+inscrições confirmadas.
+
 ### 3. Relatórios do evento
 
 Resultado: um lugar só mostra, daquele evento, visitas da página em quantidade
@@ -165,6 +171,14 @@ revela a lista de outro evento.
 Resultado: a página pública mostra e respeita o instante de abertura e de
 encerramento da inscrição e da submissão, não só o dia. A organização escolhe
 se a página mostra só o lote atual e as vagas restantes, ou a escada de preços.
+
+Nesta entrega, a organização escolhe na tela de categorias e lotes se a página
+pública mostra só o lote atual ou a escada de preços. A escolha fica na
+capacidade do evento, sem migration. A página de inscrição mostra o instante
+de encerramento com hora e, na escada, os próximos lotes com o horário de
+abertura. Quem tenta reservar um lote que a página não está oferecendo recebe
+recusa. A oferta da fila de espera continua válida para o lote oferecido.
+
 Quando a vaga acaba, a pessoa pode entrar numa fila de espera daquele lote ou
 daquela atividade, sem inscrição confirmada e sem pagamento.
 
@@ -192,7 +206,16 @@ deste corte deixa a fila, o índice e as colunas no lugar; não se remove dado
 de operação.
 
 A compra tem um tempo para ser concluída. O padrão é 15 minutos e a
-organização pode alterar esse número. A ficha continua pedida uma vez por
+organização pode alterar esse número.
+
+Nesta entrega, o tempo da vaga paga fica na ficha de inscrição do painel.
+A organização escolhe 15, 20, 30, 45 ou 60 minutos. Enquanto ela não salvar
+outro valor, a reserva continua em 20 minutos, que é o prazo já em uso.
+A página pública de inscrição informa esses minutos quando o evento é pago.
+A reserva paga usa esse prazo. Evento gratuito ou por convite não ganha
+vencimento de pagamento.
+
+A ficha continua pedida uma vez por
 participante. A organização pode passar a pedir a ficha uma vez por comprador,
 quando uma pessoa leva mais de uma entrada. O botão público já diz inscrição,
 ingresso ou convite conforme o evento. Contribuição não vira um tipo novo de
@@ -207,6 +230,14 @@ avisa o avaliador. Baixa os arquivos de uma vez. Resumo e relatório podem ser
 arquivos separados. Cabe uma segunda versão e o slide depois da aprovação.
 Todo arquivo novo segue a leitura passiva de PDF: o servidor grava e devolve
 os bytes, não executa o arquivo.
+
+Nesta entrega, a organização baixa até 40 PDFs da versão atual dos trabalhos
+enviados ou aceitos daquele evento, no arquivo trabalhos.zip. O índice
+indice.csv traz o nome do arquivo e o título. Não há nome de autor nem
+e-mail. A auditoria registra só as quantidades. O pacote para em 32 MB.
+Quando corta por quantidade ou tamanho, o download seguinte continua depois
+do último arquivo incluído. Um PDF maior que 32 MB fica de fora e não
+segura os próximos.
 
 A configuração que ainda faltava fica no processo de submissão, sem um segundo
 modelo. Cada forma de apresentação liga submissão e avaliação em separado. O
@@ -244,17 +275,26 @@ esse aviso e não grava outro. O registro não leva endereço nem texto do traba
 e não usa canal externo. Versões anteriores a este corte continuam sem aviso.
 Este recibo na plataforma não comprova entrega por e-mail nem encerra G5.8.
 
-Continuam neste contrato: critério eliminatório e
-classificatório, retomada do parecer, aviso ao avaliador, download em lote,
-resumo e relatório como arquivos separados, segunda versão e slide, a regra de
-quem mais precisa estar inscrito, modalidade oculta e o mínimo
-de pareceres distinto do teto de avaliadores.
+Nesta entrega, a comissão separa os critérios ativos em eliminatório ou
+classificatório e grava uma nota de corte de 0 a 10. A nota de cada critério
+é convertida para essa escala antes da média. Quem fica abaixo do corte aparece
+como eliminado; quem passa é ordenado pela média classificatória. Trabalho sem
+nota fica sem classificação. A leitura não aceita nem recusa o trabalho.
+
+Continuam neste contrato: retomada do parecer, aviso ao avaliador, download
+em lote, resumo e relatório como arquivos separados, segunda versão e slide, a
+regra de quem mais precisa estar inscrito, modalidade oculta e o mínimo de
+pareceres distinto do teto de avaliadores.
 
 ### 12. Programação na página pública
 
 Resultado: a página do evento mostra dias, horários, salas e quem apresenta,
 com foto e função quando a organização publicar. A pessoa autenticada vê a
 própria agenda. Link de rede social do palestrante fica de fora.
+
+A foto é um endereço https informado no cadastro do convidado. Ela aparece
+na programação somente quando a pessoa está ativa e o convite está confirmado.
+Endereço sem https, com usuário e senha, ou de rede social não entra na página.
 
 ### 13. Certificado
 
@@ -290,6 +330,12 @@ pode valer para uma atividade quando a atividade é vendida à parte. O cupom
 não vira desconto silencioso fora da regra já configurada. Esta fatia não
 dispara estorno sozinha enquanto a cobrança real estiver desligada.
 
+Nesta entrega, em evento de inscrição paga, a organização gera de 2 a 40
+cupons de uma vez para um patrocinador. Cada código nasce no servidor, vale
+o desconto e a quantidade de usos informados, e aparece na tela para cópia.
+A auditoria guarda a quantidade, o desconto e os usos, não os códigos. Cupom
+ligado a uma atividade vendida à parte continua fora deste corte.
+
 ### 15. Transmissão
 
 Resultado: o evento guarda um link https de videoconferência, vídeo ao vivo
@@ -300,6 +346,12 @@ comentário nem página externa incorporada.
 Se esse link único do evento já estiver em `develop`, o Orquestrador não cria
 outro modelo. A continuação, no mesmo formato, é um link por atividade, também
 só para inscrição confirmada.
+
+Nesta entrega, a tela de transmissão do evento ganha o bloco “Um link para
+cada atividade”. O inscrito confirmado vê o botão “Entrar na transmissão”
+somente na atividade em que apresenta ou reservou vaga. A página pública
+continua sem o endereço. A auditoria guarda a atividade e a forma do link,
+sem o endereço.
 
 ### 16. Credenciamento que ainda falta
 
@@ -405,3 +457,4 @@ Rollback: reversão da aplicação preservando dados e certificados; nenhuma mig
 
 ### Distribuição assistida — candidato551
 Até40 atribuições por lote, autoria/versão/teto revalidados, sem e-mail. Busca páginas80 até5000 registros; se o orçamento acaba sem concluir, recusa sem escrita parcial. Dois lotes do evento serializam no lock Event; transação Serializable aborta conflitos com409 recuperável. Rollback da aplicação preserva atribuições. Testes locais em memória não comprovam concorrência PostgreSQL, desempenho em3000trabalhos nem jornada mobile/teclado. Sem crédito G6.8 até critérios completos. Base reconciliadaf8d46773; CI/Gemini/PG pendentes.
+

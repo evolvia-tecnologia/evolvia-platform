@@ -23,6 +23,7 @@ status `SUBSTITUÍDA` e aponta para a sucessora.
 | EVO-015 | Modo Lançamento prioriza fatias verticais utilizáveis em `develop` e homologação. | ACEITA em 22/09/2026 | Cada lote reúne tela + API + banco + testes + homologação quando aplicável; segurança, tenant, LGPD, auditoria, idempotência e rollback são incorporados. Abertura pública, `main` e produção continuam dependentes de Go/No-Go explícito. |
 | EVO-016 | Login continua pelo e-mail. CPF ou passaporte é a chave do histórico de participação da própria pessoa. | ACEITA em 04/10/2026 | Documento não autentica. Digitar o documento de outra pessoa não revela o histórico. A organização vê só o evento dela. Contrato em [operacao-do-evento.md](../operacao-do-evento.md). |
 | EVO-017 | A operação do evento incorpora as fatias 1 a 17 de [operacao-do-evento.md](../operacao-do-evento.md). | ACEITA em 04/10/2026 como direção, não como entrega | O Orquestrador incorpora uma fatia por vez, com tela, API, banco e testes. Inclui avisos por e-mail, prazo com hora, fila, científico operacional, programação pública, certificado sem taxa, reembolso visível, o link de transmissão para quem já está inscrito e o complemento do credenciamento. Fora de escopo: doação, assento, anais, DOI, WhatsApp, aplicativo nativo, upload de vídeo, comentário na transmissão, senha compartilhada do evento, grupo como módulo, permissão menu a menu e captcha. |
+| EVO-022 | Toda entrega passa pelo critério permanente de navegação, interface, feedback, código e segurança. | ACEITA em 10/11/2026 | Cada ajuste percorre a jornada da pessoa afetada e as regressões aplicáveis. A evidência fica no PR, junto do código. Esconder um controle não substitui autorização no servidor. |
 
 ## Nova decisão
 
@@ -43,8 +44,52 @@ Impacto IICEE: transparência e continuidade. Risco: percentuais confundidos com
 
 ## EVO-019 — Foco em critérios completos de comunicação e certificados
 
-Status: ACEITA como direção do PO em25/10/2026, continuidade em26/10; não representa aceite funcional ou autorização de efeitos externos.
+Status: HISTÓRICA; exclusividade de implementação substituída por EVO-020 em 05/11/2026. Permanecem os limites de efeitos externos e a exigência de evidência.
 
 Priorizar G5.8/G6.8/G7.4 na base compartilhada de comunicação e G11.2 em certificados. Substitui a alternância obrigatória de seis frentes; preserva pendências e limites anteriores. Codex implementa nas branches existentes com ownership exclusivo, Gemini analisa/revisa novos deltas. Validar localmente um lote coerente antes de CI/revisão; triagem reproduzível dos achados; não repetir revisões do mesmo SHA ou reagir a comentários próprios. Nenhum acionamento Cursor/Composer.
 
 A soma potencial é +5,30p.p., sem garantia de prazo e sem alteração da fórmula EVO-018. Avisos, distribuição assistida/operação em lote e cartas precisam do comportamento completo e de prova real de entrega quando o aceite exigir. HTTP aceito pelo provedor não comprova recebimento; sem canal/destinatário autorizado avançar certificados independente. E-mails reais e dinheiro dependem de autorização específica. Integração emdevelop continua condicionada ao HEAD exato, base atual, CI completo aplicável e threads resolvidas; publicação exige prova própria do SHA. Rollback de aplicação preserva snapshots, auditoria e migrations aditivas. Filas #570/#571/#545 registram os contratos/evidências; `main`, produção, infra, secrets e billing permanecem fora do escopo.
+
+## EVO-020 — Execução sincronizada no Modo Lançamento
+
+Status: ACEITA como direção explícita do fundador em 05/11/2026; substitui EVO-019 somente quanto à exclusividade de implementação e distribuição do trabalho. Não representa aceite funcional, autorização de produção ou de efeitos financeiros/comunicação externos reais.
+
+Contexto: o fundador determinou retomar o Work e aproveitar as sessões já contratadas para concluir funcionalidades, preservando branches, código existente e proteções do GitHub. A alternativa de concentrar toda implementação no Codex limita o avanço; concorrência nos mesmos arquivos aumenta risco de perda e retrabalho.
+
+Decisão: Codex responde por G2, financeiro, etiquetas e integrações; Claude por G10, operadores, credenciamento e expositores (#640); Gemini por científico, comunicações, cartas e Sports (#641), respeitando locks existentes como #610/#621; Work coordena, implementa cortes independentes, integra e consolida. Compartilhar contratos e dependências, não compartilhar escrita dos mesmos paths sem acordo. Filas e ACK/commit/PR/SHA/checks ficam na #571. Comentário de fila não comprova ativação de outra sessão.
+
+Execução: priorizar funcionalidades completas e reutilizar PRs existentes; manter segurança, tenant, permissões, integridade, migrations aditivas, rollback e CI obrigatório. Reservar a auditoria E2E abrangente para o fechamento da implementação. No máximo dois candidatos críticos. Sem APIs/execuções com novos custos a partir desta decisão, nem promessa de atuação automática entre mensagens.
+
+Medição: preservar EVO-018 e os 93 critérios; só alterar I/T/D/F por prova canônica. Correções de critérios já integrados não criam nova unidade. Work registra entregas verificadas no Master Codex; histórico não é apagado. Main/produção continuam sujeitos a Go/No-Go e autorização explícita.
+
+IICEE: coordenação por contratos e evidências melhora integração, confiabilidade e experiência sem criar arquitetura paralela. Risco: considerar uma IA ativa só por ter tarefa atribuída; mitigação por ACK/commit verificável e execução explícita. Rollback: redistribuir o próximo corte preservando branch, histórico e contratos; nenhuma migration decorre desta decisão.
+
+
+## EVO-021 — Macrociclos de conclusão e retorno do Cursor em 06/11
+
+Status: ACEITA como direção explícita do fundador em06/11/2026; substitui EVO-020 somente na distribuição das frentes. Contrato [#571/6685989083](https://github.com/evolvia-tecnologia/evolvia-platform/issues/571#issuecomment-6685989083).
+
+Work coordena e integra; Codex mantém G2/financeiro/fiscal; Claude mantém operadores/operação/CAEX; Gemini mantém cartas/comunicações e recebe #610 mediante ACK; Cursor foi reautorizado para etiquetas #614→#647 e Sports #621→#648, na sessão contratada, sem Cloud/novos custos. Um dono por conjunto de paths, transferências por SHA e ACK, e integração de compartilhados em sequência. A alternativa de todos editarem os mesmos módulos foi rejeitada pelo risco de sobrescrita e retrabalho.
+
+Meta de 100% no dia não dispensa backend deny-by-default, tenant/LGPD, integridade financeira, CI obrigatório, revisão independente ou evidência de publicação. Revisar delta novo uma vez por SHA, sem auditorias/leituras repetidas ou commits artificiais por rodada. Macrociclos concluem resultados verticais; bloqueio reproduzível é registrado uma vez antes de alternar para tarefa livre.
+
+Medição EVO-018 preservada: 93 critérios/11 Gates e I/T/D/F somente por prova. Agendamento e comentário de fila não comprovam execução externa. Rodadas aceitas pelo serviço não garantem ativação; sessões Claude/Gemini/Cursor exigem ACK/commit. Sem main/produção/infra/secrets/billing, pagamentos/e-mails reais ou APIs pagas. Compatibilidade, migrations aditivas e rollback permanecem obrigatórios. Rollback desta direção redistribui o próximo corte sem apagar trabalho.
+
+
+## EVO-022 — Critério permanente de entrega
+
+Status: ACEITA pelo fundador em 10/11/2026. Vale para organizador, operador, participante e qualquer outro perfil. Não altera escopo funcional, não autoriza produção e não substitui EVO-002, EVO-012 nem o gate mínimo de [AGENTS.md](../../AGENTS.md).
+
+Contexto: entregas recentes separavam descoberta, aparência, feedback e segurança. A alternativa de tratar isso como preferência de cada sessão foi recusada. O critério fica no repositório para acompanhar o código.
+
+Decisão: nenhum ajuste está pronto só porque compila. A entrega precisa mostrar, no PR:
+
+1. Navegação por perfil. A pessoa encontra a tarefa com nome claro, em poucos passos, e só vê o que a permissão dela permite. O que ela não pode fazer não aparece como caminho morto.
+2. Interface consistente. Componente, cor, fonte, espaçamento e estado vêm do CSS e da identidade já usados. A hierarquia mostra uma ação principal. O texto está em português, legível por teclado e por leitor de tela, sem bloco concorrente no meio dos dados.
+3. Feedback confiável. Salvar, carregar, concluir e falhar refletem o resultado confirmado. Dado digitado permanece na tela quando a gravação falha. Sucesso não aparece antes da confirmação nem some com uma resposta atrasada.
+4. Código organizado. Reutiliza contrato, componente e política existentes. Cada módulo tem uma responsabilidade. Não duplica regra que já tem dono.
+5. Segurança. Autorização no servidor, isolamento de organização e evento, validação da entrada, mínimo de dados na resposta e teste do caminho de abuso aplicável. A interface não é a barreira.
+
+Cada ajuste percorre a jornada da pessoa afetada e as regressões do fluxo vizinho. O handoff registra o que foi exercitado, o SHA, o que ficou pendente e o rollback. O que não foi comprovado permanece pendente.
+
+Impacto: PRs passam a carregar essa evidência junto da mudança. Risco: transformar o critério em texto decorativo; mitigação: o handoff cita o caminho percorrido e o teste, não uma declaração genérica. Sem migration e sem mudança de runtime. Rollback: reverter este registro não apaga código já entregue.

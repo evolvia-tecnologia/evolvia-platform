@@ -1,3 +1,4 @@
+import { isCompactCredentialAlias } from './compact-credential-policy.ts';
 export type DeskSearchKind = 'NAME' | 'EMAIL' | 'DOCUMENT' | 'PROTOCOL';
 
 export type DeskSearchInput = { kind: DeskSearchKind; value: string };
@@ -166,7 +167,7 @@ export function normalizeSelfServiceRequest(input: unknown): { method: SelfServi
     return { method, value: protocol };
   }
   const code = raw.value.trim();
-  if (!/^EVQ1\.[a-z0-9]{10,40}\.[a-f0-9]{64}$/iu.test(code) && !/^EVB1\.[a-z0-9]{10,40}\.[a-f0-9]{16}$/iu.test(code)) {
+  if (!isCompactCredentialAlias(code) && !/^EVQ1\.[a-z0-9]{10,40}\.[a-f0-9]{64}$/iu.test(code) && !/^EVB1\.[a-z0-9]{10,40}\.[a-f0-9]{16}$/iu.test(code)) {
     throw new DeskPolicyError('QR Code inválido.');
   }
   return { method, value: code };
@@ -206,16 +207,26 @@ export function labelFieldAllowed(code: string): boolean {
   return LABEL_FIELD.test(code) && !BLOCKED_LABEL_FIELDS.has(code);
 }
 
+// Campos personalizados do organizador têm código livre. O tipo da ficha impede que
+// documento, e-mail, telefone, foto ou consentimento saiam impressos mesmo quando o
+// código não consta da lista fixa acima.
+const BLOCKED_LABEL_FIELD_TYPES = new Set(['DOCUMENT', 'EMAIL', 'PHONE', 'PHOTO', 'CONSENT']);
+
+export function labelFieldOffered(field: { code: string; type: string }): boolean {
+  return labelFieldAllowed(field.code) && !BLOCKED_LABEL_FIELD_TYPES.has(field.type);
+}
+
 export function defaultLabelConfig(): LabelConfig {
+  // Ciclo 04 / P0 fundador: novas categorias e eventos nascem em 8×3 cm.
+  // Modelos personalizados já persistidos continuam intactos via readLabelConfig.
   return {
-    preset: '9x4',
-    widthMm: 90,
-    heightMm: 40,
+    preset: '8x3',
+    ...LABEL_PRESETS['8x3'],
     showName: true,
     nameField: 'preferred_name',
     showCompany: true,
     companyField: 'institution',
-    extraFields: [],
+    extraFields: ['city_state'],
     showCategory: true,
     codeMode: 'QR',
   };
@@ -224,12 +235,25 @@ export function defaultLabelConfig(): LabelConfig {
 export function readLabelConfig(config: unknown): LabelConfig {
   const defaults = defaultLabelConfig();
   if (!config || typeof config !== 'object' || Array.isArray(config)) return defaults;
-  const label = (config as { label?: unknown }).label;
-  if (!label || typeof label !== 'object' || Array.isArray(label)) return defaults;
+  const { label, categoryLabelTemplates } = config as { label?: unknown; categoryLabelTemplates?: unknown };
+  const hasSavedTemplate = Array.isArray(categoryLabelTemplates) && categoryLabelTemplates.length > 0;
+  if (!label && !hasSavedTemplate) return defaults;
+  // Existing layouts may rely on the old implicit paper or omit extraFields.
+  const legacy = { ...defaults, preset: '9x4' as const, ...LABEL_PRESETS['9x4'], extraFields: [] };
+  if (!label || typeof label !== 'object' || Array.isArray(label)) return legacy;
   try {
-    return normalizeLabelConfig(label);
+    // Old printer settings may predate extraFields or other optional controls.
+    // Hydrate only known keys on READ: a missing key must not reset valid
+    // historical name/company fields, paper size, category or barcode mode.
+    // Writes still use the strict normalizeLabelConfig contract below.
+    const stored = label as Record<string, unknown>;
+    const hydrated: Record<string, unknown> = { ...legacy };
+    for (const key of Object.keys(defaults)) {
+      if (Object.prototype.hasOwnProperty.call(stored, key)) hydrated[key] = stored[key];
+    }
+    return normalizeLabelConfig(hydrated);
   } catch {
-    return defaults;
+    return legacy;
   }
 }
 
@@ -280,15 +304,28 @@ export function mergeLabelConfig(current: unknown, label: LabelConfig): Record<s
   const base = current && typeof current === 'object' && !Array.isArray(current)
     ? { ...(current as Record<string, unknown>) }
     : {};
-  return { ...base, label };
+  // Updating printer controls must not silently erase unknown historical
+  // keys that may still be used by older label configurations. The current
+  // contract is validated before this merge; legacy keys remain inert here.
+  const previous = base.label && typeof base.label === 'object' && !Array.isArray(base.label)
+    ? base.label as Record<string, unknown>
+    : {};
+  return { ...base, label: { ...previous, ...label } };
 }
 
 function labelValue(data: Record<string, unknown>, code: string): string {
   const value = data[code];
-  if (typeof value === 'string') return value.trim().slice(0, 80);
+  // Never truncate the historical label path before layout can measure it.
+  // The shared renderer scales text and warns about unreadable paper sizes.
+  if (typeof value === 'string' && value.trim()) return value.trim();
+  if (code === 'institution') {
+    const company = [data['company'], data['company_name'], data['organization']]
+      .find((candidate): candidate is string => typeof candidate === 'string' && Boolean(candidate.trim()));
+    if (company) return company.trim();
+  }
   if (typeof value === 'number' && Number.isFinite(value)) return String(value);
   if (code === 'city_state') {
-    return [labelValue(data, 'city'), labelValue(data, 'state')].filter(Boolean).join(' / ').slice(0, 80);
+    return [labelValue(data, 'city'), labelValue(data, 'state')].filter(Boolean).join(' / ');
   }
   return '';
 }
@@ -300,7 +337,7 @@ export function labelText(data: unknown, categoryName: string, config: LabelConf
     name: config.showName ? named : null,
     company: config.showCompany ? labelValue(record, config.companyField) || null : null,
     lines: config.extraFields.map((field) => labelValue(record, field)).filter((line) => line.length > 0),
-    category: config.showCategory ? categoryName.slice(0, 80) : null,
+    category: config.showCategory ? categoryName : null,
   };
 }
 

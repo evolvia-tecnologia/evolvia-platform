@@ -2,6 +2,39 @@ const SORTED_CALLING_CODES = '1 7 20 27 30 31 32 33 34 36 39 40 41 43 44 45 46 4
 
 export type RegistrationAnswer = string | number | boolean | string[];
 
+type ChoiceField = {
+  code: string;
+  label: string;
+  type: string;
+  options?: Array<{ id?: unknown }>;
+};
+
+function publishedOptionIds(field: ChoiceField): Set<string> {
+  return new Set((field.options ?? []).flatMap((option) => (
+    typeof option.id === 'string' && option.id.length > 0 && option.id.length <= 80 ? [option.id] : []
+  )));
+}
+
+/** Recusa opção que não está na ficha publicada. Não envia a inscrição e não reserva estoque. */
+export function publishedChoiceError(
+  fields: ChoiceField[],
+  answers: Record<string, RegistrationAnswer>,
+): string | null {
+  for (const field of fields) {
+    if (field.type !== 'SELECT' && field.type !== 'RADIO' && field.type !== 'CHECKBOX') continue;
+    const value = answers[field.code];
+    if (value === undefined || value === null || value === '') continue;
+    if (field.type === 'CHECKBOX') {
+      if (Array.isArray(value) && (value.length === 0 || value.every((item) => typeof item === 'string' && publishedOptionIds(field).has(item)))) continue;
+    } else if (typeof value === 'string' && publishedOptionIds(field).has(value)) continue;
+    if (field.code === 'shirt_size') {
+      return 'Escolha um tamanho publicado na ficha. A inscrição não foi enviada e nenhum estoque foi reservado.';
+    }
+    return `Escolha uma opção publicada em ${field.label}. A inscrição não foi enviada.`;
+  }
+  return null;
+}
+
 /** An edited preferred name, including an intentional blank, belongs to the person. */
 export function updateRegistrationAnswer(
   current: Record<string, RegistrationAnswer>, code: string, value: RegistrationAnswer,
@@ -9,7 +42,8 @@ export function updateRegistrationAnswer(
 ): Record<string, RegistrationAnswer> {
   const next = { ...current, [code]: value };
   if (code === 'full_name' && typeof value === 'string' && !preferredNameEdited) {
-    next.preferred_name = value.trim().split(/\s+/u)[0] ?? '';
+    const names = value.trim().split(/\s+/u).filter(Boolean);
+    next.preferred_name = names[0] ?? '';
   }
   return next;
 }
@@ -17,7 +51,7 @@ export function updateRegistrationAnswer(
 export type PhoneParts = { ddi: string; area: string; number: string };
 export function joinPhone({ ddi, area, number }: PhoneParts): string {
   if (!area && !number) return '';
-  return `+${ddi}${ddi === '55' ? area : ''}${number}`;
+  return `+${ddi}${area}${number}`;
 }
 
 export function splitPhone(value: string): PhoneParts {
@@ -29,13 +63,23 @@ export function splitPhone(value: string): PhoneParts {
   }
   // Longest valid calling prefix; shared territories use their common calling code.
   const ddi = SORTED_CALLING_CODES.find((code) => digits.startsWith(code)) ?? '';
-  return { ddi, area: '', number: ddi ? digits.slice(ddi.length) : digits };
+  const national = ddi ? digits.slice(ddi.length) : digits;
+  // NANP (+1) has a fixed three-digit area code, even while the number is incomplete.
+  // Preserve partial input in the area field so users can correct it without losing digits.
+  if (ddi === '1') {
+    return { ddi, area: national.slice(0, 3), number: national.slice(3) };
+  }
+  return { ddi, area: '', number: national };
 }
 
 export function phoneError(value: string): string | null {
   if (!/^(?:\+)?[\d\s().-]+$/u.test(value.trim())) return 'Informe DDI, DDD e número, usando apenas dígitos.';
   const parts = splitPhone(value);
   const national = parts.area + parts.number;
+  // NANP requires a three-digit area code and seven-digit subscriber number.
+  if (parts.ddi === '1' && (!/^[2-9]\d{2}$/u.test(parts.area) || !/^[2-9]\d{6}$/u.test(parts.number))) {
+    return 'Informe um telefone +1 com código de área de 3 dígitos e número de 7 dígitos.';
+  }
   if (!parts.ddi || !/^[1-9]\d{0,2}$/u.test(parts.ddi) || parts.ddi.length + national.length > 15 || national.length < 4) {
     return 'Informe um telefone internacional válido, com DDI e número.';
   }

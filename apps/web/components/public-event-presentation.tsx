@@ -43,6 +43,7 @@ export type PublicEventPresentationData = {
     seoTitle: string | null;
     seoDescription: string | null;
     accessibilitySummary: string | null;
+    catalogListed?: boolean;
     themeConfig: unknown;
   };
   media: {
@@ -136,6 +137,33 @@ function sectionText(content: unknown): string | null {
   return null;
 }
 
+
+export function publicMediaAltText(
+  media: Pick<PublicEventMedia, 'decorative' | 'altText'>,
+  publishedFallback: string,
+): string {
+  if (media.decorative) return '';
+  const published = media.altText?.trim();
+  if (published) return published;
+  return publishedFallback.trim();
+}
+
+export function publicSectionHeading(kind: string, title: string | null): string {
+  const published = title?.trim();
+  if (published) return published;
+  return kind === 'HIGHLIGHT' ? 'Destaque' : 'Informação adicional';
+}
+
+export function publicEmailActionHref(email: string): string | null {
+  const value = email.trim();
+  if (!/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(value)) return null;
+  return `mailto:${value}`;
+}
+
+export function publicPhoneActionHref(phone: string): string | null {
+  return publicPhoneHref(phone);
+}
+
 export default function PublicEventPresentation({
   event,
   eyebrow = 'EVENTO PUBLICADO NA EVOLVIA',
@@ -171,11 +199,13 @@ export default function PublicEventPresentation({
     theme.preset === 'HIGH_CONTRAST' ? styles.highContrast : '',
   ].filter(Boolean).join(' ');
   const phone = event.publication.publicContactPhone?.trim() || null;
-  const phoneHref = publicPhoneHref(phone);
+  const phoneHref = publicPhoneActionHref(phone ?? '') ?? publicPhoneHref(phone);
+  const contactEmail = event.publication.publicContactEmail?.trim() || null;
+  const emailHref = contactEmail ? publicEmailActionHref(contactEmail) : null;
   const registrationHref = `/evento/${encodeURIComponent(event.event.slug)}/inscricao`;
   const participantHref = `/evento/${encodeURIComponent(event.event.slug)}/participante`;
   const registrationLabel = registrationMode
-    ? publicRegistrationCtaLabel(registrationMode, event.event.profileCode, event.event.eventType)
+    ? publicRegistrationCtaLabel(registrationMode, event.event.profileCode, event.event.eventType, categories)
     : null;
   const participantLabel = publicParticipantCtaLabel(event.event.profileCode, event.event.eventType);
   const offerTitle = publicOfferSectionTitle(event.event.profileCode, event.event.eventType);
@@ -183,7 +213,7 @@ export default function PublicEventPresentation({
   const hasAbout = Boolean(event.publication.fullDescription?.trim());
   const hasLocation = Boolean(event.event.venue?.trim()) && event.event.format !== 'ONLINE';
   const hasAccessibility = Boolean(event.publication.accessibilitySummary?.trim());
-  const hasContact = Boolean(event.publication.publicContactEmail || phone);
+  const hasContact = Boolean(contactEmail || phone);
   const visibleSections = event.sections.flatMap((section, index) => {
     const text = sectionText(section.content);
     return text ? [{ section, index, text }] : [];
@@ -195,7 +225,7 @@ export default function PublicEventPresentation({
     {event.media.cover && <img
       className={styles.cover}
       src={mediaSources?.COVER ?? event.media.cover.url}
-      alt={event.media.cover.decorative ? '' : event.media.cover.altText ?? ''}
+      alt={publicMediaAltText(event.media.cover, event.event.name)}
       width={event.media.cover.width}
       height={event.media.cover.height}
     />}
@@ -205,7 +235,7 @@ export default function PublicEventPresentation({
       {event.media.logo && <img
         className={styles.eventLogo}
         src={mediaSources?.LOGO ?? event.media.logo.url}
-        alt={event.media.logo.altText ?? ''}
+        alt={publicMediaAltText(event.media.logo, event.event.name)}
         width={event.media.logo.width}
         height={event.media.logo.height}
       />}
@@ -228,7 +258,7 @@ export default function PublicEventPresentation({
     </nav>
 
     {hasAbout && <section className={styles.section} id="sobre" aria-labelledby="about-title">
-      <h2 id="about-title">Sobre o evento</h2>
+      <h2 id="about-title" tabIndex={-1}>Sobre o evento</h2>
       <PublicRichText className={styles.prose} text={event.publication.fullDescription ?? ''} />
     </section>}
 
@@ -247,12 +277,12 @@ export default function PublicEventPresentation({
         </ul>}
         <div className={styles.heroActions}>
           <Link className={styles.registrationCta} href={registrationHref}>{registrationLabel}</Link>
-          <Link className={`${styles.registrationCta} ${styles.secondaryCta}`} href={participantHref}>{participantLabel}</Link>
+          <Link className={styles.secondaryCta} href={participantHref}>{participantLabel}</Link>
         </div>
       </> : <>
         <p className={styles.registrationLead}>{publicOfferClosedLead(event.event.profileCode, event.event.eventType)}</p>
         <div className={styles.heroActions}>
-          <Link className={`${styles.registrationCta} ${styles.secondaryCta}`} href={participantHref}>{participantLabel}</Link>
+          <Link className={styles.secondaryCta} href={participantHref}>{participantLabel}</Link>
         </div>
       </>}
     </section>
@@ -260,8 +290,9 @@ export default function PublicEventPresentation({
     {visibleSections.map(({ section, index, text }) => {
       const sectionId = `secao-${index}`;
       const titleId = `${sectionId}-titulo`;
-      return <section className={section.kind === 'HIGHLIGHT' ? styles.highlight : styles.section} id={section.title ? sectionId : undefined} key={`${section.sortOrder}-${index}`} aria-labelledby={section.title ? titleId : undefined}>
-        {section.title && <h2 id={titleId}>{section.title}</h2>}
+      const heading = publicSectionHeading(section.kind, section.title);
+      return <section className={section.kind === 'HIGHLIGHT' ? styles.highlight : styles.section} id={sectionId} key={`${section.sortOrder}-${index}`} aria-labelledby={titleId}>
+        <h2 id={titleId} tabIndex={-1}>{heading}</h2>
         <PublicRichText className={styles.prose} text={text} />
       </section>;
     })}
@@ -269,16 +300,18 @@ export default function PublicEventPresentation({
     <PublicEventLocation venue={event.event.venue} format={event.event.format} />
 
     {hasAccessibility && <section className={styles.section} id="acessibilidade" aria-labelledby="accessibility-title">
-      <h2 id="accessibility-title">Acessibilidade</h2>
+      <h2 id="accessibility-title" tabIndex={-1}>Acessibilidade</h2>
       <PublicRichText className={styles.prose} text={event.publication.accessibilitySummary ?? ''} />
     </section>}
 
     {hasContact && <section className={styles.contact} id="contato" aria-labelledby="contact-title">
-      <h2 id="contact-title">Contato do evento</h2>
+      <h2 id="contact-title" tabIndex={-1}>Contato do evento</h2>
       <div>
-        {event.publication.publicContactEmail && <a href={`mailto:${event.publication.publicContactEmail}`}>{event.publication.publicContactEmail}</a>}
+        {contactEmail && (emailHref
+          ? <a href={emailHref} aria-label={`Enviar e-mail para ${contactEmail}`}>{contactEmail}</a>
+          : <span>{contactEmail}</span>)}
         {phone && (phoneHref
-          ? <a href={phoneHref}>{phone}</a>
+          ? <a href={phoneHref} aria-label={`Ligar para ${phone}`}>{phone}</a>
           : <span>{phone}</span>)}
       </div>
     </section>}
@@ -292,7 +325,7 @@ export default function PublicEventPresentation({
       <h2 id="ticket-title">Participar</h2>
       {startsAt && <p className={styles.ticketWhen}>{startsAt}</p>}
       <p className={styles.ticketWhere}>{event.event.format === 'ONLINE' ? 'Evento online' : event.event.venue || 'Local a confirmar'}</p>
-      <dl className={styles.facts}>
+      <dl className={styles.facts} aria-label="Fatos do evento">
         <div><dt>Tipo</dt><dd>{publicEventTypeLabel(event.event.eventType, event.event.profileCode)}</dd></div>
         <div><dt>Formato</dt><dd>{formatLabel(event.event.format)}</dd></div>
         {endsAt && <div><dt>Encerramento</dt><dd>{endsAt}</dd></div>}
@@ -300,7 +333,7 @@ export default function PublicEventPresentation({
       </dl>
       <div className={styles.heroActions}>
         {registrationMode && registrationLabel && <Link className={styles.registrationCta} href={registrationHref}>{registrationLabel}</Link>}
-        <Link className={`${styles.registrationCta} ${styles.secondaryCta}`} href={participantHref}>{participantLabel}</Link>
+        <Link className={styles.secondaryCta} href={participantHref}>{participantLabel}</Link>
       </div>
       <PublicEventShare title={event.event.name} />
     </aside>
