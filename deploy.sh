@@ -111,7 +111,12 @@ done
 # um erro de curl em vez do diagnostico. Com o `|| true`, a falha vira valor
 # vazio e cai no `if`, que diz o que aconteceu.
 BUILD_SERVIDO="$(curl -fsS --max-time 10 http://127.0.0.1:4000/health 2>/dev/null \
-  | sed -n 's/.*"build"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' || true)"
+  | docker compose exec -T api node -e '
+    const { readFileSync } = require("node:fs");
+    const { build } = JSON.parse(readFileSync(0, "utf8"));
+    if (typeof build !== "string" || !/^[0-9a-f]{40}$/u.test(build)) process.exit(1);
+    process.stdout.write(build);
+  ' 2>/dev/null || true)"
 if [[ "$BUILD_SERVIDO" != "$DEPLOY_SHA" ]]; then
   echo "[EVOLVIA] ERRO: a API responde o build '${BUILD_SERVIDO:-ausente}', e o deploy construiu ${DEPLOY_SHA}."
   echo "[EVOLVIA] Os serviços já foram iniciados. A configuração do Nginx não foi reaplicada. Confira o estado dos contêineres."
