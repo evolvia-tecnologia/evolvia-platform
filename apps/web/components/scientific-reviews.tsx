@@ -11,7 +11,7 @@ type ReviewMode = 'OPEN' | 'SINGLE_BLIND' | 'DOUBLE_BLIND';
 type Criterion = { id:string; label:string; description:string|null; required:boolean; minScore:number; maxScore:number; weight:number; active:boolean };
 type Person = { id:string; name:string; email:string|null };
 type Version = { id:string; versionNumber:number; title:string; abstractText:string|null; keywords:unknown };
-type Submission = { id:string; title:string; status:string; versions:Version[]; authors:{person:{name:string}}[] };
+type Submission = { id:string; title:string; status:string; currentVersion:number; versions:Version[]; authors:{person:{name:string}}[] };
 type Assignment = { id:string; status:string; conflictStatus:string; dueAt:string|null; reviewer:{id:string;name:string}; submission:{id:string;title:string;status:string}; version:{versionNumber:number}; weightedScore:number|null; revisions?:{versionNumber:number;submittedAt:string}[] };
 type Management = { event:{id:string;name:string;status:string}; reviewMode:ReviewMode; reviewRules?:{reviewersPerSubmission:number|null;coordinatorDecidesStatus:boolean;evaluationStyle:'ANALYTIC'|'SYNTHETIC'}; criteria:Criterion[]; assignments:Assignment[]; people:Person[]; submissions:Submission[]; summary:{criteria:number;assigned:number;inProgress:number;submitted:number;conflicts:number}; nextAction:string };
 
@@ -27,6 +27,7 @@ function ScientificReviewsPanel({eventId}:{eventId:string}){
   const [management,setManagement]=useState<Management|null>(null);
   const [loading,setLoading]=useState(true);
   const [saving,setSaving]=useState('');
+  const [authorMessages, setAuthorMessages] = useState<Record<string, string>>({});
   const [error,setError]=useState('');
   const [notice,setNotice]=useState('');
   const [criterion,setCriterion]=useState({label:'',description:'',minScore:'0',maxScore:'10',weight:'1',required:true});
@@ -95,11 +96,12 @@ function ScientificReviewsPanel({eventId}:{eventId:string}){
     finally{setSaving('');}
   }
 
-  async function decide(submissionId:string,status:'ACCEPTED'|'REJECTED'|'ACCEPTED_WITH_CHANGES'){
+  async function decide(submissionId:string,versionNumber:number,status:'ACCEPTED'|'REJECTED'|'ACCEPTED_WITH_CHANGES'){
     setSaving(submissionId);setError('');setNotice('');
     try{
-      await api(`/scientific-events/${eventId}/reviews/submissions/${submissionId}/decision`,{method:'POST',body:JSON.stringify({status})});
+      await api(`/scientific-events/${eventId}/reviews/submissions/${submissionId}/decision`,{method:'POST',body:JSON.stringify({status,versionNumber,...(status === 'ACCEPTED_WITH_CHANGES' ? {authorMessage: authorMessages[submissionId]?.trim()} : {})})});
       await loadManagement();
+      setAuthorMessages((previous) => { const next = {...previous}; delete next[submissionId]; return next; });
       setNotice('Decisão científica registrada.');
     }catch(reason){setError(reason instanceof Error?reason.message:'Não foi possível registrar a decisão.');}
     finally{setSaving('');}
@@ -134,7 +136,7 @@ function ScientificReviewsPanel({eventId}:{eventId:string}){
 
         <article id="acompanhamento" className={`${styles.card} ${styles.wide} ${styles.anchor}`}><h2>Acompanhamento</h2><p>Modo de avaliação: <strong>{modeLabel[management.reviewMode]}</strong>. O painel apenas acompanha status, conflitos informados e pareceres recebidos.</p><div className={styles.list}>{management.assignments.length===0?<p>Nenhuma atribuição criada ainda.</p>:management.assignments.map((item)=><div className={styles.row} key={item.id}><div><strong>{item.submission.title}</strong><small>{item.reviewer.name} · versão {item.version.versionNumber} · {item.conflictStatus==='CONFLICT'?'conflito declarado':item.status}</small>{(item.revisions?.length??0)>0&&<small>Versões do parecer: {item.revisions?.map((revision)=>revision.versionNumber).join(', ')}</small>}</div><span className={styles.badge}>{item.weightedScore==null?'Sem nota':`Nota ${item.weightedScore.toFixed(2)}`}</span>{item.status==='SUBMITTED'&&<button type="button" className={styles.secondary} disabled={Boolean(saving)} onClick={()=>void reopen(item.id)}>Retomar parecer</button>}<button type="button" className={styles.secondary} disabled={Boolean(saving)} onClick={()=>void issueAccess(item.reviewer.id)}>Gerar acesso</button></div>)}</div>
           <h3 id="decisao" className={styles.anchor}>Decisão científica</h3>
-          <div className={styles.list}>{management.submissions.filter((item)=>item.status==='UNDER_REVIEW').length===0?<p>Nenhum trabalho aguarda decisão.</p>:management.submissions.filter((item)=>item.status==='UNDER_REVIEW').map((item)=><div className={styles.row} key={item.id}><div><strong>{item.title}</strong></div><div><button type="button" className={styles.primary} disabled={Boolean(saving)} onClick={()=>void decide(item.id,'ACCEPTED')}>Aceitar</button><button type="button" className={styles.secondary} disabled={Boolean(saving)} onClick={()=>void decide(item.id,'ACCEPTED_WITH_CHANGES')}>Aceitar com alteração</button><button type="button" className={styles.secondary} disabled={Boolean(saving)} onClick={()=>void decide(item.id,'REJECTED')}>Recusar</button></div></div>)}</div>
+          <div className={styles.list}>{management.submissions.filter((item)=>item.status==='UNDER_REVIEW').length===0?<p>Nenhum trabalho aguarda decisão.</p>:management.submissions.filter((item)=>item.status==='UNDER_REVIEW').map((item)=><div className={styles.row} key={item.id}><div><strong>{item.title}</strong><label className={styles.field}>Orientação ao autor (aceite com alterações)<textarea value={authorMessages[item.id] ?? ''} onChange={(event) => setAuthorMessages((previous) => ({ ...previous, [item.id]: event.target.value }))} maxLength={2000} disabled={Boolean(saving)}/></label></div><div><button type="button" className={styles.primary} disabled={Boolean(saving)} onClick={()=>void decide(item.id,item.currentVersion,'ACCEPTED')}>Aceitar</button><button type="button" className={styles.secondary} disabled={Boolean(saving)||!authorMessages[item.id]?.trim()} onClick={()=>void decide(item.id,item.currentVersion,'ACCEPTED_WITH_CHANGES')}>Aceitar com alteração</button><button type="button" className={styles.secondary} disabled={Boolean(saving)} onClick={()=>void decide(item.id,item.currentVersion,'REJECTED')}>Recusar</button></div></div>)}</div>
         </article>
       </section>
     </section>

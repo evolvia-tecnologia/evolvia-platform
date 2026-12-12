@@ -72,7 +72,7 @@ export class ScientificAuthorService {
           fundingAgency: true, conflictDeclared: true, conflictDetail: true, referencesText: true, proceedingsAuthorizationAcceptedAt: true,
           modality: { select: { name: true } },
           authors: { orderBy: { sortOrder: 'asc' }, select: { nameSnapshot: true, institutionSnapshot: true, sortOrder: true, isPresenter: true, isCorresponding: true, scientificName: true, institutionAddress: true, person: { select: { name: true, email: true, institution: true } } } },
-          versions: { orderBy: { versionNumber: 'desc' }, take: 10, select: { versionNumber: true, submittedAt: true, title: true, fileKey: true, eposterFileKey: true, secondEposterFileKey: true, slideFileKey: true } },
+          versions: { orderBy: { versionNumber: 'desc' }, take: 10, select: { versionNumber: true, submittedAt: true, title: true, fileKey: true, eposterFileKey: true, secondEposterFileKey: true, slideFileKey: true, decisionAuthorMessage: true } },
         },
       }),
       this.prisma.scientificAuthorNotice.findMany({
@@ -99,6 +99,9 @@ export class ScientificAuthorService {
         id: item.id, title: item.title, abstractText: item.abstractText ?? '', status: item.status,
         submittedAt: item.submittedAt?.toISOString() ?? null,
         currentVersion: item.currentVersion, modalityId: item.modalityId, modality: item.modality.name,
+        decisionAuthorMessage: item.status === ScientificSubmissionStatus.ACCEPTED_WITH_CHANGES
+          ? item.versions.find((version) => version.versionNumber === item.currentVersion)?.decisionAuthorMessage ?? null
+          : null,
         presentationFormatCode: item.presentationFormatCode,
         taxonomyAreaId: item.taxonomyAreaId, taxonomySubareaId: item.taxonomySubareaId,
         keywords: Array.isArray(item.keywords) ? item.keywords.filter((word): word is string => typeof word === 'string') : [],

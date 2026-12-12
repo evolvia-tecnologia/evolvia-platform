@@ -72,7 +72,7 @@ type AuthorArea = {
   config: AuthorConfig | null;
   modalities: { id: string; code?: string; name: string; description: string | null; window?: { opensAt: string | null; closesAt: string | null; blocks: { code: string; label: string; min: number; max: number }[] } }[];
   taxonomy: { id: string; name: string; parentId: string | null; level: 'AREA' | 'SUBAREA' }[];
-  submissions: { id: string; title: string; abstractText?: string; keywords?: string[]; status: string; submittedAt: string | null; modalityId?: string; modality: string; currentVersion: number; presentationFormatCode: string | null; taxonomyAreaId?: string | null; taxonomySubareaId?: string | null; hasSubmissionFile?: boolean; submissionFileVersions?: number[]; versions?: { versionNumber: number; title: string; submittedAt: string }[]; hasEposter: boolean; hasSecondEposter?: boolean; hasSlide?: boolean; fundingAgency?: string | null; conflictDeclared?: boolean | null; conflictDetail?: string | null; referencesText?: string | null; proceedingsAuthorizationAccepted?: boolean; notices?: AuthorNotice[]; authors: { name: string; email?: string | null; institution?: string; sortOrder: number; presenter: boolean; corresponding?: boolean; isSubmitter?: boolean; scientificName?: string | null; institutionAddress?: string | null }[] }[];
+  submissions: { id: string; title: string; abstractText?: string; keywords?: string[]; status: string; submittedAt: string | null; modalityId?: string; modality: string; currentVersion: number; decisionAuthorMessage?: string | null; presentationFormatCode: string | null; taxonomyAreaId?: string | null; taxonomySubareaId?: string | null; hasSubmissionFile?: boolean; submissionFileVersions?: number[]; versions?: { versionNumber: number; title: string; submittedAt: string }[]; hasEposter: boolean; hasSecondEposter?: boolean; hasSlide?: boolean; fundingAgency?: string | null; conflictDeclared?: boolean | null; conflictDetail?: string | null; referencesText?: string | null; proceedingsAuthorizationAccepted?: boolean; notices?: AuthorNotice[]; authors: { name: string; email?: string | null; institution?: string; sortOrder: number; presenter: boolean; corresponding?: boolean; isSubmitter?: boolean; scientificName?: string | null; institutionAddress?: string | null }[] }[];
 };
 
 const SUBMISSION_PDF_LIMIT = 5 * 1024 * 1024;
@@ -722,6 +722,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
           return <li key={item.id}>
           <strong>{item.title}</strong>
           <span>{item.modality} · {STATUS_LABEL[item.status] ?? item.status}{item.status === 'DRAFT' ? '' : ` · versão ${item.currentVersion}`}</span>
+                {item.decisionAuthorMessage && <p><strong>Orientação para a correção:</strong> {item.decisionAuthorMessage}</p>}
           {item.status === 'DRAFT' && <span>Rascunho ainda sem versão enviada.</span>}
           {item.status === 'DRAFT' && <button type="button" disabled={busy || listRefreshNeeded} onClick={() => startDraft(item)}>Continuar rascunho</button>}
           {item.status !== 'DRAFT' && (item.versions?.length ?? 0) > 0 && <div><span>Versões enviadas</span><ol reversed>{item.versions?.map((version) => <li key={version.versionNumber}>Versão {version.versionNumber} · {new Date(version.submittedAt).toLocaleString('pt-BR', { timeZone: 'UTC' })} UTC</li>)}</ol></div>}
