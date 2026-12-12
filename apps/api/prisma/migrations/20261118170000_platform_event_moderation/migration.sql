@@ -1,5 +1,16 @@
 -- Moderação de eventos pela plataforma (#665).
 -- Aditiva: nenhuma tabela existente é alterada, nenhum dado é reescrito.
+--
+-- Decisão arquitetural de 12/12/2026 (fundador): `Event.status` representa só
+-- o ciclo de vida operacional do evento, e a moderação administrativa tem
+-- estado próprio e NÃO escreve `Event.status`. Por isso esta migration não
+-- guarda fotografia do status: não há escrita a desfazer. A trilha registra o
+-- status OBSERVADO no momento da moderação, que é fato de auditoria, e não um
+-- par antes/depois — não existe depois diferente do antes.
+--
+-- Esta migration nunca foi aplicada em ambiente algum: ela vive só na branch
+-- da #691, e `apps/api/src` na develop não tem arquivo de moderação. Alterá-la
+-- aqui não exige reparo de dados.
 -- Evento sem linha em "PlatformEventModeration" continua se comportando como
 -- antes, o que torna esta migration inofensiva para o que já está no ar.
 
@@ -16,7 +27,6 @@ CREATE TABLE "PlatformEventModeration" (
   "organizationId" VARCHAR(64) NOT NULL,
   "state" "PlatformModerationState" NOT NULL DEFAULT 'ATIVO',
   "previousState" "PlatformModerationState",
-  "originalEventStatus" VARCHAR(32),
   "lastAction" "PlatformModerationAction",
   "lastClassification" "PlatformModerationClass",
   "lastReason" VARCHAR(200) NOT NULL DEFAULT '',
@@ -32,17 +42,10 @@ CREATE UNIQUE INDEX "PlatformEventModeration_eventId_key" ON "PlatformEventModer
 CREATE INDEX "PlatformEventModeration_state_updatedAt_idx" ON "PlatformEventModeration"("state", "updatedAt");
 CREATE INDEX "PlatformEventModeration_organizationId_state_idx" ON "PlatformEventModeration"("organizationId", "state");
 
--- Invariante do estado, imposta pelo banco e não só pelo módulo: fora de ATIVO
--- a fotografia do status original é obrigatória. Sem ela, "liberar" não teria
--- para onde voltar, e um rascunho suspenso poderia reaparecer publicado.
-ALTER TABLE "PlatformEventModeration"
-  ADD CONSTRAINT "PlatformEventModeration_fotografia_obrigatoria"
-  CHECK ("state" = 'ATIVO' OR "originalEventStatus" IS NOT NULL);
-
--- Em ATIVO não sobra fotografia: estado limpo é estado sem resíduo.
-ALTER TABLE "PlatformEventModeration"
-  ADD CONSTRAINT "PlatformEventModeration_ativo_sem_fotografia"
-  CHECK ("state" <> 'ATIVO' OR "originalEventStatus" IS NULL);
+-- As duas CHECK de fotografia saíram com a coluna. Elas garantiam que
+-- "liberar" sempre teria para onde voltar; com a moderação em estado próprio,
+-- liberar não devolve nada — só deixa de barrar —, então a invariante que elas
+-- protegiam deixou de existir em vez de ficar mais frouxa.
 
 CREATE TABLE "PlatformEventModerationEvent" (
   "id" TEXT NOT NULL,
@@ -51,9 +54,11 @@ CREATE TABLE "PlatformEventModerationEvent" (
   "action" "PlatformModerationAction" NOT NULL,
   "fromState" "PlatformModerationState" NOT NULL,
   "toState" "PlatformModerationState" NOT NULL,
-  "eventStatusBefore" VARCHAR(32) NOT NULL,
-  "eventStatusAfter" VARCHAR(32) NOT NULL,
-  "originalEventStatus" VARCHAR(32),
+  -- Status OBSERVADO, não par antes/depois: a moderação não altera
+  -- `Event.status`, então um "depois" diferente do "antes" só poderia mentir.
+  -- O que a auditoria precisa saber é em que ponto do ciclo de vida o evento
+  -- estava quando foi moderado.
+  "eventStatusObserved" VARCHAR(32) NOT NULL,
   "classification" "PlatformModerationClass" NOT NULL,
   "reason" VARCHAR(200) NOT NULL,
   "caseRef" VARCHAR(64) NOT NULL,

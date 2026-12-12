@@ -4,52 +4,47 @@
  * Problema
  * --------
  * `decidirModeracao` resolve SE a ação vale e O QUE deve passar a valer. Ele
- * não resolve o problema seguinte, que é onde a moderação estraga de verdade:
- * **a decisão vira três escritas em lugares diferentes** — o estado de
- * moderação, o `status` do evento e a trilha append-only — e qualquer uma
+ * não resolve o problema seguinte: **a decisão vira duas escritas em lugares
+ * diferentes** — o estado de moderação e a trilha append-only — e qualquer uma
  * delas sozinha é um estado mentiroso:
  *
- *  - estado SUSPENSO gravado e `Event.status` intacto: a plataforma acha que
- *    barrou e o evento continua vendendo inscrição;
- *  - `Event.status` em SUSPENDED e moderação intacta: o evento sai do ar sem
- *    que `permite()` barre nada, e ninguém sabe por quê nem quem fez;
  *  - estado mudado e trilha ausente: a prova que a plataforma vai precisar
- *    numa disputa simplesmente não existe.
+ *    numa disputa simplesmente não existe;
+ *  - trilha escrita e estado intacto: a plataforma afirma ter barrado o que
+ *    continua liberado.
  *
  * Por isso este módulo não grava campo a campo: ele monta UM plano completo e
- * o aplica dentro de uma transação só. Ou as três escritas acontecem, ou
+ * o aplica dentro de uma transação só. Ou as duas escritas acontecem, ou
  * nenhuma acontece.
  *
- * O ciclo de vida encerrado não é apagado por moderação
- * ------------------------------------------------------
- * Suspensão pela plataforma não é cancelamento pelo organizador: são fatos com
- * responsáveis diferentes. Disso segue uma regra que faltava aqui: **se o
- * `Event.status` já é terminal — `FINISHED` ou `CANCELLED` — a moderação nunca
- * o escreve.** A restrição administrativa vem da linha de moderação, que é onde
- * ela sempre devia ter vivido.
+ * `Event.status` NÃO é escrito por moderação
+ * ------------------------------------------
+ * Decisão arquitetural de 12/12/2026 (fundador). `Event.status` representa só
+ * o ciclo de vida operacional conduzido pelo organizador. A moderação é camada
+ * transversal com estado próprio, e a restrição vem de `podeOperar`.
  *
- * Sem essa regra, suspender um evento finalizado trocava `FINISHED` por
- * `SUSPENDED` e o devolvia só na liberação. A fotografia garantia a volta, mas
- * durante toda a investigação o evento deixava de constar como encerrado — e é
- * durante a investigação que o histórico precisa ser fiel.
+ * O desenho anterior gravava `Event.status = 'SUSPENDED'` e guardava uma
+ * fotografia do valor antigo para devolvê-la na liberação. Três coisas
+ * desapareceram com a decisão, e vale dizer que desapareceram em vez de
+ * ficarem como código morto: a escrita em `Event`, a fotografia
+ * `originalEventStatus` e a regra do status terminal.
  *
- * A regra vale para as quatro ações, então o estado terminal é preservado antes,
- * durante e depois. E a consequência não é efeito colateral, é o ponto: liberar
- * ou restaurar um evento terminal não reabre publicação, inscrição nem
- * cobrança, porque não há status para reabrir.
+ * A regra terminal existia para que suspender um evento `FINISHED` não o
+ * descrevesse como suspenso durante a investigação. Ela deixou de ser
+ * necessária porque **nenhum status é escrito em nenhum caso** — o que antes
+ * era exceção nomeada agora é a regra geral. É supressão por construção, não
+ * por condicional, e por isso mais difícil de furar.
  *
- * A supressão é nomeada em `statusPreservadoPorSerTerminal`, e não silenciosa:
- * a política continua devolvendo `SUSPENDED`, e um plano que a ignorasse sem
- * dizer seria a divergência entre dois módulos que este arquivo existe para
- * evitar.
+ * A fotografia existia para desfazer uma escrita que já não acontece. Com ela
+ * saíram as duas `CHECK` que a amarravam ao estado, e a trilha deixou de ter
+ * `eventStatusAfter`: não há depois diferente do antes. O que sobra é
+ * `eventStatusObserved`, que é o que a trilha sempre deveria ter sido — o ponto
+ * do ciclo de vida em que o evento estava quando foi moderado.
  *
- * A segunda razão de existir
- * --------------------------
- * As duas `CHECK` da migration e a política descrevem a mesma invariante em
- * linguagens diferentes. Um plano que as viole hoje só apareceria como 500 do
- * PostgreSQL, no meio de uma ação de moderação. Aqui o plano é conferido
- * **contra a linha resultante** antes de qualquer escrita, e uma violação vira
- * recusa nomeada em vez de erro de banco.
+ * O preço, dito para não ser descoberto depois: a restrição passou a depender
+ * INTEIRAMENTE dos pontos de consumo. Antes, um ponto sem guard ainda era
+ * barrado de raspão pelo `status`. Agora não há rede: ponto sem guard é ponto
+ * liberado.
  *
  * `planejarGravacao` é puro: sem Prisma, sem Nest, sem I/O. `aplicarPlano`
  * recebe o cliente transacional por parâmetro, de modo que a ordem e a
@@ -66,20 +61,6 @@ import type {
 export const LIMITE_DA_CORRELACAO = 64;
 export const LIMITE_DO_STATUS = 32;
 export const LIMITE_DO_IDENTIFICADOR = 64;
-
-/**
- * Status em que o ciclo de vida do evento já terminou.
- *
- * Terminal significa que não há mais nada a acontecer com o evento por
- * iniciativa de quem o organiza. Moderação pode restringir o acesso ao que
- * sobrou — página, catálogo, emissão — mas não pode reescrever o fato de que
- * ele terminou ou foi cancelado.
- */
-export const STATUS_TERMINAIS = ['FINISHED', 'CANCELLED'] as const;
-
-export function statusTerminal(status: string): boolean {
-  return (STATUS_TERMINAIS as readonly string[]).includes(status);
-}
 
 /** Ação em minúsculas na política, maiúscula no enum do banco. */
 const ACAO_NO_BANCO: Record<AcaoDeModeracao, string> = {
@@ -105,16 +86,13 @@ export type MotivoDeRecusaDaGravacao =
   | 'organizacao_obrigatoria'
   | 'correlacao_obrigatoria'
   | 'correlacao_muito_longa'
-  | 'status_anterior_obrigatorio'
+  | 'status_do_evento_obrigatorio'
   | 'status_muito_longo'
-  | 'identificador_muito_longo'
-  | 'fotografia_ausente_fora_de_ativo'
-  | 'fotografia_residual_em_ativo';
+  | 'identificador_muito_longo';
 
 export interface LinhaDeModeracao {
   readonly state: EstadoDeModeracao;
   readonly previousState?: EstadoDeModeracao | null;
-  readonly originalEventStatus?: string | null;
 }
 
 export interface EntradaDaGravacao {
@@ -125,7 +103,11 @@ export interface EntradaDaGravacao {
   readonly classificacao: Classificacao;
   /** Linha existente, ou `null` quando o evento nunca foi moderado. */
   readonly linhaAtual: LinhaDeModeracao | null;
-  /** `Event.status` AGORA, lido na mesma transação. */
+  /**
+   * `Event.status` AGORA, lido na mesma transação.
+   *
+   * Entra como OBSERVAÇÃO para a trilha, e não como alvo de escrita.
+   */
   readonly statusDoEvento: unknown;
   readonly atorUserId: unknown;
   readonly segundaAprovacaoPor?: unknown;
@@ -135,8 +117,6 @@ export interface EntradaDaGravacao {
 export interface EscritaDaModeracao {
   readonly state: EstadoDeModeracao;
   readonly previousState: EstadoDeModeracao | null;
-  /** Ausente quando a fotografia deve ser preservada como está. */
-  readonly originalEventStatus?: string | null;
   readonly lastAction: string;
   readonly lastClassification: Classificacao;
   readonly lastReason: string;
@@ -151,9 +131,8 @@ export interface EscritaDaTrilha {
   readonly action: string;
   readonly fromState: EstadoDeModeracao;
   readonly toState: EstadoDeModeracao;
-  readonly eventStatusBefore: string;
-  readonly eventStatusAfter: string;
-  readonly originalEventStatus: string | null;
+  /** Ponto do ciclo de vida em que o evento estava quando foi moderado. */
+  readonly eventStatusObserved: string;
   readonly classification: Classificacao;
   readonly reason: string;
   readonly caseRef: string;
@@ -168,18 +147,6 @@ export interface Plano {
   readonly eventId: string;
   readonly moderacao: EscritaDaModeracao | null;
   readonly trilha: EscritaDaTrilha | null;
-  /** `null` = não mexer no `Event.status`. */
-  readonly statusDoEventoNovo: string | null;
-  /**
-   * A política pediu mudança de `Event.status` e a regra do estado terminal a
-   * suprimiu.
-   *
-   * Existe para que a supressão seja afirmada e auditável em vez de inferida de
-   * um `null`. Só liga quando havia mudança pretendida: se a política já não
-   * queria mexer, nada foi preservado por esta regra, e dizer que foi seria
-   * mentir num campo que alguém vai usar para reconstituir o caso.
-   */
-  readonly statusPreservadoPorSerTerminal: boolean;
   /** Linha que a moderação terá depois da escrita, para conferência. */
   readonly linhaResultante: LinhaDeModeracao | null;
   /**
@@ -202,8 +169,6 @@ const naoGravar = (motivo: MotivoDeRecusaDaGravacao, eventId = ''): Plano => ({
   eventId,
   moderacao: null,
   trilha: null,
-  statusDoEventoNovo: null,
-  statusPreservadoPorSerTerminal: false,
   linhaResultante: null,
   linhaExistia: false,
 });
@@ -244,42 +209,12 @@ export function planejarGravacao(entrada: EntradaDaGravacao): Plano {
   // Evento nunca moderado é ATIVO: mesma decisão da porta de consumo, e o
   // único lugar em que ausência significa permitir.
   const estadoAtual: EstadoDeModeracao = entrada.linhaAtual?.state ?? 'ATIVO';
-  const fotografiaAtual = typeof entrada.linhaAtual?.originalEventStatus === 'string'
-    ? entrada.linhaAtual.originalEventStatus
-    : null;
 
-  const statusAntes = texto(entrada.statusDoEvento);
-  if (statusAntes === '') return naoGravar('status_anterior_obrigatorio', eventId);
-
-  // A regra do ciclo de vida encerrado. Vem ANTES de `statusDepois` porque a
-  // trilha tem de registrar que nada mudou, e não o que teria mudado.
-  const terminal = statusTerminal(statusAntes);
-  const statusDoEventoNovo = terminal ? null : veredito.statusDoEventoNovo;
-  const statusPreservadoPorSerTerminal = terminal && veredito.statusDoEventoNovo !== null;
-
-  const statusDepois = statusDoEventoNovo ?? statusAntes;
-  if (statusAntes.length > LIMITE_DO_STATUS || statusDepois.length > LIMITE_DO_STATUS) {
-    return naoGravar('status_muito_longo', eventId);
-  }
+  const statusObservado = texto(entrada.statusDoEvento);
+  if (statusObservado === '') return naoGravar('status_do_evento_obrigatorio', eventId);
+  if (statusObservado.length > LIMITE_DO_STATUS) return naoGravar('status_muito_longo', eventId);
 
   const estadoNovo = veredito.estadoNovo ?? estadoAtual;
-
-  // `undefined` preserva a fotografia; `null` a apaga; texto a substitui.
-  const fotografiaResultante = veredito.statusOriginalNovo === undefined
-    ? fotografiaAtual
-    : veredito.statusOriginalNovo;
-
-  // As duas CHECK da migration, conferidas sobre a linha RESULTANTE. Violá-las
-  // seria um 500 do PostgreSQL no meio de uma ação de moderação.
-  if (estadoNovo !== 'ATIVO' && fotografiaResultante === null) {
-    return naoGravar('fotografia_ausente_fora_de_ativo', eventId);
-  }
-  if (estadoNovo === 'ATIVO' && fotografiaResultante !== null) {
-    return naoGravar('fotografia_residual_em_ativo', eventId);
-  }
-  if (fotografiaResultante !== null && fotografiaResultante.length > LIMITE_DO_STATUS) {
-    return naoGravar('status_muito_longo', eventId);
-  }
 
   // Guardado só ao ENTRAR em REMOVIDO: é o que a restauração lê para saber se
   // devolve o evento ao ar ou o deixa suspenso. Sair de REMOVIDO o limpa, para
@@ -291,7 +226,6 @@ export function planejarGravacao(entrada: EntradaDaGravacao): Plano {
   const moderacao: EscritaDaModeracao = {
     state: estadoNovo,
     previousState,
-    ...(veredito.statusOriginalNovo === undefined ? {} : { originalEventStatus: veredito.statusOriginalNovo }),
     lastAction: action,
     lastClassification: entrada.classificacao,
     lastReason: veredito.motivoTexto,
@@ -306,9 +240,7 @@ export function planejarGravacao(entrada: EntradaDaGravacao): Plano {
     action,
     fromState: estadoAtual,
     toState: estadoNovo,
-    eventStatusBefore: statusAntes,
-    eventStatusAfter: statusDepois,
-    originalEventStatus: fotografiaResultante,
+    eventStatusObserved: statusObservado,
     classification: entrada.classificacao,
     reason: veredito.motivoTexto,
     caseRef: veredito.referencia,
@@ -323,9 +255,7 @@ export function planejarGravacao(entrada: EntradaDaGravacao): Plano {
     eventId,
     moderacao,
     trilha,
-    statusDoEventoNovo,
-    statusPreservadoPorSerTerminal,
-    linhaResultante: { state: estadoNovo, previousState, originalEventStatus: fotografiaResultante },
+    linhaResultante: { state: estadoNovo, previousState },
     linhaExistia: entrada.linhaAtual !== null && entrada.linhaAtual !== undefined,
   };
 }
@@ -347,9 +277,8 @@ export interface ClienteTransacional {
   platformEventModerationEvent: {
     create(args: unknown): Promise<unknown>;
   };
-  event: {
-    updateMany(args: unknown): Promise<{ count: number }>;
-  };
+  // Sem `event`: a moderação não escreve em `Event`, e um cliente que não
+  // expõe a tabela não pode escrever nela por descuido.
 }
 
 export class ModeracaoNaoGravavelError extends Error {
@@ -374,27 +303,24 @@ export class ModeracaoNaoGravavelError extends Error {
 export class ModeracaoDesatualizadaError extends Error {
   readonly eventId: string;
   readonly estadoEsperado: string;
-  readonly alvo: 'moderacao' | 'evento';
 
-  constructor(eventId: string, estadoEsperado: string, alvo: 'moderacao' | 'evento') {
-    super(`Moderação desatualizada em ${eventId}: esperava ${alvo === 'evento' ? 'Event.status' : 'estado'} ${estadoEsperado}`);
+  constructor(eventId: string, estadoEsperado: string) {
+    super(`Moderação desatualizada em ${eventId}: esperava estado ${estadoEsperado}`);
     this.name = 'ModeracaoDesatualizadaError';
     this.eventId = eventId;
     this.estadoEsperado = estadoEsperado;
-    this.alvo = alvo;
   }
 }
 
 /**
  * Aplica o plano. Deve ser chamado DENTRO de `prisma.$transaction`.
  *
- * A ordem importa e é deliberada: estado, depois `Event.status`, depois
- * trilha. A trilha por último porque ela descreve o que as duas primeiras
- * fizeram; se qualquer uma falhar, a transação desfaz tudo e a trilha não
- * registra um fato que não aconteceu.
+ * A ordem importa e é deliberada: estado, depois trilha. A trilha por último
+ * porque ela descreve o que a primeira fez; se a primeira falhar, a transação
+ * desfaz tudo e a trilha não registra um fato que não aconteceu.
  *
- * Em evento de status terminal, `statusDoEventoNovo` é `null` e o `Event.status`
- * não é tocado: são duas escritas, não três.
+ * `Event` não aparece aqui, e isso é a decisão de 12/12/2026 em uma linha:
+ * moderação não escreve `Event.status`, nem para barrar nem para restaurar.
  */
 export async function aplicarPlano(tx: ClienteTransacional, plano: Plano): Promise<void> {
   if (!plano.gravar || plano.moderacao === null || plano.trilha === null) {
@@ -411,7 +337,7 @@ export async function aplicarPlano(tx: ClienteTransacional, plano: Plano): Promi
       data: { ...plano.moderacao },
     });
     if (count !== 1) {
-      throw new ModeracaoDesatualizadaError(plano.eventId, plano.trilha.fromState, 'moderacao');
+      throw new ModeracaoDesatualizadaError(plano.eventId, plano.trilha.fromState);
     }
   } else {
     // Primeira moderação. `create` e não `upsert` de propósito: `eventId` é
@@ -422,24 +348,8 @@ export async function aplicarPlano(tx: ClienteTransacional, plano: Plano): Promi
         eventId: plano.eventId,
         organizationId: plano.trilha.organizationId,
         ...plano.moderacao,
-        // Na criação a fotografia não pode ficar implícita: sem linha anterior
-        // não há o que preservar, e a CHECK exige valor fora de ATIVO.
-        originalEventStatus: plano.linhaResultante?.originalEventStatus ?? null,
       },
     });
-  }
-
-  if (plano.statusDoEventoNovo !== null) {
-    // Também condicional: a trilha afirma `eventStatusBefore`, e sobrescrever
-    // um `status` que mudou depois da leitura transformaria essa afirmação em
-    // mentira no único registro que a disputa vai consultar depois.
-    const { count } = await tx.event.updateMany({
-      where: { id: plano.eventId, status: plano.trilha.eventStatusBefore },
-      data: { status: plano.statusDoEventoNovo },
-    });
-    if (count !== 1) {
-      throw new ModeracaoDesatualizadaError(plano.eventId, plano.trilha.eventStatusBefore, 'evento');
-    }
   }
 
   await tx.platformEventModerationEvent.create({ data: { ...plano.trilha } });

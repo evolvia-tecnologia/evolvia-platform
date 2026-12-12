@@ -2,8 +2,14 @@
 //
 // Tabela ADITIVA e separada, por decisão registrada em 14/11: suspensão pela
 // plataforma não é cancelamento pelo organizador, e misturar as duas num mesmo
-// campo de `Event` perderia quem fez o quê. Aqui o estado de moderação vive ao
-// lado, com a fotografia do status original e a razão append-only.
+// campo de `Event` perderia quem fez o quê.
+//
+// Decisão arquitetural de 12/12/2026 (fundador): a moderação administrativa é
+// camada transversal com estado próprio e NÃO escreve `Event.status`, que
+// segue representando só o ciclo de vida operacional do evento. Por isso aqui
+// não há fotografia de status: não existe escrita a desfazer. A restrição vem
+// de `podeOperar`, nos pontos de consumo nomeados em
+// `platform-moderation-enforcement.ts`.
 //
 // Sem relação declarada com `Event` ou `User` de propósito: `schema.prisma` é
 // compartilhado e o Work coordena. Os ids são guardados como texto, mesmo
@@ -41,10 +47,6 @@ model PlatformEventModeration {
   state              PlatformModerationState   @default(ATIVO)
   /// Estado de moderação anterior à remoção, para a restauração devolver o que era.
   previousState      PlatformModerationState?
-  /// Fotografia do `Event.status` de antes da primeira saída de ATIVO.
-  /// Nunca sobrescrita enquanto o estado não voltar a ATIVO: é ela que impede
-  /// um rascunho suspenso de voltar publicado.
-  originalEventStatus String?                  @db.VarChar(32)
   lastAction         PlatformModerationAction?
   lastClassification PlatformModerationClass?
   lastReason         String                    @default("") @db.VarChar(200)
@@ -59,9 +61,9 @@ model PlatformEventModeration {
 }
 
 /// Razão append-only. Nunca alterada nem apagada: reverter uma moderação é um
-/// registro NOVO, não um UPDATE no anterior. Guarda o antes e o depois dos dois
-/// estados — moderação e status do evento — para que a leitura responda o que
-/// mudou sem precisar inferir.
+/// registro NOVO, não um UPDATE no anterior. Guarda o antes e o depois do
+/// estado de MODERAÇÃO, e o status do evento apenas como OBSERVAÇÃO: a
+/// moderação não o altera, então um par antes/depois ali só poderia mentir.
 model PlatformEventModerationEvent {
   id                  String                   @id @default(cuid())
   eventId             String
@@ -69,9 +71,8 @@ model PlatformEventModerationEvent {
   action              PlatformModerationAction
   fromState           PlatformModerationState
   toState             PlatformModerationState
-  eventStatusBefore   String                   @db.VarChar(32)
-  eventStatusAfter    String                   @db.VarChar(32)
-  originalEventStatus String?                  @db.VarChar(32)
+  /// Ponto do ciclo de vida em que o evento estava quando foi moderado.
+  eventStatusObserved String                   @db.VarChar(32)
   classification      PlatformModerationClass
   reason              String                   @db.VarChar(200)
   caseRef             String                   @db.VarChar(64)

@@ -81,52 +81,78 @@ export function estadosQuePermitem(operacao: Operacao | string): EstadoDeModerac
 /**
  * Pontos de consumo, nomeados para que a fiação seja mecânica e conferível.
  *
- * Esta lista é documentação executável: o teste confere que toda operação do
- * catálogo aparece em pelo menos um ponto, para que nenhuma fique definida e
- * nunca consultada — uma operação que ninguém pergunta é efeito que não existe.
+ * Esta lista é documentação executável, e desde 12/12/2026 ela carrega peso de
+ * verdade. Com a moderação em estado próprio, `Event.status` deixou de ser
+ * escrito, e com isso **desapareceu a rede de segurança**: antes, um ponto sem
+ * guard ainda era barrado de raspão porque o evento saía de `PUBLISHED`; agora,
+ * ponto sem guard é ponto liberado.
  *
- * `divulgacao_publica` e `listagem_publica` já estão ligadas. As demais ainda
- * não: cada arquivo tem dono, e trocar código alheio sem lock é como dois
- * agentes se sobrescrevem.
+ * Daí `ligado` e `arquivos` serem campos e não prosa: há teste que exige, para
+ * toda operação que algum estado barra, que ela esteja ligada, que os arquivos
+ * existam e que pelo menos um deles realmente a consulte. Operação nova que
+ * precise ser barrada tem de ganhar guard no mesmo commit, ou a suíte reprova.
+ *
+ * `leitura_administrativa` e `historico_e_auditoria` não são barradas por
+ * nenhum estado — são por onde o problema é investigado e a prova é lida —, e
+ * por isso não exigem ponto ligado.
  */
 export const PONTOS_DE_CONSUMO: ReadonlyArray<{
   readonly operacao: Operacao;
   readonly onde: string;
   readonly efeitoEsperado: string;
+  /** A guarda está efetivamente chamada no código, e não apenas prevista. */
+  readonly ligado: boolean;
+  /** Arquivos, relativos a `apps/api/src`, que consultam esta operação. */
+  readonly arquivos: readonly string[];
 }> = [
   {
     operacao: 'divulgacao_publica',
     onde: 'event-publication/event-publication-public.service.ts',
     efeitoEsperado: 'a página pública responde a indisponibilidade em vez do conteúdo',
+    ligado: true,
+    arquivos: ['event-publication/event-publication-public.service.ts'],
   },
   {
     operacao: 'listagem_publica',
-    onde: 'event-publication/event-publication-public.service.ts (catálogo)',
-    efeitoEsperado: 'o evento removido não aparece em listagem nem em busca pública',
+    onde: 'event-publication/event-publication-public.service.ts (catálogo e sitemap)',
+    efeitoEsperado: 'o evento removido não aparece em listagem, busca nem sitemap',
+    ligado: true,
+    arquivos: ['event-publication/event-publication-public.service.ts'],
   },
   {
     operacao: 'nova_inscricao',
     onde: 'registration-reservations.service.ts',
     efeitoEsperado: 'reserva nova recusada; reservas existentes preservadas',
+    ligado: true,
+    arquivos: ['registration-reservations.service.ts'],
   },
   {
     operacao: 'novo_pagamento',
-    onde: 'registration-order-checkout.service.ts e asaas-checkout.service.ts',
-    efeitoEsperado: 'checkout novo recusado; cobrança em andamento conservada para conciliação',
+    onde: 'registration-order-checkout.service.ts',
+    efeitoEsperado: 'checkout novo recusado; cobrança em andamento conservada para conciliação, '
+      + 'inclusive leitura de status e reembolso — que a suspensão existe para permitir, não para impedir',
+    ligado: true,
+    arquivos: ['registration-order-checkout.service.ts'],
   },
   {
     operacao: 'acesso_operacional',
     onde: 'event-desk.service.ts (via guard, ao lado de OperatorCapabilityGuard)',
     efeitoEsperado: 'balcão recusa operação; leitura do painel continua',
+    ligado: true,
+    arquivos: ['event-desk.service.ts'],
   },
   {
     operacao: 'leitura_administrativa',
     onde: 'events.service.ts e platform-master.service.ts',
     efeitoEsperado: 'nunca barrado: é por onde o problema é investigado',
+    ligado: false,
+    arquivos: [],
   },
   {
     operacao: 'historico_e_auditoria',
     onde: 'platform-master.service.ts (relatório de auditoria)',
     efeitoEsperado: 'nunca barrado: prova não se apaga por moderação',
+    ligado: false,
+    arquivos: [],
   },
 ];

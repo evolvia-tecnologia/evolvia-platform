@@ -6,17 +6,40 @@
  * O proprietário precisa suspender, liberar e remover eventos que infrinjam
  * regras. Três coisas tornam isso perigoso, e são elas que este módulo resolve:
  *
- *  1. **"Restaurar" pode publicar o que nunca foi publicado.** Se a suspensão
- *     altera o `status` do evento e a liberação devolve um valor fixo, um
- *     rascunho suspenso volta publicado. O estado anterior tem de ser
- *     fotografado e devolvido exatamente.
- *  2. **A segunda suspensão apaga a memória da primeira.** Suspender já
- *     suspenso sobrescreveria a fotografia pelo próprio estado suspenso, e a
- *     volta ao original fica impossível. Por isso é recusada, não idempotente.
- *  3. **Suspensão da plataforma não é cancelamento do organizador.** São fatos
- *     diferentes, com responsáveis diferentes, e precisam viver em lugares
- *     diferentes — daí a tabela aditiva separada, e não um valor novo no
- *     `status` do evento.
+ *  1. **Suspensão da plataforma não é cancelamento do organizador.** São
+ *     fatos diferentes, com responsáveis diferentes, e vivem em lugares
+ *     diferentes: tabela aditiva separada, e **nunca um valor novo no
+ *     `status` do evento**.
+ *  2. **A segunda suspensão não pode apagar a memória da primeira.** Por isso
+ *     suspender já suspenso é recusado, e não idempotente.
+ *  3. **Barrar não pode custar direito de quem pagou.** Reembolso, comprovante
+ *     e área do participante seguem funcionando sob suspensão.
+ *
+ * Decisão arquitetural de 12/12/2026 (fundador), que este módulo implementa
+ * ----------------------------------------------------------------------------
+ * `Event.status` representa **exclusivamente** o ciclo de vida operacional do
+ * evento, conduzido pelo organizador. A moderação administrativa é camada
+ * transversal, com estado próprio, políticas próprias e trilha própria, e
+ * **não escreve `Event.status`** — nem para barrar, nem para restaurar.
+ *
+ * O desenho anterior gravava `Event.status = 'SUSPENDED'` na suspensão. Era
+ * atalho caro: `Event.status` é comparado com `PUBLISHED` em 48 pontos de
+ * `apps/api/src`, e a suspensão disparava todos de uma vez. Entre eles,
+ * `registration-refund.service.ts` — **suspender por suspeita de fraude
+ * recusava o reembolso de quem já tinha pagado**, que é exatamente a operação
+ * que a suspensão deveria habilitar. Também derrubava a área do participante,
+ * o painel dele e o termo que ele aceitou.
+ *
+ * Com a moderação em estado próprio, a restrição vem SÓ de `podeOperar`, nos
+ * pontos nomeados em `PONTOS_DE_CONSUMO`. É mais preciso e tem um preço que
+ * precisa estar dito: **não há mais rede de segurança**. Antes, um ponto sem
+ * guard ainda era barrado de raspão pelo `status`; agora, ponto sem guard é
+ * ponto liberado. Operação nova que precise ser barrada tem de ganhar guard no
+ * mesmo commit — há teste que reprova se um barrado ficar sem ponto ligado.
+ *
+ * Consequência direta: a **fotografia** do `status` deixou de existir. Não há
+ * o que devolver na liberação, porque nada foi tirado. Liberar não republica
+ * nada; apenas deixa de barrar.
  *
  * Módulo puro: sem Prisma, sem Nest, sem I/O. Decide e descreve; quem grava é
  * a transação, que aplica estado e trilha juntos.
@@ -65,15 +88,19 @@ export type MotivoDeRecusa =
   | 'remocao_exige_suspensao_previa'
   | 'remocao_exige_segunda_aprovacao'
   | 'segunda_aprovacao_do_mesmo_ator'
-  | 'status_original_ausente';
+  | 'status_do_evento_ausente';
 
 export interface Pedido {
   readonly acao: unknown;
   readonly estadoAtual: unknown;
-  /** `status` do evento AGORA, como está no banco. */
+  /**
+   * `status` do evento AGORA, como está no banco.
+   *
+   * Entra apenas como OBSERVAÇÃO para a trilha: a moderação registra em que
+   * ponto do ciclo de vida o evento estava quando foi moderado. Nada é escrito
+   * de volta, e nenhuma decisão depende deste valor.
+   */
   readonly statusDoEvento: unknown;
-  /** Fotografia guardada na moderação, quando já existe. */
-  readonly statusOriginal?: string | null;
   /** Estado de moderação antes da remoção, para a restauração. */
   readonly estadoAnterior?: EstadoDeModeracao | null;
   readonly ehMaster: unknown;
@@ -93,16 +120,9 @@ export interface Veredito {
   /** `true` = nada a fazer, e não é erro. */
   readonly idempotente: boolean;
   readonly estadoNovo: EstadoDeModeracao | null;
-  /** `status` que o evento deve passar a ter, ou `null` para não mexer. */
-  readonly statusDoEventoNovo: string | null;
-  /** Fotografia a gravar; `null` apaga, `undefined` preserva a existente. */
-  readonly statusOriginalNovo: string | null | undefined;
   readonly motivoTexto: string;
   readonly referencia: string;
 }
-
-/** `status` do evento enquanto a plataforma o mantém fora do ar. */
-export const STATUS_SUSPENSO_PELA_PLATAFORMA = 'SUSPENDED';
 
 const ehEstado = (v: unknown): v is EstadoDeModeracao =>
   typeof v === 'string' && (ESTADOS as readonly string[]).includes(v);
@@ -118,8 +138,6 @@ const recusa = (motivo: MotivoDeRecusa): Veredito => ({
   motivo,
   idempotente: false,
   estadoNovo: null,
-  statusDoEventoNovo: null,
-  statusOriginalNovo: undefined,
   motivoTexto: '',
   referencia: '',
 });
@@ -151,49 +169,42 @@ export function decidirModeracao(pedido: Pedido): Veredito {
   if (referencia === '') return recusa('referencia_obrigatoria');
   if (referencia.length > LIMITE_DA_REFERENCIA) return recusa('referencia_muito_longa');
 
-  const statusAgora = texto(pedido.statusDoEvento);
-  const fotografia = typeof pedido.statusOriginal === 'string' ? pedido.statusOriginal : null;
+  // Exigido uma vez, para todas as ações: a trilha afirma o `status` observado,
+  // e linha de auditoria sem esse dado afirmaria menos do que o nome promete.
+  // Já NÃO é uma decisão — nenhuma transição depende deste valor.
+  if (texto(pedido.statusDoEvento) === '') return recusa('status_do_evento_ausente');
+
   const concluir = (parcial: Partial<Veredito>): Veredito => ({
     permitido: true,
     motivo: null,
     idempotente: false,
     estadoNovo: null,
-    statusDoEventoNovo: null,
-    statusOriginalNovo: undefined,
     motivoTexto,
     referencia,
     ...parcial,
   });
 
   if (pedido.acao === 'suspender') {
-    // Recusa, não idempotência: suspender de novo sobrescreveria a fotografia
-    // pelo próprio estado suspenso e tornaria a volta ao original impossível.
+    // Recusa, e não idempotência: o evento JÁ está barrado, então o pedido
+    // parte de um modelo mental errado de quem opera, e "nada a fazer"
+    // esconderia isso. Tratar como idempotente também gravaria na trilha uma
+    // transição que não houve.
     if (pedido.estadoAtual === 'SUSPENSO') return recusa('ja_suspenso');
     // `ja_removido`, e não `nao_esta_removido`: o evento ESTÁ removido, e um
     // motivo que afirma o contrário do estado real engana quem opera. Recusa, e
     // não idempotência: remoção é mais restritiva que suspensão, então o pedido
     // vem de um modelo mental errado, e "nada a fazer" esconderia isso.
     if (pedido.estadoAtual === 'REMOVIDO') return recusa('ja_removido');
-    if (statusAgora === '') return recusa('status_original_ausente');
-    return concluir({
-      estadoNovo: 'SUSPENSO',
-      statusDoEventoNovo: STATUS_SUSPENSO_PELA_PLATAFORMA,
-      // Fotografia tirada na saída de ATIVO, e só aqui.
-      statusOriginalNovo: statusAgora,
-    });
+    return concluir({ estadoNovo: 'SUSPENSO' });
   }
 
   if (pedido.acao === 'liberar') {
     if (pedido.estadoAtual === 'ATIVO') return nadaAFazer('nao_esta_suspenso');
     if (pedido.estadoAtual === 'REMOVIDO') return recusa('nao_esta_suspenso');
-    // Sem fotografia não há como devolver o estado exato, e devolver um padrão
-    // publicaria o que podia ser rascunho. Recusa é a única saída honesta.
-    if (fotografia === null) return recusa('status_original_ausente');
-    return concluir({
-      estadoNovo: 'ATIVO',
-      statusDoEventoNovo: fotografia,
-      statusOriginalNovo: null,
-    });
+    // Liberar não republica nada: só deixa de barrar. O `status` do evento
+    // nunca foi alterado, então não há estado a devolver nem risco de publicar
+    // um rascunho que estava suspenso.
+    return concluir({ estadoNovo: 'ATIVO' });
   }
 
   if (pedido.acao === 'remover') {
@@ -204,30 +215,19 @@ export function decidirModeracao(pedido: Pedido): Veredito {
     const segunda = texto(pedido.segundaAprovacaoPor);
     if (segunda === '') return recusa('remocao_exige_segunda_aprovacao');
     if (segunda === ator) return recusa('segunda_aprovacao_do_mesmo_ator');
-    if (pedido.estadoAtual === 'ATIVO' && statusAgora === '') return recusa('status_original_ausente');
-    return concluir({
-      estadoNovo: 'REMOVIDO',
-      statusDoEventoNovo: STATUS_SUSPENSO_PELA_PLATAFORMA,
-      // Vindo de SUSPENSO a fotografia já existe e é preservada; vindo de
-      // ATIVO ela é tirada agora. Sobrescrever a existente perderia o original.
-      statusOriginalNovo: pedido.estadoAtual === 'ATIVO' ? statusAgora : undefined,
-    });
+    return concluir({ estadoNovo: 'REMOVIDO' });
   }
 
   // restaurar
   if (pedido.estadoAtual !== 'REMOVIDO') return recusa('nao_esta_removido');
   const anterior = pedido.estadoAnterior;
+  // Restauração exige estado anterior EXPLÍCITO. Ausente, nulo ou `REMOVIDO`
+  // recusa: sem saber de onde o evento veio, restaurar é adivinhar se ele
+  // voltava barrado ou liberado.
   if (anterior !== 'ATIVO' && anterior !== 'SUSPENSO') return recusa('estado_desconhecido');
-  if (anterior === 'ATIVO') {
-    if (fotografia === null) return recusa('status_original_ausente');
-    return concluir({ estadoNovo: 'ATIVO', statusDoEventoNovo: fotografia, statusOriginalNovo: null });
-  }
-  // Voltar para SUSPENSO: o evento continua fora do ar, e a fotografia fica.
-  return concluir({
-    estadoNovo: 'SUSPENSO',
-    statusDoEventoNovo: STATUS_SUSPENSO_PELA_PLATAFORMA,
-    statusOriginalNovo: undefined,
-  });
+  // Voltar para SUSPENSO mantém o evento barrado; voltar para ATIVO deixa de
+  // barrar. Em nenhum dos dois o `status` do evento é tocado.
+  return concluir({ estadoNovo: anterior });
 }
 
 /** Operações que a moderação pode barrar. */
