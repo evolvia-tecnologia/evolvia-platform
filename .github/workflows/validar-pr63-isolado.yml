@@ -1,0 +1,43 @@
+name: Verificação isolada da automação de dependências #63
+
+on:
+  push:
+    branches: [work/ci-pr63-a7e9e4e9]
+
+permissions:
+  contents: read
+
+jobs:
+  validar-configuracao:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PR_HEAD: a7e9e4e96c7e58deb1ccc563b7100c8d9088efb8
+      MAIN_BASE: 7a62b0efebb7417420e3b81d8b17a0819178ae88
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a7e9e4e96c7e58deb1ccc563b7100c8d9088efb8
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validar escopo, configuração e segurança
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$PR_HEAD"
+          git merge-base --is-ancestor "$MAIN_BASE" "$PR_HEAD"
+          git diff --check "$MAIN_BASE" "$PR_HEAD"
+          diff -u <(printf 'A\t.github/CODEOWNERS\nA\t.github/dependabot.yml\n') \
+            <(git diff --name-status "$MAIN_BASE" "$PR_HEAD")
+          ruby -ryaml <<'RUBY'
+          config = YAML.safe_load_file(".github/dependabot.yml")
+          abort "version" unless config["version"] == 2
+          expected = [["github-actions", "/"], ["npm", "/apps/api"], ["npm", "/apps/web"]].sort
+          updates = config.fetch("updates")
+          abort "ecosystems" unless updates.map { |item| item.values_at("package-ecosystem", "directory") }.sort == expected
+          abort "registries" unless config.keys.sort == ["updates", "version"]
+          abort "branch/schedule" unless updates.all? { |item| item["target-branch"] == "develop" && item.dig("schedule", "interval") == "weekly" && !item.key?("registries") && !item.key?("insecure-external-code-execution") }
+          owners = File.readlines(".github/CODEOWNERS", chomp: true).reject { |line| line.empty? || line.start_with?("#") }
+          abort "CODEOWNERS" unless owners.sort == ["* @Mittetec", "/.github/ @Mittetec", "/apps/api/ @Mittetec", "/apps/web/ @Mittetec", "/docs/governance/ @Mittetec"].sort
+          RUBY
+          printf 'Validado o HEAD %s da PR #63\n' "$PR_HEAD"
