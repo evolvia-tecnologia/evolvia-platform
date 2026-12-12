@@ -119,6 +119,7 @@ jobs:
           EVOLVIA_E2E_EVENTO_SLUG_PAGO: ${{ vars.EVOLVIA_E2E_EVENTO_SLUG_PAGO }}
         run: npm test
       - name: Rejeitar suite vazia ou com skips
+        id: validar_resultado
         working-directory: tests/e2e
         run: |
           node - <<'NODE'
@@ -137,6 +138,7 @@ jobs:
         working-directory: tests/e2e
         env:
           EVOLVIA_E2E_DECLARED_DEPLOY_SHA: ${{ inputs.deploy_sha }}
+          EVOLVIA_E2E_RESULTADO_VALIDADO: ${{ steps.validar_resultado.outcome }}
         run: |
           node - <<'NODE'
           const fs = require('node:fs');
@@ -153,7 +155,8 @@ jobs:
             skipped: stats.skipped ?? 0,
             flaky: stats.flaky ?? 0,
             durationMs: stats.duration ?? null,
-            complete: Boolean(stats.expected && !stats.unexpected && !stats.skipped && !stats.flaky),
+            complete: process.env.EVOLVIA_E2E_RESULTADO_VALIDADO === 'success'
+              && Boolean(stats.expected && !stats.unexpected && !stats.skipped && !stats.flaky),
           };
           fs.writeFileSync('e2e-summary.json', JSON.stringify(safe, null, 2) + '\n');
           NODE
