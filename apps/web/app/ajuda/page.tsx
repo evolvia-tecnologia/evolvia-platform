@@ -63,6 +63,10 @@ export default function HelpIndexPage() {
             <Link href="/ajuda/planejar-atendimento">Planejar atendimento</Link>
             <p>Prepare canais e momentos de suporte antes de configurar o evento.</p>
           </li>
+          <li>
+            <Link href="/ajuda/planejar-comunicacao">Planejar comunicação</Link>
+            <p>Defina momentos e canais conceituais antes de qualquer envio.</p>
+          </li>
         </ul>
         <div className={styles.actions}>
           <Link href="/eventos">Ver eventos publicados</Link>
