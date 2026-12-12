@@ -3,17 +3,8 @@
 import Link from 'next/link';
 import { FormEvent, useRef, useState } from 'react';
 import { api } from '../lib/api';
+import { EVENT_STATUS_LABELS, type EventStatusCode } from '../lib/event-status-labels';
 import styles from './publication-release-gate.module.css';
-
-type EventStatus =
-  | 'DRAFT'
-  | 'SETUP'
-  | 'HOMOLOGATION'
-  | 'READY_TO_PUBLISH'
-  | 'PUBLISHED'
-  | 'SUSPENDED'
-  | 'FINISHED'
-  | 'CANCELLED';
 
 type TargetStatus = 'SETUP' | 'HOMOLOGATION' | 'READY_TO_PUBLISH' | 'PUBLISHED';
 
@@ -28,17 +19,6 @@ type LifecyclePermissions = {
   canReturnToSetup: boolean;
   canApproveHomologation: boolean;
   canPublish: boolean;
-};
-
-const STATUS_LABELS: Record<EventStatus, string> = {
-  DRAFT: 'Rascunho',
-  SETUP: 'Em configuração',
-  HOMOLOGATION: 'Em homologação',
-  READY_TO_PUBLISH: 'Pronto para publicar',
-  PUBLISHED: 'Publicado',
-  SUSPENDED: 'Suspenso',
-  FINISHED: 'Finalizado',
-  CANCELLED: 'Cancelado',
 };
 
 const SUCCESS_MESSAGES: Record<TargetStatus, string> = {
@@ -72,7 +52,7 @@ export default function PublicationReleaseGate({
   const [confirmation, setConfirmation] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
-  const normalizedStatus = status in STATUS_LABELS ? status as EventStatus : 'DRAFT';
+  const normalizedStatus = status in EVENT_STATUS_LABELS ? status as EventStatusCode : 'DRAFT';
   const blocked = hasUnsavedChanges || busyTarget !== null;
 
   const transition = async (targetStatus: TargetStatus, explicitConfirmation?: string) => {
@@ -118,7 +98,7 @@ export default function PublicationReleaseGate({
         <h2 id="publication-release-title">Homologação e publicação</h2>
         <p>A EVA mostra o que falta, mas somente uma pessoa autorizada pode avançar cada etapa.</p>
       </div>
-      <span className={styles.status}>Estado: {STATUS_LABELS[normalizedStatus]}</span>
+      <span className={styles.status}>Estado: {EVENT_STATUS_LABELS[normalizedStatus]}</span>
     </div>
 
     <ol className={styles.timeline} aria-label="Etapas da publicação">
@@ -189,7 +169,7 @@ export default function PublicationReleaseGate({
     {normalizedStatus === 'PUBLISHED' && <div className={styles.published} role="status">
       <strong>Página publicada</strong>
       <p>Alterações editoriais exigem um fluxo futuro de revisão; nada será modificado silenciosamente.</p>
-      <Link href={`/evento/${encodeURIComponent(eventSlug)}`} target="_blank" rel="noreferrer">
+      <Link href={`/${encodeURIComponent(eventSlug)}`} target="_blank" rel="noreferrer">
         Abrir página pública
       </Link>
       <small>Indexação pública: controlada pela política segura do ambiente. A homologação permanece fora dos mecanismos de busca.</small>
@@ -206,7 +186,7 @@ export default function PublicationReleaseGate({
         <p className={styles.eyebrow}>CONFIRMAÇÃO EXPLÍCITA</p>
         <h2 id="publication-confirm-title">Publicar esta página agora?</h2>
         <p id="publication-confirm-description">
-          A página ficará disponível no endereço público. Esta ação não ativa Inscrição, pagamentos ou qualquer jornada ainda inexistente.
+          A página ficará disponível no endereço público. Depois de publicar, a fundação do evento deixa de aceitar alterações, inclusive a grade científica. Esta ação não abre sozinha a cobrança.
         </p>
         <label htmlFor="publication-confirmation">
           Digite <strong>PUBLICAR</strong> para confirmar
