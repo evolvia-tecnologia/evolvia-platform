@@ -1,0 +1,53 @@
+name: Validação da automação de dependências em main
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/dependabot.yml
+      - .github/workflows/validacao-dependabot-main.yml
+
+permissions:
+  contents: read
+
+jobs:
+  validar-configuracao:
+    name: Qualidade, tipos, segurança e build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validar escopo, configuração e segurança
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          MAIN_BASE: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$PR_HEAD"
+          git merge-base --is-ancestor "$MAIN_BASE" "$PR_HEAD"
+          git diff --check "$MAIN_BASE" "$PR_HEAD"
+          workflow=.github/workflows/validacao-dependabot-main.yml
+          config=.github/dependabot.yml
+          arquivos="$(git diff --name-only "$MAIN_BASE" "$PR_HEAD")"
+          if [[ ! -f "$config" ]]; then
+            test "$arquivos" = "$workflow"
+            test -s "$workflow"
+            printf 'Validação de bootstrap sem configuração Dependabot no HEAD %s\n' "$PR_HEAD"
+            exit 0
+          fi
+          test "$arquivos" = "$config"
+          ruby -ryaml <<'RUBY'
+          config = YAML.safe_load_file(".github/dependabot.yml")
+          abort "version" unless config["version"] == 2
+          expected = [["github-actions", "/"], ["npm", "/apps/api"], ["npm", "/apps/web"]].sort
+          updates = config.fetch("updates")
+          abort "ecosystems" unless updates.map { |item| item.values_at("package-ecosystem", "directory") }.sort == expected
+          abort "registries" unless config.keys.sort == ["updates", "version"]
+          abort "branch/schedule" unless updates.all? { |item| item["target-branch"] == "develop" && item.dig("schedule", "interval") == "weekly" && !item.key?("registries") && !item.key?("insecure-external-code-execution") }
+          RUBY
+          printf 'Configuração validada no HEAD %s\n' "$PR_HEAD"
