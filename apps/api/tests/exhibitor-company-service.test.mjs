@@ -338,3 +338,21 @@ test('falha de auditoria na visita não é convertida em sucesso por consulta ad
   await assert.rejects(service.visitForm(userId, email, 'feira', companyId, 'form1234567'), (error) => error === failure);
   assert.equal(reads, 1);
 });
+
+test('mensagem exige posse da empresa e grava auditoria sem reproduzir o conteúdo', async () => {
+  const { service, prisma, audits } = serviceFor();
+  const writes = [];
+  const createdAt = new Date('2026-12-12T12:00:00Z');
+  prisma.$transaction = async (fn) => fn({
+    eventExhibitorMessage: { create: async ({ data }) => { writes.push(data); return { id: 'msg', createdAt }; } },
+    auditLog: { create: async ({ data }) => { audits.push(data); } },
+  });
+  const input = { subject: 'Montagem', body: 'Podemos confirmar o horário?' };
+  await assert.rejects(service.sendMessage(userId, email, 'feira', otherCompanyId, input), /Não há empresa/u);
+  await assert.rejects(service.sendMessage(userId, email, 'feira', companyId, { ...input, organizationId: 'outra' }), /Mensagem inválida/u);
+  assert.equal(writes.length, 0);
+  assert.deepEqual(await service.sendMessage(userId, email, 'feira', companyId, input), { id: 'msg', createdAt: createdAt.toISOString() });
+  assert.deepEqual(writes, [{ organizationId: event.organizationId, eventId: event.id, companyId, ...input }]);
+  assert.equal(audits[0].action, 'exhibitor.message_created');
+  assert.deepEqual(audits[0].metadata, {});
+});

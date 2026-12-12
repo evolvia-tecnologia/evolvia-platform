@@ -1691,6 +1691,7 @@ model ScientificSubmissionVersion {
   secondEposterFileKey String?
   slideFileKey      String?
   contentHash       String?
+  decisionAuthorMessage String? @db.VarChar(2000)
   submittedAt       DateTime
   reviewAssignments ScientificReviewAssignment[]
   createdAt         DateTime                     @default(now())

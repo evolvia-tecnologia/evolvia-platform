@@ -19,10 +19,11 @@ function harness({ required = 2, received = 1, chairRequired = false, chair = tr
         return missing ? null : { id: scope.submissionId, status: 'UNDER_REVIEW', currentVersion: version };
       },
       updateMany: async (input) => {
-        assert.deepEqual(input.where, { id: scope.submissionId, eventId: scope.eventId, organizationId: scope.organizationId, status: 'UNDER_REVIEW' });
+        assert.deepEqual(input.where, { id: scope.submissionId, eventId: scope.eventId, organizationId: scope.organizationId, status: 'UNDER_REVIEW', currentVersion: version });
         calls.push(['update', input]); return { count: changed ? 0 : 1 };
       },
     },
+    scientificSubmissionVersion: { updateMany: async (input) => { calls.push(['feedback', input]); return { count: 1 }; } },
     scientificSubmissionConfig: { findUnique: async (input) => {
       assert.deepEqual(input.where, { eventId_organizationId: { eventId: scope.eventId, organizationId: scope.organizationId } });
       assert.deepEqual(input.select, { coordinatorDecidesStatus: true, reviewersPerSubmission: true });
@@ -111,4 +112,16 @@ test('pareceres de versão anterior não autorizam decisão da versão corrigida
   const current = harness({ version: 2, received: 2, olderReceived: 2 });
   assert.equal((await decide(current)).status, 'ACCEPTED');
   assert.equal(current.calls[1][1].data.metadata.versionNumber, 2);
+});
+
+test('aceite com alterações exige orientação explícita e versão corrente', async () => {
+  const h = harness({ received: 2, version: 2 });
+  const decideWith = (input) => h.service.decide('corganizer001', scope.eventId, scope.submissionId, { status: 'ACCEPTED_WITH_CHANGES', ...input });
+  await assert.rejects(decideWith({ versionNumber: 2 }), /Informe as alterações/u);
+  await assert.rejects(decideWith({ versionNumber: 1, authorMessage: 'Corrija as referências.' }), /versão do trabalho mudou/u);
+  assert.deepEqual(h.calls, []);
+  await decideWith({ versionNumber: 2, authorMessage: 'Corrija as referências.' });
+  assert.deepEqual(h.calls.map(([kind]) => kind), ['update', 'feedback', 'audit']);
+  assert.deepEqual(h.calls[1][1], { where: { ...scope, versionNumber: 2 }, data: { decisionAuthorMessage: 'Corrija as referências.' } });
+  assert.doesNotMatch(JSON.stringify(h.calls[2][1]), /Corrija as referências/u);
 });
