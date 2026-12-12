@@ -49,19 +49,19 @@ export default function HelpIndexPage() {
           </li>
           <li>
             <Link href="/ajuda/planejar-palestrantes">Planejar palestrantes</Link>
-            <p>Organize convites e papéis de palestrantes antes de configurar o evento.</p>
+            <p>Antecipe palestrantes e conteúdos antes de configurar o evento.</p>
           </li>
           <li>
             <Link href="/ajuda/planejar-expositores">Planejar expositores</Link>
-            <p>Compare presença de feira e preparações antes de vender espaço.</p>
+            <p>Antecipe estandes e expositores antes de configurar a feira.</p>
           </li>
           <li>
             <Link href="/ajuda/planejar-certificados">Planejar certificados</Link>
-            <p>Defina critérios e momentos de emissão antes da configuração.</p>
+            <p>Antecipe decisões sobre certificados antes de configurar o evento.</p>
           </li>
           <li>
             <Link href="/ajuda/planejar-atendimento">Planejar atendimento</Link>
-            <p>Prepare canais e escalonamento conceituais antes do evento.</p>
+            <p>Prepare canais e momentos de suporte antes de configurar o evento.</p>
           </li>
         </ul>
         <div className={styles.actions}>
