@@ -148,3 +148,36 @@ test('item ZERO no pedido continua no filtro gratuito, sem depender de checkout'
   ]);
   assert.equal(h.queries[0].where.OR, undefined);
 });
+
+test('aviso por protocolo fica no evento e a prévia não divulga contatos', async () => {
+  const h = harness([{ id: 'r1', registrationData: { full_name: 'Pessoa', email: 'pessoa@example.com' } }]);
+  const protocol = 'EVO-1234567890ABCDEF';
+  const preview = await h.service.preview('u', 'evt-a', { registrationProtocol: protocol });
+  assert.ok(h.queries[0].where.AND.some(clause => clause.protocol === protocol));
+  assert.ok(h.queries[0].where.AND.some(clause => clause.eventId === 'evt-a' && clause.organizationId === 'org-a'));
+  assert.equal(preview.total, 1);
+  assert.equal(preview.redacted, true);
+  assert.deepEqual(preview.items, []);
+  assert.equal(JSON.stringify(preview).includes(protocol), false);
+  assert.throws(() => communicationAudienceInput({ registrationPresence: 'PRESENT', presenceDay: '2026-02-31' }));
+  assert.throws(() => communicationAudienceInput({ audience: 'ALL_SCIENTIFIC_AUTHORS', registrationProtocol: protocol }));
+});
+
+test('ausência usa a data congelada e exclui presenças válidas do próprio evento', async () => {
+  const h = harness();
+  await h.service.preview('u', 'evt-a', { registrationPresence: 'ABSENT', presenceDay: '2026-12-11',
+    registrationScientificResult: 'ACCEPTED', categoryIds: ['cat-a'], payment: 'ZERO', filterMode: 'OR' });
+  const where = h.queries[0].where.AND;
+  assert.deepEqual(where[2], { OR: [{ finalPriceCents: 0 }, { categoryId: { in: ['cat-a'] } }] });
+  assert.deepEqual(where[3], { authorSubmissions: { some: { eventId: 'evt-a', organizationId: 'org-a', status: 'ACCEPTED' } } });
+  assert.deepEqual(where[4], { dayPresences: { none: { eventId: 'evt-a', organizationId: 'org-a',
+    day: new Date('2026-12-11T00:00:00.000Z'), reversedAt: null } } });
+});
+
+test('aviso mantém opt-in explícito e limite de 40 inscrições na preparação', async () => {
+  const registrationProtocol = 'EVO-1234567890ABCDEF';
+  const h = harness([{ id: 'r1', registrationData: { email: 'x@example.com', event_communications_consent: false } }]);
+  assert.deepEqual((await h.service.snapshot('u', 'evt-a', { registrationProtocol }, true)).contacts, []);
+  const many = harness(Array.from({ length: 41 }, (_, index) => ({ id: String(index), registrationData: {} })));
+  await assert.rejects(many.service.snapshot('u', 'evt-a', { registrationScientificResult: 'ACCEPTED' }, true), /40 inscrições/u);
+});
