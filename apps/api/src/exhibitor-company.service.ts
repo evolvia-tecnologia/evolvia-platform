@@ -13,6 +13,7 @@ import {
   normalizeCompanyCredential,
   normalizeCompanyOrder,
   normalizeExhibitorRepresentative,
+  normalizeExhibitorMessage,
   normalizeOwnCompanyProfile,
   quotaFor,
 } from './exhibitor-policy';
@@ -160,6 +161,26 @@ export class ExhibitorCompanyService {
       }
       throw error;
     }
+  }
+
+  async sendMessage(userId: string, tokenEmail: string, slug: string, companyId: string, input: unknown) {
+    const loaded = await this.bound(userId, tokenEmail, slug, companyId);
+    let draft;
+    try { draft = normalizeExhibitorMessage(input); } catch (error) { policyError(error); }
+    return this.prisma.$transaction(async (tx) => {
+      const { id, createdAt } = await tx.eventExhibitorMessage.create({
+        data: {
+          organizationId: loaded.event.organizationId,
+          eventId: loaded.event.id,
+          companyId: loaded.company.id,
+          subject: draft.subject,
+          body: draft.body,
+        },
+        select: { id: true, createdAt: true },
+      });
+      await this.audit(tx, loaded, 'exhibitor.message_created', 'EventExhibitorMessage', id, {});
+      return { id, createdAt: createdAt.toISOString() };
+    });
   }
 
   async addCredential(userId: string, tokenEmail: string, slug: string, companyId: string, input: unknown) {
