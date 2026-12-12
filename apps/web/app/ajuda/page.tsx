@@ -71,6 +71,10 @@ export default function HelpIndexPage() {
             <Link href="/ajuda/planejar-privacidade">Planejar privacidade</Link>
             <p>Organize finalidade, dados e retenção conceituais antes da configuração.</p>
           </li>
+          <li>
+            <Link href="/ajuda/planejar-materiais">Planejar materiais e kits</Link>
+            <p>Compare materiais e kits conceituais antes de configurar o evento.</p>
+          </li>
         </ul>
         <div className={styles.actions}>
           <Link href="/eventos">Ver eventos publicados</Link>
