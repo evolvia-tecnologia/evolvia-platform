@@ -6,14 +6,14 @@
 //  1. as CHECK e os gatilhos da migration recusam de fato o que a política
 //     nunca produz — até aqui isso era comparação de texto entre o SQL e o
 //     módulo, não comportamento observado;
-//  2. o upsert do Prisma preserva a fotografia do status original no caminho
-//     em que o payload de update a OMITE de propósito. O banco avalia as CHECK
-//     sobre a tupla do INSERT antes de arbitrar o conflito, então essa é a
-//     passagem em que a moderação quebraria sem ninguém perceber em teste
-//     unitário;
-//  3. o ciclo inteiro devolve o status EXATO de partida, com escrita real nas
-//     três tabelas — é a propriedade que impede um rascunho suspenso de
-//     reaparecer publicado;
+//  2. estado fora de ATIVO é aceito SEM fotografia de status. Era o oposto até
+//     12/12/2026: duas CHECK exigiam a fotografia, porque a moderação escrevia
+//     `Event.status` e a liberação precisava devolvê-lo. A decisão do fundador
+//     tirou a escrita, e as CHECK saíram com a coluna;
+//  3. o ciclo inteiro — suspender, remover, restaurar, liberar — NUNCA altera
+//     `Event.status`, conferido com uma leitura nova depois de cada passo. É a
+//     propriedade que impede um rascunho suspenso de reaparecer publicado, e
+//     ela não depende mais de a devolução estar certa: não há devolução;
 //  4. a trilha resiste a TRUNCATE. Gatilho de linha não dispara em TRUNCATE,
 //     então as recusas de UPDATE e DELETE não bastam: é uma propriedade do
 //     motor, invisível a qualquer teste que não fale com o banco de verdade.

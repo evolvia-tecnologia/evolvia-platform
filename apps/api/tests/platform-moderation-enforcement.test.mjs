@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESTADOS, OPERACOES, barradasPor } from '../src/platform-moderation-policy.ts';
-import { PONTOS_DE_CONSUMO, estadoDe, podeOperar } from '../src/platform-moderation-enforcement.ts';
+import { PONTOS_DE_CONSUMO, estadoDe, podeOperar, revalidarModeracao } from '../src/platform-moderation-enforcement.ts';
 
 const RAIZ_SRC = join(dirname(fileURLToPath(import.meta.url)), '../src');
 const ESTADOS_CONHECIDOS = ESTADOS;
@@ -106,5 +106,90 @@ test('operação nunca barrada não precisa de guarda, e isso é deliberado', ()
       `${ponto.operacao} é barrada por algum estado e está marcada como não ligada`);
     assert.ok(/nunca barrad/u.test(ponto.efeitoEsperado),
       `${ponto.operacao} não está ligada e o efeito esperado não diz que ela nunca é barrada`);
+  }
+});
+
+// --- revalidação dentro da transação operacional ----------------------------
+
+/** Cliente transacional de mentira que registra COMO foi consultado. */
+function leitorFalso(state, { falhar = false } = {}) {
+  const consultas = [];
+  return {
+    consultas,
+    tx: {
+      platformEventModeration: {
+        async findUnique(args) {
+          consultas.push(args);
+          if (falhar) throw new Error('falha injetada na leitura');
+          return state === undefined ? null : { state };
+        },
+      },
+    },
+  };
+}
+
+test('revalidar relê a moderação pelo PRÓPRIO tx, e não por um cliente global', async () => {
+  const { tx, consultas } = leitorFalso('ATIVO');
+  await revalidarModeracao(tx, 'evt-1', 'acesso_operacional');
+  assert.equal(consultas.length, 1, 'a revalidação não releu nada: a janela continua inteira');
+  assert.deepEqual(consultas[0], { where: { eventId: 'evt-1' }, select: { state: true } },
+    'ler fora da transação, ou sem o eventId, reabriria a janela que isto estreita');
+});
+
+test('revalidar permite evento sem linha e evento ATIVO', async () => {
+  for (const state of [undefined, 'ATIVO']) {
+    const { tx } = leitorFalso(state);
+    await revalidarModeracao(tx, 'evt-1', 'acesso_operacional');
+  }
+});
+
+test('revalidar BARRA o que o estado barra, e nomeia operação e estado', async () => {
+  for (const [state, operacao] of [
+    ['SUSPENSO', 'acesso_operacional'],
+    ['SUSPENSO', 'nova_inscricao'],
+    ['SUSPENSO', 'novo_pagamento'],
+    ['REMOVIDO', 'listagem_publica'],
+  ]) {
+    const { tx } = leitorFalso(state);
+    await assert.rejects(() => revalidarModeracao(tx, 'evt-1', operacao), (erro) => {
+      assert.equal(erro.name, 'ModeracaoBloqueouError');
+      assert.equal(erro.operacao, operacao);
+      assert.equal(erro.estado, state);
+      return true;
+    }, `${state} deixou passar ${operacao}`);
+  }
+});
+
+test('revalidar falha FECHADA: estado e operação desconhecidos barram', async () => {
+  for (const state of ['', 'ativo', 'DELETADO', 42]) {
+    const { tx } = leitorFalso(state);
+    await assert.rejects(() => revalidarModeracao(tx, 'evt-1', 'acesso_operacional'),
+      { name: 'ModeracaoBloqueouError' }, `estado ${String(state)} não barrou`);
+  }
+  const { tx } = leitorFalso('ATIVO');
+  await assert.rejects(() => revalidarModeracao(tx, 'evt-1', 'operacao_inventada'),
+    { name: 'ModeracaoBloqueouError' }, 'operação desconhecida não barrou');
+});
+
+test('revalidar NÃO engole falha de leitura: erro de banco sobe e desfaz a transação', async () => {
+  const { tx } = leitorFalso('ATIVO', { falhar: true });
+  await assert.rejects(() => revalidarModeracao(tx, 'evt-1', 'acesso_operacional'), /falha injetada/u,
+    'engolir a falha de leitura permitiria gravar sem saber se o evento está barrado');
+});
+
+test('toda operação barrada passa pela revalidação sem exceção de forma', async () => {
+  // Varredura: nenhuma operação barrada pode ter tratamento especial que a
+  // deixe passar dentro da transação.
+  for (const estado of ESTADOS_CONHECIDOS) {
+    for (const operacao of OPERACOES) {
+      const { tx } = leitorFalso(estado);
+      const barrada = barradasPor(estado).includes(operacao);
+      if (barrada) {
+        await assert.rejects(() => revalidarModeracao(tx, 'evt-1', operacao),
+          { name: 'ModeracaoBloqueouError' }, `${estado}/${operacao} passou e deveria barrar`);
+      } else {
+        await revalidarModeracao(tx, 'evt-1', operacao);
+      }
+    }
   }
 });

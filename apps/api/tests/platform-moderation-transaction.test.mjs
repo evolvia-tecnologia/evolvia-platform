@@ -220,10 +220,6 @@ test('toda transição permitida pela política gera plano gravável', () => {
 
 // --- a propriedade que impede publicar o que nunca foi publicado ------------
 
-// "ida e volta devolve o status EXATO" saiu daqui: descrevia o desfazer de uma
-// escrita que não acontece mais. O que sobra, e é mais forte, está no caso
-// exaustivo acima — o status do evento nunca entra no plano.
-
 // --- a escrita de estado não carrega coluna de status -----------------------
 
 // Era "preservar a fotografia OMITE a coluna no update". A fotografia saiu do

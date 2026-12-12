@@ -4,9 +4,12 @@
 //
 // POR QUE ESTE ARQUIVO EXISTE
 // --------------------------
-// A moderação escreve em três lugares: `PlatformEventModeration`, `Event.status`
-// e a trilha. Não toca em inscrição, pedido, checkout, reembolso nem recibo —
-// e é exatamente por isso que a prova é necessária. "Não toca" é uma afirmação
+// A moderação escreve em dois lugares: `PlatformEventModeration` e a trilha.
+// Desde 12/12/2026 ela NÃO escreve `Event.status`, e esse é meio contrato
+// financeiro em si: era a escrita no status que fazia
+// `registration-refund.service.ts` recusar o reembolso de quem já tinha pagado.
+// Não toca em inscrição, pedido, checkout, reembolso nem recibo — e é
+// exatamente por isso que a prova é necessária. "Não toca" é uma afirmação
 // sobre ausência, e ausência não se demonstra lendo o código: demonstra-se
 // fotografando o estado financeiro, moderando, e conferindo que a fotografia
 // não mudou em um único campo.
@@ -23,7 +26,8 @@
 //   - reembolso APROVADO com recibo: a decisão e o valor sobrevivem à moderação,
 //     porque suspender o evento não desfaz uma aprovação que já aconteceu;
 //   - estado terminal: evento FINISHED moderado preserva o status terminal E o
-//     dinheiro, e a supressão do status é AFIRMADA no plano;
+//     dinheiro, e a ausência de escrita de status é AFIRMADA no plano por
+//     ausência de campo, não por valor nulo;
 //   - isolamento: moderar a organização A não encosta no dinheiro da B.
 //
 // Os nomes dos modelos vieram do handoff do @Work em #691, e foram CONFERIDOS

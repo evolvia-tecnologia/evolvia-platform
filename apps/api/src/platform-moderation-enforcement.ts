@@ -79,6 +79,65 @@ export function estadosQuePermitem(operacao: Operacao | string): EstadoDeModerac
 }
 
 /**
+ * O mínimo que a revalidação precisa do cliente transacional.
+ *
+ * `tx`, e nunca um cliente global: ler fora da transação reabriria exatamente a
+ * janela que esta função existe para estreitar.
+ */
+export interface LeitorTransacionalDeModeracao {
+  platformEventModeration: {
+    findUnique(args: unknown): Promise<{ state?: unknown } | null>;
+  };
+}
+
+/** A moderação barrou a operação DENTRO da transação. */
+export class ModeracaoBloqueouError extends Error {
+  readonly operacao: string;
+  readonly estado: string;
+
+  constructor(operacao: string, estado: string) {
+    super(`Moderação barrou ${operacao}: evento em ${estado}`);
+    this.name = 'ModeracaoBloqueouError';
+    this.operacao = operacao;
+    this.estado = estado;
+  }
+}
+
+/**
+ * Revalida a moderação DENTRO da transação operacional.
+ *
+ * O problema que ela resolve, apontado na revisão da #691: os comandos leem a
+ * moderação no início do pedido, decidem, e escrevem depois. Entre a leitura e
+ * a escrita cabe uma suspensão confirmada — e o comando já aprovado grava de
+ * todo modo. A janela não foi aberta pela moderação: o `status` do evento
+ * sempre foi lido do mesmo jeito. Mas ela é real.
+ *
+ * O que esta função faz, e o que NÃO faz, dito sem eufemismo: ela **estreita**
+ * a janela da duração do pedido para a duração da transação, relendo o estado
+ * com o próprio `tx`. Ela **não fecha** a janela. Fechar exige lock por evento
+ * compartilhado com o escritor da moderação, adquirido antes da leitura —
+ * decisão de arquitetura do caminho mais quente do produto, o check-in na
+ * porta do evento, onde serializar por `eventId` troca concorrência por fila.
+ *
+ * Falha FECHADA por construção: quem decide é `podeOperar`, que nega estado
+ * desconhecido e operação desconhecida.
+ */
+export async function revalidarModeracao(
+  tx: LeitorTransacionalDeModeracao,
+  eventId: string,
+  operacao: Operacao | string,
+): Promise<void> {
+  const linha = await tx.platformEventModeration.findUnique({
+    where: { eventId },
+    select: { state: true },
+  });
+  const decisao = podeOperar(linha, operacao);
+  if (!decisao.permitido) {
+    throw new ModeracaoBloqueouError(String(operacao), decisao.estado);
+  }
+}
+
+/**
  * Pontos de consumo, nomeados para que a fiação seja mecânica e conferível.
  *
  * Esta lista é documentação executável, e desde 12/12/2026 ela carrega peso de
