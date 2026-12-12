@@ -67,6 +67,10 @@ export default function HelpIndexPage() {
             <Link href="/ajuda/planejar-comunicacao">Planejar comunicação</Link>
             <p>Defina momentos e canais conceituais antes de qualquer envio.</p>
           </li>
+          <li>
+            <Link href="/ajuda/planejar-privacidade">Planejar privacidade</Link>
+            <p>Organize finalidade, dados e retenção conceituais antes da configuração.</p>
+          </li>
         </ul>
         <div className={styles.actions}>
           <Link href="/eventos">Ver eventos publicados</Link>
