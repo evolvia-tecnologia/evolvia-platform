@@ -17,7 +17,7 @@ export default function HelpIndexPage() {
       <article className={styles.article}>
         <p className={styles.eyebrow}>AJUDA DA EVOLVIA</p>
         <h1>Como usar a plataforma</h1>
-        <p className={styles.lead}>Explicações curtas sobre o que o participante e o organizador encontram hoje. O planejador de inscrição paga e o de trabalhos científicos continuam disponíveis.</p>
+        <p className={styles.lead}>Explicações curtas sobre o que o participante e o organizador encontram hoje. Os planejadores locais de inscrição, trabalhos, e-posters, palestrantes, expositores, certificados e atendimento continuam disponíveis.</p>
         <ul>
           {PUBLIC_HELP_ARTICLES.map((article) => <li key={article.slug}>
             <Link href={`/ajuda/${article.slug}`}>{article.title}</Link>
@@ -37,6 +37,22 @@ export default function HelpIndexPage() {
             <Link href="/ajuda/planejar-controle-acesso">Planejar controle de acesso</Link>
             <Link href="/ajuda/planejar-credenciamento">Planejar credenciamento</Link>
             <p>Organize a sessão de e-posters antes de abrir o envio.</p>
+          </li>
+          <li>
+            <Link href="/ajuda/planejar-palestrantes">Planejar palestrantes</Link>
+            <p>Organize convites e papéis de palestrantes antes de configurar o evento.</p>
+          </li>
+          <li>
+            <Link href="/ajuda/planejar-expositores">Planejar expositores</Link>
+            <p>Compare presença de feira e preparações antes de vender espaço.</p>
+          </li>
+          <li>
+            <Link href="/ajuda/planejar-certificados">Planejar certificados</Link>
+            <p>Defina critérios e momentos de emissão antes da configuração.</p>
+          </li>
+          <li>
+            <Link href="/ajuda/planejar-atendimento">Planejar atendimento</Link>
+            <p>Prepare canais e escalonamento conceituais antes do evento.</p>
           </li>
         </ul>
         <div className={styles.actions}>
