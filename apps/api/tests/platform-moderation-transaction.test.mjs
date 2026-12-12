@@ -222,7 +222,9 @@ test('toda transição permitida pela política gera plano gravável', () => {
 
 // "ida e volta devolve o status EXATO" saiu daqui: descrevia o desfazer de uma
 // escrita que não acontece mais. O que sobra, e é mais forte, está no caso
-// exaustivo acima — o status do evento nunca entra no plano.// --- preservar x apagar a fotografia ---------------------------------------
+// exaustivo acima — o status do evento nunca entra no plano.
+
+// --- a escrita de estado não carrega coluna de status -----------------------
 
 // Era "preservar a fotografia OMITE a coluna no update". A fotografia saiu do
 // esquema, então não há o que omitir nem o que preservar. O que precisa seguir
@@ -433,7 +435,6 @@ test('plano desatualizado é recusado e a trilha não registra o que não houve'
   assert.deepEqual(chamadas.map((c) => c.nome), ['moderacao'],
     'houve escrita depois da recusa: o estado do evento ou a trilha registraria um fato que não ocorreu');
 });
-
 
 test('a recusa por desatualização nomeia o evento e o estado esperado', async () => {
   const veredito = decidirModeracao(pedido({ estadoAtual: 'SUSPENSO', acao: 'liberar', statusDoEvento: 'PUBLISHED' }));

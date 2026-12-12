@@ -263,7 +263,6 @@ async function moderar(evento, organizacao, entrada, extraDaGravacao = {}) {
   const veredito = decidirModeracao(pedidoDeModeracao({
     estadoAtual: linha?.state ?? 'ATIVO',
     statusDoEvento: atual.status,
-    statusOriginal: linha?.originalEventStatus ?? null,
     estadoAnterior: linha?.previousState ?? null,
     ...entrada,
   }));
@@ -298,7 +297,8 @@ test('suspender e liberar não alteram um centavo, e o status volta exato', { ti
   assert.equal(antes.somaPaga, PRECO_INDIVIDUAL + PRECO_AGRUPADO_UM + PRECO_AGRUPADO_DOIS);
 
   await moderar(cena.evento, cena.organizacao, { acao: 'suspender' });
-  assert.equal(await statusDoEvento(cena.evento.id), 'SUSPENDED');
+  assert.equal(await statusDoEvento(cena.evento.id), 'PUBLISHED',
+    'a moderação reescreveu o ciclo de vida do evento: desde 12/12/2026 ele é só do organizador');
 
   const durante = await fotografiaFinanceira(cena.evento.id);
   assert.equal(durante.texto, antes.texto,
@@ -308,7 +308,7 @@ test('suspender e liberar não alteram um centavo, e o status volta exato', { ti
 
   await moderar(cena.evento, cena.organizacao, { acao: 'liberar' });
   assert.equal(await statusDoEvento(cena.evento.id), 'PUBLISHED',
-    'a liberação não devolveu o status exato de partida');
+    'a liberação mexeu no status do evento, que a moderação não toca em nenhum sentido');
 
   const depois = await fotografiaFinanceira(cena.evento.id);
   assert.equal(depois.texto, antes.texto, 'a liberação alterou dado financeiro');
@@ -343,7 +343,6 @@ test('suspender e liberar não alteram um centavo, e o status volta exato', { ti
     'a moderação não registrou as duas ações: a preservação acima pode ser de um no-op');
   const estado = await db.platformEventModeration.findUniqueOrThrow({ where: { eventId: cena.evento.id } });
   assert.equal(estado.state, 'ATIVO');
-  assert.equal(estado.originalEventStatus, null);
 });
 
 test('evento FINISHED moderado preserva o status terminal E o dinheiro', { timeout: 120000 }, async () => {
@@ -362,26 +361,21 @@ test('evento FINISHED moderado preserva o status terminal E o dinheiro', { timeo
 
   const plano = await moderar(cena.evento, cena.organizacao, { acao: 'suspender' });
 
-  // A SUPRESSÃO TEM DE SER AFIRMADA, e não inferida de um `null`.
-  //
-  // `platform-moderation-transaction.ts` declara que
-  // `statusPreservadoPorSerTerminal` existe "para que a supressão seja afirmada
-  // e auditável em vez de inferida de um null". Afirmar apenas que o status não
-  // mudou deixaria passar um plano que suprimisse SEM registrar — e quem
-  // precisasse reconstituir o caso depois não teria o campo que explica por que
-  // o status ficou como estava.
-  assert.equal(plano.statusPreservadoPorSerTerminal, true,
-    'a supressão do status terminal não foi registrada no plano: ela ficou silenciosa');
-  // E o plano não pode nem PEDIR a escrita: sem isto, um plano que pedisse e
-  // falhasse em aplicar produziria o mesmo estado final observável.
-  assert.equal(plano.statusDoEventoNovo, null,
-    'o plano pediu escrita em Event.status num evento terminal');
+  // O plano não pode nem PEDIR a escrita. Antes isto era exceção nomeada para
+  // status terminal (`statusPreservadoPorSerTerminal`); com a decisão de
+  // 12/12/2026 passou a ser propriedade geral, afirmada por AUSÊNCIA DE CAMPO —
+  // um campo que voltasse valendo `null` passaria por asserção de valor e
+  // reabriria o caminho fechado.
+  assert.equal('statusDoEventoNovo' in plano, false, 'o plano voltou a carregar status de evento');
+  assert.equal('statusPreservadoPorSerTerminal' in plano, false,
+    'a exceção terminal voltou como caso especial: a regra geral é mais segura que o ramo condicional');
+  assert.equal(plano.trilha.eventStatusObserved, 'FINISHED',
+    'a trilha precisa registrar que o evento já estava realizado quando foi moderado');
 
   assert.equal(await statusDoEvento(cena.evento.id), 'FINISHED',
     'a moderação reescreveu um status terminal: o evento deixou de constar como realizado');
   const estado = await db.platformEventModeration.findUniqueOrThrow({ where: { eventId: cena.evento.id } });
   assert.equal(estado.state, 'SUSPENSO', 'o efeito da moderação não foi registrado');
-  assert.equal(estado.originalEventStatus, 'FINISHED', 'a fotografia do status terminal não foi guardada');
 
   const depois = await fotografiaFinanceira(cena.evento.id);
   assert.equal(depois.texto, antes.texto, 'moderar um evento terminal alterou dado financeiro');
@@ -405,7 +399,8 @@ test('moderar a organização A não encosta no dinheiro da organização B', { 
 
   await moderar(a.evento, a.organizacao, { acao: 'suspender' });
 
-  assert.equal(await statusDoEvento(a.evento.id), 'SUSPENDED');
+  assert.equal(await statusDoEvento(a.evento.id), 'PUBLISHED',
+    'moderar A reescreveu o ciclo de vida de A, que a moderação não deve tocar');
   assert.equal(await statusDoEvento(b.evento.id), 'PUBLISHED',
     'moderar A mudou o status do evento de B');
   const depoisB = await fotografiaFinanceira(b.evento.id);

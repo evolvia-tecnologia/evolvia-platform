@@ -2,16 +2,17 @@
 //
 // A moderação recusa INSCRIÇÃO NOVA, e a recusa vem da linha de moderação.
 //
-// O cenário precisa de cuidado, e eu errei o primeiro plano deste arquivo antes
-// de perceber: suspender um evento `PUBLISHED` pela transação também grava
-// `Event.status = SUSPENDED`, e aí a conferência de status que JÁ existia em
-// `reserve` recusa com a MESMA frase. O teste ficaria verde sem provar nada:
-// quem barrou teria sido o status.
+// O cenário precisava de cuidado quando a transação ainda gravava
+// `Event.status = SUSPENDED`: a conferência de status que JÁ existia em
+// `reserve` recusava com a MESMA frase, e o teste ficaria verde sem provar
+// nada — quem barrou teria sido o status.
 //
-// Por isso o cenário é montado na combinação que separa as duas coisas: evento
-// **PUBLISHED** com linha de moderação bloqueando, escrita direta na tabela. O
-// que está em prova aqui é o CONSUMIDOR; o escritor tem as suas próprias
-// portas, em `platform-moderation.postgres.test.mjs` e
+// Com a decisão de 12/12/2026 a moderação não escreve `Event.status`, então a
+// ambiguidade desapareceu na origem: só a linha de moderação pode barrar. O
+// cenário continua o mesmo — evento **PUBLISHED** com linha de moderação
+// bloqueando, escrita direta na tabela — porque o que está em prova aqui é o
+// CONSUMIDOR, e o escritor tem as suas próprias portas em
+// `platform-moderation.postgres.test.mjs` e
 // `platform-moderation-terminal.postgres.test.mjs`.
 //
 // A combinação não é artificial — é a razão de o enforcement não poder depender
@@ -82,16 +83,15 @@ async function eventoPublicado(rotulo) {
 /**
  * Linha de moderação escrita direto, sem passar pela transação.
  *
- * `originalEventStatus` é obrigatório fora de `ATIVO` pela CHECK da migration,
- * e nulo em `ATIVO` pela outra — então os dois casos aqui respeitam as mesmas
- * invariantes que o escritor respeita.
+ * Sem coluna de status: a moderação deixou de guardar fotografia de
+ * `Event.status` com a decisão de 12/12/2026, e as duas `CHECK` que amarravam
+ * a fotografia ao estado saíram com ela.
  */
 const moderar = (contexto, state) => prisma.platformEventModeration.create({
   data: {
     eventId: contexto.evento.id,
     organizationId: contexto.org.id,
     state,
-    originalEventStatus: state === 'ATIVO' ? null : 'PUBLISHED',
     lastReason: 'Denuncia em apuracao pela plataforma, registro de CI.',
     lastCaseRef: `CASO-CI-${randomUUID().slice(0, 8)}`,
   },
@@ -191,10 +191,10 @@ test('liberar devolve o acesso: o bloqueio está preso ao estado, não é perman
   const bloqueado = await tentarInscrever(c);
   assert.match(String(bloqueado.message), INDISPONIVEL, 'o bloqueio não chegou a valer');
 
-  // Liberação: volta a ATIVO e apaga a fotografia, como a CHECK exige.
+  // Liberação: volta a ATIVO. Não há fotografia a apagar.
   await prisma.platformEventModeration.update({
     where: { eventId: c.evento.id },
-    data: { state: 'ATIVO', originalEventStatus: null },
+    data: { state: 'ATIVO' },
   });
 
   const liberado = await tentarInscrever(c);

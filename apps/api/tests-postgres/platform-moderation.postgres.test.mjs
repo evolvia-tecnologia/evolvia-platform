@@ -61,7 +61,6 @@ async function moderar(evento, organizacao, entradaDoPedido, extraDaGravacao = {
   const veredito = decidirModeracao(pedido({
     estadoAtual: linha?.state ?? 'ATIVO',
     statusDoEvento: atual.status,
-    statusOriginal: linha?.originalEventStatus ?? null,
     estadoAnterior: linha?.previousState ?? null,
     ...entradaDoPedido,
   }));
@@ -77,30 +76,28 @@ async function moderar(evento, organizacao, entradaDoPedido, extraDaGravacao = {
   return plano;
 }
 
-test('PostgreSQL recusa estado sem fotografia e fotografia residual em ATIVO', async () => {
+// Era "PostgreSQL recusa estado sem fotografia e fotografia residual em
+// ATIVO", espelhando as duas CHECK da migration. As duas saíram do banco com a
+// coluna `originalEventStatus`, pela decisão de 12/12/2026: a moderação não
+// escreve `Event.status`, então não há status a guardar nem a devolver, e a
+// invariante que elas protegiam deixou de existir em vez de ficar mais frouxa.
+//
+// O que o banco precisa provar agora é o inverso: estado fora de ATIVO é
+// válido SEM nenhuma fotografia, e a coluna não existe mais.
+test('PostgreSQL aceita estado fora de ATIVO sem nenhuma fotografia', async () => {
   const { organizacao, evento } = await cenario();
   const comum = { eventId: evento.id, organizationId: organizacao.id };
-  await assert.rejects(
-    db.platformEventModeration.create({ data: { ...comum, state: 'SUSPENSO', originalEventStatus: null } }),
-    /fotografia_obrigatoria|violates check constraint/u,
-    'o banco aceitou estado fora de ATIVO sem para onde voltar',
-  );
-  await assert.rejects(
-    db.platformEventModeration.create({ data: { ...comum, state: 'ATIVO', originalEventStatus: 'PUBLISHED' } }),
-    /ativo_sem_fotografia|violates check constraint/u,
-    'o banco aceitou fotografia residual num estado limpo',
-  );
-  const valida = await db.platformEventModeration.create({
-    data: { ...comum, state: 'SUSPENSO', originalEventStatus: 'PUBLISHED' },
-  });
-  assert.equal(valida.state, 'SUSPENSO');
+  const suspenso = await db.platformEventModeration.create({ data: { ...comum, state: 'SUSPENSO' } });
+  assert.equal(suspenso.state, 'SUSPENSO');
+  assert.equal('originalEventStatus' in suspenso, false,
+    'a coluna de fotografia voltou ao esquema: a moderação não guarda status de evento');
 });
 
 test('PostgreSQL exige segunda aprovação de pessoa diferente para remover', async () => {
   const { organizacao, evento } = await cenario();
   const base = {
     eventId: evento.id, organizationId: organizacao.id, fromState: 'SUSPENSO', toState: 'REMOVIDO',
-    eventStatusBefore: 'SUSPENDED', eventStatusAfter: 'SUSPENDED', classification: 'FRAUDE_SUSPEITA',
+    eventStatusObserved: 'PUBLISHED', classification: 'FRAUDE_SUSPEITA',
     reason: 'x', caseRef: 'CASO-PG-002', actorUserId: 'master-1', correlationId: randomUUID(),
   };
   for (const aprovador of ['', 'master-1']) {
@@ -125,7 +122,7 @@ test('a trilha é append-only de verdade: UPDATE e DELETE não passam', async ()
   const registro = await db.platformEventModerationEvent.create({
     data: {
       eventId: evento.id, organizationId: organizacao.id, action: 'SUSPENDER',
-      fromState: 'ATIVO', toState: 'SUSPENSO', eventStatusBefore: 'PUBLISHED', eventStatusAfter: 'SUSPENDED',
+      fromState: 'ATIVO', toState: 'SUSPENSO', eventStatusObserved: 'PUBLISHED',
       classification: 'CONDUTA', reason: 'original', caseRef: 'CASO-PG-003',
       actorUserId: 'master-1', correlationId: randomUUID(),
     },
@@ -142,46 +139,51 @@ test('a trilha é append-only de verdade: UPDATE e DELETE não passam', async ()
   assert.equal(depois.reason, 'original', 'a razão foi alterada apesar das recusas');
 });
 
-test('o ciclo completo devolve o status EXATO e preserva a fotografia no upsert', async () => {
-  // DRAFT de propósito: é o status em que o defeito clássico aparece. Se a
-  // liberação devolvesse um padrão, este evento voltaria publicado.
+test('o ciclo completo NUNCA altera o status do evento, do primeiro ao último passo', async () => {
+  // DRAFT de propósito: é o status em que o defeito clássico aparecia. No
+  // desenho anterior, a suspensão trocava DRAFT por SUSPENDED e a liberação
+  // devolvia pela fotografia — e se a devolução errasse, o rascunho voltava
+  // publicado. Agora a garantia não depende de devolução: o status não é
+  // tocado em nenhum dos quatro passos, e este caso confere isso no banco
+  // depois de CADA um deles.
   const { organizacao, evento } = await cenario('DRAFT');
+  const statusNoBanco = async () =>
+    (await db.event.findUniqueOrThrow({ where: { id: evento.id }, select: { status: true } })).status;
+  assert.equal(await statusNoBanco(), 'DRAFT');
 
   await moderar(evento, organizacao, { acao: 'suspender' });
   const suspenso = await db.platformEventModeration.findUniqueOrThrow({ where: { eventId: evento.id } });
   assert.equal(suspenso.state, 'SUSPENSO');
-  assert.equal(suspenso.originalEventStatus, 'DRAFT');
-  assert.equal((await db.event.findUniqueOrThrow({ where: { id: evento.id } })).status, 'SUSPENDED');
+  assert.equal(await statusNoBanco(), 'DRAFT', 'a suspensão reescreveu o status do evento');
 
-  // A passagem que só o banco prova: o payload de update OMITE a fotografia,
-  // e o ramo create do upsert precisa carregá-la para o INSERT não violar a
-  // CHECK antes de o conflito ser arbitrado.
-  const planoRemocao = await moderar(evento, organizacao,
+  await moderar(evento, organizacao,
     { acao: 'remover', segundaAprovacaoPor: 'master-2' }, { segundaAprovacaoPor: 'master-2' });
-  assert.equal(Object.prototype.hasOwnProperty.call(planoRemocao.moderacao, 'originalEventStatus'), false,
-    'o plano deixou de preservar por omissão: esta prova perdeu o sentido');
   const removido = await db.platformEventModeration.findUniqueOrThrow({ where: { eventId: evento.id } });
   assert.equal(removido.state, 'REMOVIDO');
   assert.equal(removido.previousState, 'SUSPENSO');
-  assert.equal(removido.originalEventStatus, 'DRAFT', 'a remoção apagou a fotografia e a volta ficou impossível');
+  assert.equal(await statusNoBanco(), 'DRAFT', 'a remoção reescreveu o status do evento');
 
   await moderar(evento, organizacao, { acao: 'restaurar' });
   const restaurado = await db.platformEventModeration.findUniqueOrThrow({ where: { eventId: evento.id } });
   assert.equal(restaurado.state, 'SUSPENSO');
   assert.equal(restaurado.previousState, null, 'sair de REMOVIDO sem limpar previousState contamina a próxima remoção');
-  assert.equal(restaurado.originalEventStatus, 'DRAFT');
+  assert.equal(await statusNoBanco(), 'DRAFT', 'a restauração reescreveu o status do evento');
 
   await moderar(evento, organizacao, { acao: 'liberar' });
   const liberado = await db.platformEventModeration.findUniqueOrThrow({ where: { eventId: evento.id } });
   assert.equal(liberado.state, 'ATIVO');
-  assert.equal(liberado.originalEventStatus, null, 'sobrou fotografia num estado limpo');
-  assert.equal((await db.event.findUniqueOrThrow({ where: { id: evento.id } })).status, 'DRAFT',
-    'o evento não voltou ao status exato de partida');
+  assert.equal(await statusNoBanco(), 'DRAFT',
+    'a liberação publicou um rascunho: era exatamente o defeito que a decisão de 12/12 eliminou');
 
   const trilha = await db.platformEventModerationEvent.findMany({
-    where: { eventId: evento.id }, orderBy: { occurredAt: 'asc' }, select: { action: true },
+    where: { eventId: evento.id }, orderBy: { occurredAt: 'asc' },
+    select: { action: true, eventStatusObserved: true },
   });
   assert.deepEqual(trilha.map((linha) => linha.action), ['SUSPENDER', 'REMOVER', 'RESTAURAR', 'LIBERAR']);
+  for (const linha of trilha) {
+    assert.equal(linha.eventStatusObserved, 'DRAFT',
+      'a trilha registrou outro status: ela afirma o que foi observado, e o observado era DRAFT');
+  }
 });
 
 test('a trilha resiste a TRUNCATE: as recusas de UPDATE e DELETE não bastam', async () => {
@@ -194,7 +196,7 @@ test('a trilha resiste a TRUNCATE: as recusas de UPDATE e DELETE não bastam', a
   await db.platformEventModerationEvent.create({
     data: {
       eventId: evento.id, organizationId: organizacao.id, action: 'SUSPENDER',
-      fromState: 'ATIVO', toState: 'SUSPENSO', eventStatusBefore: 'PUBLISHED', eventStatusAfter: 'SUSPENDED',
+      fromState: 'ATIVO', toState: 'SUSPENSO', eventStatusObserved: 'PUBLISHED',
       classification: 'CONDUTA', reason: 'sobrevive ao truncate', caseRef: 'CASO-PG-004',
       actorUserId: 'master-1', correlationId: randomUUID(),
     },

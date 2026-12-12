@@ -9,13 +9,21 @@
 // encerrado. Quem responde se a coluna ficou intacta é o banco, lido entre as
 // ações.
 //
+// A decisão arquitetural de 12/12/2026 (fundador) generalizou a exceção: a
+// moderação NÃO escreve `Event.status` em caso nenhum. O que este arquivo mede
+// deixou de ser "a exceção terminal funciona" e passou a ser "a coluna fica
+// intacta e a restrição existe de todo modo" — contra o banco, não contra um
+// cliente falso.
+//
+// O CONTROLE POSITIVO mudou de forma junto, e por um motivo que o autor
+// anterior deixou escrito aqui: sem controle, a suíte passaria se alguém
+// simplesmente desligasse a moderação, e "suspender não faz nada" é pior que o
+// defeito corrigido. O controle agora é o certo para este desenho — depois de
+// suspender, `podeOperar` RECUSA inscrição, pagamento, divulgação e balcão,
+// lendo a linha do banco, com `Event.status` intacto.
+//
 // Cada momento é um `findUnique` NOVO. Reaproveitar o objeto da leitura anterior
 // provaria a minha variável, não a coluna.
-//
-// Isto exercita também as duas `CHECK` da migration com fotografia terminal,
-// que é estado novo para elas. O módulo puro já confere a invariante sobre a
-// linha resultante; conferir contra a própria constraint é o que distingue "a
-// minha regra concorda comigo" de "o banco aceita".
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
 import { randomUUID } from 'node:crypto';
@@ -26,6 +34,7 @@ import { PrismaClient } from '@prisma/client';
 // e derruba o arquivo inteiro antes do primeiro caso. Era o desvio deste
 // arquivo: os demais de `tests-postgres` sempre importaram de `dist`.
 import { decidirModeracao } from '../dist/platform-moderation-policy.js';
+import { podeOperar } from '../dist/platform-moderation-enforcement.js';
 import { aplicarPlano, planejarGravacao } from '../dist/platform-moderation-transaction.js';
 
 const prisma = new PrismaClient();
@@ -71,12 +80,12 @@ async function statusNoBanco(eventId) {
 
 const moderacaoNoBanco = (eventId) => prisma.platformEventModeration.findUnique({
   where: { eventId },
-  select: { state: true, previousState: true, originalEventStatus: true },
+  select: { state: true, previousState: true },
 });
 
 const trilhaNoBanco = (eventId) => prisma.platformEventModerationEvent.findMany({
   where: { eventId },
-  select: { action: true, eventStatusBefore: true, eventStatusAfter: true, originalEventStatus: true },
+  select: { action: true, eventStatusObserved: true },
   orderBy: { occurredAt: 'asc' },
 });
 
@@ -95,7 +104,6 @@ async function moderar(contexto, acao, extra = {}) {
     acao,
     estadoAtual: linha?.state ?? 'ATIVO',
     estadoAnterior: linha?.previousState ?? null,
-    statusOriginal: linha?.originalEventStatus ?? null,
     statusDoEvento: statusAtual,
     ehMaster: true,
     atorUserId: ATOR,
@@ -133,8 +141,7 @@ for (const terminal of ['FINISHED', 'CANCELLED']) {
     // ANTES
     assert.equal(await statusNoBanco(c.evento.id), terminal, 'a fixture não nasceu no estado terminal');
 
-    const suspensao = await moderar(c, 'suspender');
-    assert.equal(suspensao.statusPreservadoPorSerTerminal, true);
+    await moderar(c, 'suspender');
 
     // DURANTE — esta é a leitura que o Work pediu, e a que o defeito reprovava.
     assert.equal(
@@ -146,8 +153,8 @@ for (const terminal of ['FINISHED', 'CANCELLED']) {
     const suspenso = await moderacaoNoBanco(c.evento.id);
     assert.equal(suspenso.state, 'SUSPENSO', 'a restrição administrativa não foi registrada');
     assert.equal(
-      String(suspenso.originalEventStatus), terminal,
-      'a CHECK exige fotografia fora de ATIVO, e ela tem de ser o próprio estado terminal',
+      podeOperar(suspenso, 'nova_inscricao').permitido, false,
+      'o evento está marcado como suspenso e a guarda não barra: a restrição existe só no papel',
     );
 
     await moderar(c, 'liberar');
@@ -159,16 +166,15 @@ for (const terminal of ['FINISHED', 'CANCELLED']) {
     );
     const liberado = await moderacaoNoBanco(c.evento.id);
     assert.equal(liberado.state, 'ATIVO');
-    assert.equal(liberado.originalEventStatus, null, 'fotografia residual em ATIVO viola a CHECK');
+    assert.equal(podeOperar(liberado, 'nova_inscricao').permitido, true, 'liberar não devolveu a operação');
 
     // A trilha conta a história sem mentir sobre o ciclo de vida.
     const trilha = await trilhaNoBanco(c.evento.id);
     assert.deepEqual(trilha.map((l) => String(l.action)), ['SUSPENDER', 'LIBERAR']);
     for (const linha of trilha) {
-      assert.equal(String(linha.eventStatusBefore), terminal);
       assert.equal(
-        String(linha.eventStatusAfter), terminal,
-        'a trilha afirmaria uma mudança de ciclo de vida que não houve',
+        String(linha.eventStatusObserved), terminal,
+        'a trilha precisa registrar que o evento já estava encerrado quando foi moderado',
       );
     }
   });
@@ -185,7 +191,10 @@ for (const terminal of ['FINISHED', 'CANCELLED']) {
     const removido = await moderacaoNoBanco(c.evento.id);
     assert.equal(removido.state, 'REMOVIDO');
     assert.equal(removido.previousState, 'SUSPENSO', 'a restauração precisa saber de onde voltar');
-    assert.equal(String(removido.originalEventStatus), terminal, 'remover sobrescreveu a fotografia preservada');
+    assert.equal(
+      podeOperar(removido, 'listagem_publica').permitido, false,
+      'evento removido tem de sair da listagem pública; só o estado de moderação pode fazer isso agora',
+    );
 
     await moderar(c, 'restaurar');
     assert.equal(
@@ -198,34 +207,56 @@ for (const terminal of ['FINISHED', 'CANCELLED']) {
   });
 }
 
-test('CONTROLE POSITIVO: evento PUBLISHED É suspenso e volta ao publicado', { timeout: 120000 }, async () => {
-  // Sem este caso, a suíte passaria caso eu tivesse desligado a escrita de
-  // `Event.status` inteira — e aí suspender um evento no ar não teria efeito
-  // nenhum sobre o ciclo de vida, que é um defeito pior que o corrigido.
+test('CONTROLE POSITIVO: a suspensão BARRA de verdade, com Event.status intacto', { timeout: 120000 }, async () => {
+  // Este caso existe pela razão que o autor anterior escreveu aqui: sem
+  // controle, a suíte passaria se alguém simplesmente desligasse a moderação, e
+  // "suspender não faz nada" é um defeito pior que o corrigido.
+  //
+  // A forma do controle mudou com a decisão de 12/12/2026, porque o que prova
+  // que a suspensão vale mudou de lugar: não é mais `Event.status`, é a guarda.
+  // Então o controle lê a linha DO BANCO e exige que ela barre.
   const c = await eventoCom('PUBLISHED');
   assert.equal(await statusNoBanco(c.evento.id), 'PUBLISHED');
 
-  const suspensao = await moderar(c, 'suspender');
-  assert.equal(suspensao.statusPreservadoPorSerTerminal, false, 'a regra terminal vazou para um evento no ar');
-  assert.equal(
-    await statusNoBanco(c.evento.id), 'SUSPENDED',
-    'suspender evento no ar precisa sair do ar: sem isso a moderação não barra nada',
-  );
-
-  await moderar(c, 'liberar');
+  await moderar(c, 'suspender');
   assert.equal(
     await statusNoBanco(c.evento.id), 'PUBLISHED',
-    'liberar devolveu status diferente do original: é a fotografia que impede publicar o que não foi publicado',
+    'a moderação reescreveu o ciclo de vida do evento, que agora é só do organizador',
   );
+
+  const suspenso = await moderacaoNoBanco(c.evento.id);
+  assert.equal(suspenso.state, 'SUSPENSO');
+  for (const operacao of ['nova_inscricao', 'novo_pagamento', 'divulgacao_publica', 'acesso_operacional']) {
+    assert.equal(
+      podeOperar(suspenso, operacao).permitido, false,
+      `evento suspenso e ${operacao} segue liberada: a suspensão não está barrando nada`,
+    );
+  }
+  // O que a suspensão PRESERVA, e é metade da razão da decisão: o evento
+  // continua listável e, por não ter mudado de status, as rotas que exigem
+  // PUBLISHED — área do participante, leitura de cobrança, reembolso —
+  // continuam alcançáveis.
+  assert.equal(podeOperar(suspenso, 'listagem_publica').permitido, true);
+  assert.equal(podeOperar(suspenso, 'leitura_administrativa').permitido, true);
+  assert.equal(podeOperar(suspenso, 'historico_e_auditoria').permitido, true);
+
+  await moderar(c, 'liberar');
+  assert.equal(await statusNoBanco(c.evento.id), 'PUBLISHED');
+  const liberado = await moderacaoNoBanco(c.evento.id);
+  for (const operacao of ['nova_inscricao', 'novo_pagamento', 'divulgacao_publica', 'acesso_operacional']) {
+    assert.equal(podeOperar(liberado, operacao).permitido, true, `liberar não devolveu ${operacao}`);
+  }
 });
 
-test('CONTROLE POSITIVO: rascunho suspenso volta a rascunho, e não publicado', { timeout: 120000 }, async () => {
-  // O risco número 1 do corpo da #691: se a liberação devolvesse um valor fixo,
-  // a plataforma publicaria, em nome do organizador, algo que ele não publicou.
+test('rascunho suspenso continua rascunho, do começo ao fim', { timeout: 120000 }, async () => {
+  // O risco número 1 do corpo da #691: a plataforma publicar, em nome do
+  // organizador, algo que ele não publicou. Antes isso dependia de a fotografia
+  // devolver o valor certo; agora depende de ninguém escrever o status — e é
+  // isto que este caso confere no banco, passo a passo.
   const c = await eventoCom('DRAFT');
 
   await moderar(c, 'suspender');
-  assert.equal(await statusNoBanco(c.evento.id), 'SUSPENDED');
+  assert.equal(await statusNoBanco(c.evento.id), 'DRAFT', 'a suspensão mexeu no status do rascunho');
 
   await moderar(c, 'liberar');
   assert.equal(
