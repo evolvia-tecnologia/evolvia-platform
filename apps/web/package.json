@@ -9,16 +9,16 @@
     "start": "next start -H 0.0.0.0 -p 3000"
   },
   "dependencies": {
-    "ckeditor5": "49.1.0",
-    "next": "15.5.28",
-    "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "ckeditor5": "49.2.1",
+    "next": "15.5.29",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@types/node": "22.20.1",
-    "@types/react": "19.2.18",
-    "@types/react-dom": "19.2.4",
-    "react-test-renderer": "19.2.8",
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "react-test-renderer": "19.3.1",
     "typescript": "5.9.3"
   },
   "engines": {
