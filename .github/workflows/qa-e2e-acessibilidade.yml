@@ -51,10 +51,8 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Listar testes sem executar navegador (NAO e homologacao)
         working-directory: tests/e2e
-        env:
-          EVOLVIA_E2E_BASE_URL: http://127.0.0.1:3000
         run: |
-          npx playwright test --list | tee /tmp/evolvia-e2e-lista.txt
+          npm run inventario | tee /tmp/evolvia-e2e-lista.txt
           grep -Eq 'Total: [1-9][0-9]* tests? in [1-9][0-9]* files?' /tmp/evolvia-e2e-lista.txt
       - name: Publicar lockfile para revisao e commit posterior
         uses: actions/upload-artifact@v4
@@ -119,7 +117,7 @@ jobs:
           EVOLVIA_E2E_EVENTO_ID: ${{ vars.EVOLVIA_E2E_EVENTO_ID }}
           EVOLVIA_E2E_EVENTO_SLUG: ${{ vars.EVOLVIA_E2E_EVENTO_SLUG }}
           EVOLVIA_E2E_EVENTO_SLUG_PAGO: ${{ vars.EVOLVIA_E2E_EVENTO_SLUG_PAGO }}
-        run: npx playwright test
+        run: npm test
       - name: Rejeitar suite vazia ou com skips
         working-directory: tests/e2e
         run: |
