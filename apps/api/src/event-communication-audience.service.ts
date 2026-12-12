@@ -6,6 +6,9 @@ import { readRegistrationEmail } from './registration-confirmation-mail.policy';
 import { PrismaService } from './prisma.service';
 import { COMMUNICATION_SCIENTIFIC_STATUSES, communicationAudienceInput, uniqueCommunicationContacts, hasCommunicationOptIn } from './event-communication-audience.policy';
 import { COMMUNICATION_CONSENT_PURPOSES, selectAuthorizedAuthorRecipients } from './event-communication-consent.policy';
+import { eventReportDay, reportingTimeZone } from './post-event-report-policy';
+
+const LIMITE_AVISO_OPERACIONAL = 40;
 
 /**
  * Finalidade unica do consentimento de autores. Vem da politica, e nao de um
@@ -136,12 +139,34 @@ export class EventCommunicationAudienceService {
     const filters: Prisma.EventRegistrationReservationWhereInput[] = [];
     if (input.payment !== 'ALL') filters.push(payment);
     if (input.categoryIds.length) filters.push({ categoryId: { in: input.categoryIds } });
+    const operational = Boolean(input.registrationProtocol || input.registrationPresence || input.registrationScientificResult);
+    const operationalFilters: Prisma.EventRegistrationReservationWhereInput[] = [];
+    if (input.registrationProtocol) operationalFilters.push({ protocol: input.registrationProtocol });
+    if (input.registrationScientificResult) {
+      operationalFilters.push({ authorSubmissions: { some: { ...scope, status: input.registrationScientificResult } } });
+    }
+    if (input.registrationPresence) {
+      if (!input.presenceDay) {
+        const event = await client.event.findFirst({
+          where: { id: scope.eventId, organizationId: scope.organizationId },
+          select: { timeZone: true },
+        });
+        if (!event) throw new NotFoundException('Evento não encontrado.');
+        input = { ...input, presenceDay: eventReportDay(new Date(), reportingTimeZone(event.timeZone)) };
+      }
+      const presence = { ...scope, day: new Date(input.presenceDay + 'T00:00:00.000Z'), reversedAt: null };
+      operationalFilters.push({ dayPresences: input.registrationPresence === 'PRESENT'
+        ? { some: presence } : { none: presence } });
+    }
     const predicates = input.filterMode === 'OR' && filters.length > 1 ? [{ OR: filters }] : filters;
     const rows = await client.eventRegistrationReservation.findMany({
-      where: { AND: [scope, { status: 'CONFIRMED' }, ...predicates, ...(lockedIds ? [{ id: { in: [...lockedIds] } }] : [])] },
+      where: { AND: [scope, { status: 'CONFIRMED' }, ...predicates, ...operationalFilters, ...(lockedIds ? [{ id: { in: [...lockedIds] } }] : [])] },
       select: { id: true, registrationData: true }, orderBy: { id: 'asc' }, take: 5001,
     });
     if (rows.length > 5000) throw new ConflictException('Esta prévia suporta até 5000 inscrições. Selecione categorias para reduzir o público. Nenhuma lista parcial foi gerada.');
+    if (operational && consentOnly && rows.length > LIMITE_AVISO_OPERACIONAL) {
+      throw new ConflictException('Restrinja o aviso operacional a 40 inscrições confirmadas.');
+    }
     const eligible = consentOnly ? rows.filter(row => hasCommunicationOptIn(row.registrationData)) : rows;
     const { contacts: listed, missingEmail, duplicates: initialDuplicates } = uniqueCommunicationContacts(eligible);
     // The outbox indexes canonical lowercase addresses; deduplicate on that
@@ -171,8 +196,11 @@ export class EventCommunicationAudienceService {
 
   async preview(userId: string, eventId: string, raw: unknown) {
     const { contacts, registrationIdsByEmail: _internalIds, ...summary } = await this.snapshot(userId, eventId, raw);
-    const page = summary.filters.page;
-    return { ...summary, total: contacts.length, page, pageSize: 50,
-      items: contacts.slice((page - 1) * 50, page * 50), sendingAvailable: false };
+    const { registrationProtocol, ...publicFilters } = summary.filters;
+    const page = publicFilters.page;
+    const redacted = Boolean(registrationProtocol || publicFilters.registrationPresence || publicFilters.registrationScientificResult);
+    return { ...summary, filters: publicFilters, total: contacts.length, page, pageSize: 50,
+      ...(redacted ? { redacted: true, items: [] } : { items: contacts.slice((page - 1) * 50, page * 50) }),
+      sendingAvailable: false };
   }
 }

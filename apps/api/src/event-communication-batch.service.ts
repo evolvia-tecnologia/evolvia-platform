@@ -145,7 +145,9 @@ export class EventCommunicationBatchService {
         const batch = await tx.eventCommunicationBatch.create({ data: {
           id: input.id, ...scope, draftId: input.draftId, draftRevision: draft.revision,
           payloadHash, subject: draft.subject, body: draft.body,
-          audienceFilters: input.filters as Prisma.InputJsonValue, recipientCount: encrypted.length,
+          audienceFilters: (input.filters.registrationPresence
+            ? { ...input.filters, presenceDay: snapshot.filters.presenceDay }
+            : input.filters) as Prisma.InputJsonValue, recipientCount: encrypted.length,
           requestedByUserId: userId,
         }, select: { id: true, draftId: true, draftRevision: true, recipientCount: true, status: true, createdAt: true } });
         await tx.eventCommunicationRecipient.createMany({ data: encrypted.map(recipient => ({

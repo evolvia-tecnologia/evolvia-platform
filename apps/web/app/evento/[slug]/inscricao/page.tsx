@@ -8,6 +8,7 @@ import { readPublishedAthletePrompts, readPublishedShirtSizes } from '../../../.
 import { fetchPublicEventProfile, fetchPublicJson } from '../../../../lib/public-api';
 import { parsePublicRegistrationOffer, publicPageTitle } from '../../../../lib/public-registration-cta';
 import { isRunningProfile } from '../../../../lib/sports-public-profile';
+import RegistrationLotWindow from '../../../../components/registration-lot-window';
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
@@ -56,6 +57,7 @@ export default async function PublicRegistrationPage({
     <a className="skip-link" href="#registration-main">Pular para o formulário de inscrição</a>
     <PublicSiteHeader current="evento" />
     <div id="registration-main" tabIndex={-1}>
+      {!initialProtocol && !offerLotId ? <RegistrationLotWindow slug={slug} /> : null}
       <PublicRegistrationForm
         slug={slug}
         initialProtocol={initialProtocol}
