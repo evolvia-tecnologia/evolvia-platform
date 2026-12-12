@@ -106,17 +106,17 @@ done
 # Falha o deploy de propósito: publicar sem saber o que foi publicado é o que
 # torna todo ensaio de aceite inatribuível.
 #
-# `|| true` nao e descuido: com `set -Eeuo pipefail`, um curl que falha derruba
-# a atribuicao e o script morre ANTES da mensagem abaixo. O operador receberia
-# um erro de curl em vez do diagnostico. Com o `|| true`, a falha vira valor
-# vazio e cai no `if`, que diz o que aconteceu.
-BUILD_SERVIDO="$(curl -fsS --max-time 10 http://127.0.0.1:4000/health 2>/dev/null \
+# Com pipefail, falha de transporte ou de parse invalida todo o resultado,
+# inclusive quando a resposta parcial ja continha um campo build valido.
+if ! BUILD_SERVIDO="$(curl -fsS --max-time 10 http://127.0.0.1:4000/health 2>/dev/null \
   | docker compose exec -T api node -e '
     const { readFileSync } = require("node:fs");
     const { build } = JSON.parse(readFileSync(0, "utf8"));
     if (typeof build !== "string" || !/^[0-9a-f]{40}$/u.test(build)) process.exit(1);
     process.stdout.write(build);
-  ' 2>/dev/null || true)"
+  ' 2>/dev/null)"; then
+  BUILD_SERVIDO=''
+fi
 if [[ "$BUILD_SERVIDO" != "$DEPLOY_SHA" ]]; then
   echo "[EVOLVIA] ERRO: a API responde o build '${BUILD_SERVIDO:-ausente}', e o deploy construiu ${DEPLOY_SHA}."
   echo "[EVOLVIA] Os serviços já foram iniciados. A configuração do Nginx não foi reaplicada. Confira o estado dos contêineres."
