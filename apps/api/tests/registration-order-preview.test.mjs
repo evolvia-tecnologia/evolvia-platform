@@ -190,6 +190,7 @@ test('prévia respeita limite compartilhado da categoria mesmo entre lotes difer
 
 
 test('getOptions oculta lotes com categoria esgotada e preserva fila habilitada', async () => {
+  const startsAt = new Date(Date.now() - 86_400_000);
   const endsAt = new Date(Date.now() + 86_400_000);
   const event = {
     id: 'event-qa', organizationId: 'org-qa', slug: 'congresso-qa',
@@ -202,23 +203,24 @@ test('getOptions oculta lotes com categoria esgotada e preserva fila habilitada'
         id: 'category_full', name: 'Esgotada', description: null, capacity: 2,
         proofRequirement: 'NONE',
         lots: [{ id: 'lot_full', name: 'Lote cheio', priceCents: 3000, quantity: 10,
-          endsAt, waitlistEnabled: true, waitlistClosesAt: null, waitlistOfferMinutes: 15 }],
+          startsAt, endsAt, waitlistEnabled: true, waitlistClosesAt: null, waitlistOfferMinutes: 15 }],
       },
       {
         id: 'category_closed', name: 'Esgotada sem fila', description: null, capacity: 2,
         proofRequirement: 'NONE',
         lots: [{ id: 'lot_closed', name: 'Lote indisponível', priceCents: 3500, quantity: 10,
-          endsAt, waitlistEnabled: false, waitlistClosesAt: null, waitlistOfferMinutes: null }],
+          startsAt, endsAt, waitlistEnabled: false, waitlistClosesAt: null, waitlistOfferMinutes: null }],
       },
       {
         id: 'category_open', name: 'Disponível', description: null, capacity: 3,
         proofRequirement: 'NONE',
         lots: [{ id: 'lot_open', name: 'Lote livre', priceCents: 4000, quantity: 3,
-          endsAt, waitlistEnabled: false, waitlistClosesAt: null, waitlistOfferMinutes: null }],
+          startsAt, endsAt, waitlistEnabled: false, waitlistClosesAt: null, waitlistOfferMinutes: null }],
       },
     ] },
   };
   const prisma = {
+    eventCapability: { findUnique: async () => null },
     event: { findUnique: async ({ where }) => {
       assert.equal(where.slug, 'congresso-qa');
       return event;
