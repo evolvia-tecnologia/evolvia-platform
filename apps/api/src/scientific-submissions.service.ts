@@ -204,10 +204,11 @@ export class ScientificSubmissionsService {
   async configure(userId: string, eventId: string, dto: ConfigureScientificSubmissionsInput) {
     const event = await this.requireMutableScientificEvent(userId, eventId);
     const scope = { eventId, organizationId: event.organizationId! };
-    const minAuthors = dto.minAuthors ?? 1;
-    const maxAuthors = dto.maxAuthors === undefined ? null : dto.maxAuthors;
-    const minKeywords = dto.minKeywords ?? 3;
-    const maxKeywords = dto.maxKeywords ?? 5;
+    const current = await this.prisma.scientificSubmissionConfig.findUnique({ where: { eventId_organizationId: scope } });
+    const minAuthors = dto.minAuthors ?? current?.minAuthors ?? 1;
+    const maxAuthors = dto.maxAuthors === undefined ? current?.maxAuthors ?? null : dto.maxAuthors;
+    const minKeywords = dto.minKeywords ?? current?.minKeywords ?? 3;
+    const maxKeywords = dto.maxKeywords ?? current?.maxKeywords ?? 5;
     if (minAuthors < 1) throw new BadRequestException('O mínimo de autores deve ser pelo menos 1.');
     if (maxAuthors !== null && maxAuthors < minAuthors) {
       throw new BadRequestException('O máximo de autores não pode ser menor que o mínimo.');
@@ -221,17 +222,14 @@ export class ScientificSubmissionsService {
     const presentationFormats = dto.presentationFormats === undefined
       ? undefined
       : this.normalizePresentationFormats(dto.presentationFormats);
-    const current = await this.prisma.scientificSubmissionConfig.findUnique({ where: { eventId_organizationId: scope } });
     const collectAuthorInstitution = dto.collectAuthorInstitution ?? current?.collectAuthorInstitution ?? true;
     const requireAuthorInstitution = collectAuthorInstitution ? dto.requireAuthorInstitution ?? current?.requireAuthorInstitution ?? true : false;
     if (dto.collectAdditionalAuthors === false || dto.minAuthors !== undefined || dto.maxAuthors !== undefined) {
       const collectAdditionalAuthors = dto.collectAdditionalAuthors ?? current?.collectAdditionalAuthors ?? true;
-      const nextMinAuthors = dto.minAuthors ?? current?.minAuthors ?? 1;
-      const nextMaxAuthors = dto.maxAuthors !== undefined ? dto.maxAuthors : current?.maxAuthors ?? null;
-      if (!collectAdditionalAuthors && nextMinAuthors > 1) {
+      if (!collectAdditionalAuthors && minAuthors > 1) {
         throw new BadRequestException('Para aceitar só quem envia a inscrição, o mínimo de autores é 1.');
       }
-      if (!collectAdditionalAuthors && nextMaxAuthors != null && nextMaxAuthors > 1) {
+      if (!collectAdditionalAuthors && maxAuthors != null && maxAuthors > 1) {
         throw new BadRequestException('Para aceitar só quem envia a inscrição, o máximo de autores é 1.');
       }
     }
