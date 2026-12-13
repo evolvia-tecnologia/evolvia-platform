@@ -180,7 +180,7 @@ test('componente cliente reutiliza LocalPlannerShell, ChoiceGroup e Summary', as
   assert.match(planner, /hint=\{element\.purpose\}/u);
   assert.match(planner, /name=\{`visual-identity-\$\{element\.id\}`\}/u);
   assert.match(planner, /toChoiceOptions\(READINESS_OPTIONS\)/u);
-  assert.match(choiceGroup, /type="radio"/u);
+  assert.match(choiceGroup, /type=\{isCheckbox \? "checkbox" : "radio"\}/u);
   assert.match(choiceGroup, /<fieldset\b/u);
   assert.match(planner, /<button[^>]*type="button"[^>]*onClick=\{restart\}/u);
   assert.match(planner, /Reiniciar planejamento/u);
@@ -464,7 +464,7 @@ test('controles do planejador preservam teclado, reinício e região viva compar
     source(CHOICE_GROUP),
   ]);
   assert.match(planner, /type="button"/u);
-  assert.match(choiceGroup, /type="radio"/u);
+  assert.match(choiceGroup, /type=\{isCheckbox \? "checkbox" : "radio"\}/u);
   assert.match(foundation, /aria-live="polite"/u);
   assert.match(planner, /setChoices\(emptyChoices\(\)\)/u);
   assert.doesNotMatch(planner, /aria-live=/u);

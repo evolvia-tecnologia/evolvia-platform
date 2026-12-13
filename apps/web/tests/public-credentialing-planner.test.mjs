@@ -8,7 +8,7 @@ async function source(path) {
 
 const PAGE = '../app/ajuda/planejar-credenciamento/page.tsx';
 const PLANNER = '../app/ajuda/planejar-credenciamento/credentialing-planner.tsx';
-const CSS = '../app/ajuda/operational-planner.module.css';
+const CSS = '../app/ajuda/planejar-credenciamento/operational-planner.module.css';
 const FOUNDATION = '../components/local-planner-shell.tsx';
 const CHOICE_GROUP = '../components/local-planner-choice-group.tsx';
 const SHELL_CSS = '../components/local-planner-shell.module.css';

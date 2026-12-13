@@ -9,7 +9,7 @@ async function source(path) {
 
 const PAGE = '../app/ajuda/planejar-controle-acesso/page.tsx';
 const PLANNER = '../app/ajuda/planejar-controle-acesso/access-control-planner.tsx';
-const CSS = '../app/ajuda/operational-planner.module.css';
+const CSS = '../app/ajuda/planejar-controle-acesso/operational-planner.module.css';
 const FOUNDATION = '../components/local-planner-shell.tsx';
 const CHOICE_GROUP = '../components/local-planner-choice-group.tsx';
 const SHELL_CSS = '../components/local-planner-shell.module.css';

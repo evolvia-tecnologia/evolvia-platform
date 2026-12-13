@@ -218,7 +218,7 @@ test('componente cliente reutiliza LocalPlannerShell, ChoiceGroup e Summary', as
   assert.match(planner, /legend=\{dimension\.legend\}/u);
   assert.match(planner, /hint=\{dimension\.hint\}/u);
   assert.match(planner, /name=\{dimension\.name\}/u);
-  assert.match(choiceGroup, /type="radio"/u);
+  assert.match(choiceGroup, /type=\{isCheckbox \? "checkbox" : "radio"\}/u);
   assert.match(choiceGroup, /<fieldset\b/u);
   assert.match(choiceGroup, /<legend>/u);
   assert.match(planner, /<button[^>]*type="button"[^>]*onClick=\{restart\}/u);
@@ -487,7 +487,7 @@ test('stop rules surgem de forma previsível e nenhuma combinação vende, reser
   );
 });
 
-test('orientação de feira deriva do catálogo canônico em leitura, sem segunda taxonomia', async () => {
+test('orientação de feira espelha o catálogo canônico em constantes locais, sem import externo', async () => {
   const [page, planner, catalog] = await Promise.all([
     source(PAGE),
     source(PLANNER),
@@ -495,8 +495,11 @@ test('orientação de feira deriva do catálogo canônico em leitura, sem segund
   ]);
 
   assert.doesNotMatch(page, /event-profile-catalog/u);
-  assert.match(planner, /from ['"].*event-profile-catalog['"]/u);
-  assert.match(planner, /EVENT_PROFILE_GROUPS\.find\(\(group\) => group\.id === 'fair'\)/u);
+  assert.doesNotMatch(planner, /event-profile-catalog/u);
+  assert.doesNotMatch(planner, /EVENT_PROFILE_GROUPS/u);
+  assert.match(planner, /const fairGroup = Object\.freeze\(/u);
+  assert.match(planner, /id: 'fair'/u);
+  assert.match(planner, /label: 'Feiras e exposições'/u);
   assert.match(planner, /fairGroup\.options\.map\(\(option\) =>/u);
   assert.match(planner, /\{option\.title\}/u);
   assert.match(planner, /\{option\.value\}/u);
@@ -505,6 +508,9 @@ test('orientação de feira deriva do catálogo canônico em leitura, sem segund
   assert.match(planner, /Orientação de feira a partir do catálogo/u);
   assert.match(planner, /não altera o\s+catálogo e não cria uma regra paralela/u);
   assert.match(catalog, /id: 'fair'/u);
+  assert.match(catalog, /label: 'Feiras e exposições'/u);
+  assert.match(catalog, /value: 'Feira ou exposição'/u);
+  assert.match(catalog, /value: 'Exposição'/u);
 });
 
 
@@ -639,7 +645,7 @@ test('controles do planejador preservam teclado, reinício e região viva compar
     source(CHOICE_GROUP),
   ]);
   assert.match(planner, /type="button"/u);
-  assert.match(choiceGroup, /type="radio"/u);
+  assert.match(choiceGroup, /type=\{isCheckbox \? "checkbox" : "radio"\}/u);
   assert.match(foundation, /aria-live="polite"/u);
   assert.match(planner, /setChoices\(emptyChoices\(\)\)/u);
   assert.doesNotMatch(planner, /aria-live=/u);

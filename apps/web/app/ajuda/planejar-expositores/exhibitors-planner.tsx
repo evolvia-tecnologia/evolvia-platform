@@ -9,10 +9,19 @@ import {
   LocalPlannerSummary,
   type LocalPlannerState,
 } from '../../../components/local-planner-shell';
-import { EVENT_PROFILE_GROUPS } from '../../../lib/event-profile-catalog';
 import styles from './planejar-expositores.module.css';
 
-const fairGroup = EVENT_PROFILE_GROUPS.find((group) => group.id === 'fair');
+const fairGroup = Object.freeze({
+  id: 'fair',
+  label: 'Feiras e exposições',
+  description: 'Para ambientes com expositores, visitantes, credenciais e operação de acesso.',
+  options: Object.freeze([
+    Object.freeze({ value: 'Feira ou exposição', title: 'Feira', description: 'Expositores, credenciais, serviços e fluxo de visitantes.' }),
+    Object.freeze({ value: 'Exposição', title: 'Exposição', description: 'Mostras, estandes e experiências abertas ou credenciadas.' }),
+  ]),
+});
+
+
 
 export type ModelId = 'estande-fisico' | 'presenca-digital' | 'patrocinio-sem-estande' | 'decidir-depois';
 export type OriginId = 'convite' | 'venda-futura' | 'curadoria' | 'decidir-depois';

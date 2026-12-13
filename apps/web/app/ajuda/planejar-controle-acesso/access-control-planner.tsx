@@ -9,7 +9,7 @@ import {
   LocalPlannerSummary,
   type LocalPlannerState,
 } from '../../../components/local-planner-shell';
-import styles from '../operational-planner.module.css';
+import styles from './operational-planner.module.css';
 
 const entertainmentGroup = Object.freeze({
   id: 'entertainment',
