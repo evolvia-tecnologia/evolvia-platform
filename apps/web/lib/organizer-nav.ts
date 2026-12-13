@@ -63,31 +63,40 @@ export function buildOrganizerNav(ctx: OrganizerNavContext): OrganizerNavGroup[]
 
   groups.push({
     id: 'gestao',
-    label: 'Gestão do evento',
+    label: 'Gestão operacional',
     items: [
       {
         id: 'overview',
         label: 'Visão geral',
-        description: 'Datas, local, caminho e pendências',
         href: base(eventId, '/painel'),
         match: (p) => /\/painel\/?$/u.test(p.replace(/\?.*$/u, '')),
         icon: '⌂',
       },
       {
+        id: 'foundation',
+        label: 'Configurações do evento',
+        href: base(eventId, '/configuracao?review=foundation'),
+        match: (p) => pathEnds(p, '/configuracao') && !p.includes('step='),
+        icon: '⚙',
+      },
+      {
+        id: 'foundation-identity',
+        label: 'Informações e datas',
+        href: base(eventId, '/configuracao?review=foundation&step=identity'),
+        match: (p) => p.includes('/configuracao') && p.includes('step=identity'),
+      },
+      {
+        id: 'foundation-location',
+        label: 'Localização e formato',
+        href: base(eventId, '/configuracao?review=foundation&step=location'),
+        match: (p) => p.includes('/configuracao') && (p.includes('step=location') || p.includes('step=format')),
+      },
+      {
         id: 'permissions',
-        label: 'Usuários e permissões',
-        description: 'Equipe, operadores e acesso ao balcão',
+        label: 'Equipe e permissões',
         href: base(eventId, '/painel/permissoes'),
         match: (p) => pathEnds(p, '/painel/permissoes'),
         icon: '⚿',
-      },
-      {
-        id: 'foundation',
-        label: 'Configurações do evento',
-        description: 'Identidade, datas, local e formato',
-        href: base(eventId, '/configuracao'),
-        match: (p) => pathEnds(p, '/configuracao'),
-        icon: '⚙',
       },
     ],
   });
@@ -169,29 +178,40 @@ export function buildOrganizerNav(ctx: OrganizerNavContext): OrganizerNavGroup[]
       },
       {
         id: 'evaluation',
-        label: 'Avaliação de satisfação',
-        description: 'Respostas coletadas do público',
+        label: 'Avaliações',
         href: base(eventId, '/painel/avaliacao'),
         match: (p) => pathEnds(p, '/painel/avaliacao'),
+      },
+      {
+        id: 'activity-limits',
+        label: 'Limite de atividades',
+        href: base(eventId, '/painel/limite-atividades'),
+        match: (p) => pathEnds(p, '/painel/limite-atividades'),
+      },
+      {
+        id: 'activity-queue',
+        label: 'Fila de atividades',
+        href: base(eventId, '/painel/fila-atividades'),
+        match: (p) => pathEnds(p, '/painel/fila-atividades'),
       },
     ],
   });
 
-  if (hasScientific) {
-    const planItems: OrganizerNavItem[] = [];
-    if (hasWorks) {
-      planItems.push(
+  if (hasWorks) {
+    groups.push({
+      id: 'cientifico',
+      label: 'Científico',
+      items: [
         {
           id: 'works',
           label: 'Trabalhos científicos',
-          description: 'Hub, configuração, avaliação e decisões',
           href: base(eventId, '/cientifico/trabalhos'),
           match: (p) => /\/cientifico\/trabalhos(?:\/|$)/u.test(p),
           icon: '◇',
         },
         {
           id: 'submissions',
-          label: 'Configuração da submissão',
+          label: 'Submissão e regras',
           href: base(eventId, '/cientifico/submissoes'),
           match: (p) => /\/cientifico\/submissoes(?:\/|$)/u.test(p),
         },
@@ -201,14 +221,23 @@ export function buildOrganizerNav(ctx: OrganizerNavContext): OrganizerNavGroup[]
           href: base(eventId, '/cientifico/avaliacao'),
           match: (p) => /\/cientifico\/avaliacao(?:\/|$)/u.test(p),
         },
-      );
-    }
-    if (hasProgram) {
-      planItems.push(
+        {
+          id: 'ranking',
+          label: 'Classificação',
+          href: base(eventId, '/cientifico/classificacao'),
+          match: (p) => /\/cientifico\/classificacao(?:\/|$)/u.test(p),
+        },
+      ],
+    });
+  }
+  if (hasProgram) {
+    groups.push({
+      id: 'programacao',
+      label: 'Programação',
+      items: [
         {
           id: 'program',
           label: 'Programação científica',
-          description: 'Palestrantes, atividades, locais e horários',
           href: base(eventId, '/cientifico/grade'),
           match: (p) => /\/cientifico\/grade(?:\/|$)/u.test(p),
           icon: '▦',
@@ -231,9 +260,8 @@ export function buildOrganizerNav(ctx: OrganizerNavContext): OrganizerNavGroup[]
           href: base(eventId, '/cientifico/programacao'),
           match: (p) => /\/cientifico\/programacao(?:\/|$)/u.test(p),
         },
-      );
-    }
-    groups.push({ id: 'planejamento', label: 'Planejamento', items: planItems });
+      ],
+    });
   }
 
   if (hasPayment) {
@@ -273,46 +301,46 @@ export function buildOrganizerNav(ctx: OrganizerNavContext): OrganizerNavGroup[]
     {
       id: 'check-in',
       label: 'Credenciamento',
-      description: 'Consulta, ficha, etiqueta e check-in',
+      description: 'Visão geral do posto',
       href: base(eventId, '/painel/check-in'),
-      match: (p) => /\/painel\/check-in(?:\/|$)/u.test(p) && !p.includes('#'),
+      match: (p) => /\/painel\/check-in\/?$/u.test(p.replace(/\?.*$/u, '')),
       icon: '▣',
     },
     {
       id: 'desk-search',
-      label: 'Busca e posto',
-      href: base(eventId, '/painel/check-in'),
-      match: () => false,
+      label: 'Busca de participantes',
+      href: base(eventId, '/painel/check-in/busca'),
+      match: (p) => /\/painel\/check-in\/busca(?:\/|$)/u.test(p),
     },
     {
       id: 'desk-reader',
       label: 'Leitor de QR',
-      href: `${base(eventId, '/painel/check-in')}#leitor`,
-      match: () => false,
+      href: base(eventId, '/painel/check-in/leitor'),
+      match: (p) => /\/painel\/check-in\/leitor(?:\/|$)/u.test(p),
     },
     {
       id: 'desk-labels',
       label: 'Etiquetas',
-      href: `${base(eventId, '/painel/check-in')}#etiquetas`,
-      match: () => false,
+      href: base(eventId, '/painel/check-in/etiquetas'),
+      match: (p) => /\/painel\/check-in\/etiquetas(?:\/|$)/u.test(p),
     },
     {
       id: 'desk-report',
       label: 'Relatório do posto',
-      href: `${base(eventId, '/painel/check-in')}#relatorio`,
-      match: () => false,
+      href: base(eventId, '/painel/check-in/relatorio'),
+      match: (p) => /\/painel\/check-in\/relatorio(?:\/|$)/u.test(p),
     },
     {
       id: 'desk-print',
       label: 'Impressão',
-      href: `${base(eventId, '/painel/check-in')}#impressao`,
-      match: () => false,
+      href: base(eventId, '/painel/check-in/impressao'),
+      match: (p) => /\/painel\/check-in\/impressao(?:\/|$)/u.test(p),
     },
     {
       id: 'desk-kiosk',
       label: 'Totens',
-      href: `${base(eventId, '/painel/check-in')}#totens`,
-      match: () => false,
+      href: base(eventId, '/painel/check-in/totens'),
+      match: (p) => /\/painel\/check-in\/totens(?:\/|$)/u.test(p),
     },
   ];
   if (isShow) {
@@ -387,25 +415,19 @@ export function buildOrganizerNav(ctx: OrganizerNavContext): OrganizerNavGroup[]
     .map((def) => ({
       id: `report-${def.slug}`,
       label: def.title,
-      description: def.description,
-      href: def.kind === 'module'
-        ? base(eventId, def.modulePath!)
-        : reportHref(eventId, def.slug),
-      match: (p: string) => {
-        if (def.kind === 'module') return false;
-        return p.includes(`/painel/relatorios/${def.slug}`);
-      },
+      href: reportHref(eventId, def.slug),
+      match: (p: string) => p.includes(`/painel/relatorios/${def.slug}`),
     }));
 
   groups.push({
     id: 'relatorios',
-    label: 'Pós-evento',
+    label: 'Relatórios',
     hub: {
       id: 'reports-hub',
-      label: 'Relatórios',
+      label: 'Visão consolidada',
       description: 'Indicadores, recortes e exportações',
       href: reportHref(eventId, 'visao-geral'),
-      // O destaque aria-current fica no submenu dedicado (ex.: visão consolidada).
+      // Destaque aria-current fica no item de submenu com o mesmo destino.
       match: () => false,
       icon: '▥',
     },
@@ -441,8 +463,11 @@ export function groupContainsPath(group: OrganizerNavGroup, pathname: string): b
   if (group.hub?.match?.(pathname)) return true;
   if (group.items.some((item) => item.match?.(pathname))) return true;
   // Expande Planejamento nas rotas filhas científicas mesmo quando o hub não é o ativo.
-  if (group.id === 'planejamento') {
-    return /\/cientifico\/(trabalhos|submissoes|avaliacao|grade|estrutura|palestrantes|programacao)(?:\/|$)/u.test(pathname);
+  if (group.id === 'cientifico') {
+    return /\/cientifico\/(trabalhos|submissoes|avaliacao|classificacao)(?:\/|$)/u.test(pathname);
+  }
+  if (group.id === 'programacao') {
+    return /\/cientifico\/(grade|estrutura|palestrantes|programacao)(?:\/|$)/u.test(pathname);
   }
   if (group.id === 'operacao') {
     return /\/painel\/check-in(?:\/|$)/u.test(pathname);

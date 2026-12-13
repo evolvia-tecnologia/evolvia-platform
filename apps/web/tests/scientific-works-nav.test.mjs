@@ -41,8 +41,8 @@ test('hub de trabalhos expõe Configurações e Gerenciamento sem duplicar Esta�
   assert.match(reviews, /ScientificWorksNav/u);
   assert.doesNotMatch(workspace, /submissoes#estacao/u);
   assert.doesNotMatch(organizerNav, /submissoes#estacao/u);
-  assert.match(organizerNav, /Hub, configuração, avaliação e decisões/u);
-  assert.doesNotMatch(organizerNav, /estação e decisões/u);
+  assert.match(organizerNav, /Trabalhos científicos/u);
+  assert.doesNotMatch(organizerNav, /submissoes#estacao|estação e decisões/u);
 });
 
 test('âncoras canônicas existem nas telas reutilizadas sem novo contrato de carta', () => {

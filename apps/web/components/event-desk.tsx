@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useEffect, useRef, useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import { api, getToken } from '../lib/api';
 import { CONFIRMATION_UNKNOWN, confirmationAccepted, confirmationFailureGuidance, deskResultStillVisible, emissionSequence, labelWithoutEmission, openLabelPrint, type PrintIssue } from '../lib/credential-print-confirmation';
 import {
@@ -25,6 +26,8 @@ import KitReport from './kit-report';
 import KitStockPanel, { KitView } from './kit-stock-panel';
 import PrintSurface from './print-surface';
 import styles from './event-desk.module.css';
+import { DESK_HASH_MODE, DESK_MODE_TO_SLUG, deskHref, deskModeFromSlug, type DeskMode } from '../lib/desk-routes';
+import { evaGuideForDeskMode } from '../lib/eva-support-guides';
 
 type Capability = 'credential' | 'access_control' | 'material_delivery' | 'registration';
 type Field = {
@@ -69,23 +72,9 @@ type Person = {
   presentToday: boolean;
 };
 type Badge = CredentialLabelData;
-type DeskMode = 'search' | 'reader' | 'register' | 'settings' | 'labels' | 'report' | 'print' | 'raffle' | 'kiosk' | 'kit' | 'kit-report';
 // Stable fallback prevents reinitializing a category draft on unrelated parent renders.
 const EMPTY_CATEGORY_LABEL_TEMPLATES: CategoryLabelTemplate[] = [];
-
-const hashMode: Record<string, DeskMode> = {
-  '#leitor': 'reader',
-  '#celular': 'search',
-  '#etiquetas': 'labels',
-  '#relatorio': 'report',
-  '#impressao': 'print',
-  '#sorteio': 'raffle',
-  '#configuracao': 'settings',
-  '#nova-inscricao': 'register',
-  '#totens': 'kiosk',
-  '#kit': 'kit',
-  '#relatorio-kits': 'kit-report',
-};
+const hashMode = DESK_HASH_MODE;
 type EditField = Field & { value: Answer | null };
 type EditRecord = { reservationId: string; revision: number; fields: EditField[]; locked: string[] };
 
@@ -132,14 +121,14 @@ function CredentialLinks({
   const deskPath = `/eventos/${encodeURIComponent(eventId)}/painel/check-in`;
   const totemPath = slug ? `/evento/${encodeURIComponent(slug)}/autoatendimento` : '';
   const stationPath = slug ? `/evento/${encodeURIComponent(slug)}/estacao` : '';
-  const links: Array<{ title: string; text: string; hash: string; mode: DeskMode; copy: string }> = [
-    { title: 'Posto da equipe', text: 'Quem opera a portaria entra com a conta da organização.', hash: '', mode: 'search', copy: 'Copiar posto' },
-    { title: 'Credenciamento no celular', text: 'A equipe abre este endereço no navegador do celular.', hash: '#celular', mode: 'search', copy: 'Copiar celular' },
-    { title: 'Leitor de QR', text: 'A entrada lê o QR Code ou o código de barras da etiqueta.', hash: '#leitor', mode: 'reader', copy: 'Copiar leitor' },
-    { title: 'Lista de etiquetas', text: 'Imprime a etiqueta de cada inscrição confirmada.', hash: '#etiquetas', mode: 'labels', copy: 'Copiar etiquetas' },
-    { title: 'Relatório de credenciamento', text: 'Mostra inscrições, entradas e material deste evento.', hash: '#relatorio', mode: 'report', copy: 'Copiar relatório' },
-    { title: 'Impressão', text: 'Imprime a lista de participantes deste evento.', hash: '#impressao', mode: 'print', copy: 'Copiar impressão' },
-    { title: 'Sorteio', text: 'Sorteia entre as inscrições confirmadas, sem publicar o resultado.', hash: '#sorteio', mode: 'raffle', copy: 'Copiar sorteio' },
+  const links: Array<{ title: string; text: string; path: string; mode: DeskMode; copy: string }> = [
+    { title: 'Posto da equipe', text: 'Quem opera a portaria entra com a conta da organização.', path: deskPath, mode: 'search', copy: 'Copiar posto' },
+    { title: 'Credenciamento no celular', text: 'A equipe abre este endereço no navegador do celular.', path: deskHref(eventId, 'search'), mode: 'search', copy: 'Copiar celular' },
+    { title: 'Leitor de QR', text: 'A entrada lê o QR Code ou o código de barras da etiqueta.', path: deskHref(eventId, 'reader'), mode: 'reader', copy: 'Copiar leitor' },
+    { title: 'Lista de etiquetas', text: 'Imprime a etiqueta de cada inscrição confirmada.', path: deskHref(eventId, 'labels'), mode: 'labels', copy: 'Copiar etiquetas' },
+    { title: 'Relatório de credenciamento', text: 'Mostra inscrições, entradas e material deste evento.', path: deskHref(eventId, 'report'), mode: 'report', copy: 'Copiar relatório' },
+    { title: 'Impressão', text: 'Imprime a lista de participantes deste evento.', path: deskHref(eventId, 'print'), mode: 'print', copy: 'Copiar impressão' },
+    { title: 'Sorteio', text: 'Sorteia entre as inscrições confirmadas, sem publicar o resultado.', path: deskHref(eventId, 'raffle'), mode: 'raffle', copy: 'Copiar sorteio' },
   ];
   async function copy(url: string) {
     try {
@@ -149,8 +138,7 @@ function CredentialLinks({
       onCopied('Selecione o endereço exibido e copie.');
     }
   }
-  function open(hash: string, mode: DeskMode) {
-    window.history.replaceState(null, '', `${deskPath}${window.location.search}${hash}`);
+  function open(_path: string, mode: DeskMode) {
     onOpen(mode);
   }
   return <section className={styles.links} aria-labelledby="credential-links-title">
@@ -158,14 +146,14 @@ function CredentialLinks({
     <p>A equipe usa estes endereços neste evento.</p>
     <ul>
       {links.map((link) => {
-        const path = `${deskPath}${link.hash}`;
+        const path = link.path;
         return <li key={link.title}>
           <strong>{link.title}</strong>
           <span>{link.text}</span>
           <input readOnly aria-label={`Link de ${link.title}`} value={absoluteUrl(origin, path)} />
           <div>
             <button type="button" onClick={() => void copy(absoluteUrl(origin, path))}>{link.copy}</button>
-            <a href={path} onClick={(event) => { event.preventDefault(); open(link.hash, link.mode); }}>Abrir</a>
+            <a href={path} onClick={(event) => { event.preventDefault(); open(path, link.mode); }}>Abrir</a>
           </div>
         </li>;
       })}
@@ -177,7 +165,7 @@ function CredentialLinks({
           <div>
             <button type="button" onClick={() => void copy(absoluteUrl(origin, totemPath))}>Copiar totem</button>
             <a href={totemPath} target="_blank" rel="noopener noreferrer">Abrir totem</a>
-            <a href={`${deskPath}#totens`} onClick={(event) => { event.preventDefault(); open('#totens', 'kiosk'); }}>Configurar consultas</a>
+            <a href={deskHref(eventId, 'kiosk')} onClick={(event) => { event.preventDefault(); open(deskHref(eventId, 'kiosk'), 'kiosk'); }}>Configurar consultas</a>
           </div>
           {!totemReady && <span>O endereço já pode ser copiado. O totem só encontra inscrições quando o evento está publicado e ao menos um tipo de consulta está ligado.</span>}
         </> : <span>O evento ainda não tem endereço público para o totem.</span>}
@@ -338,12 +326,15 @@ function deskIdempotencyKey(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (value) => value.toString(16).padStart(2, '0')).join('');
 }
 
-export default function EventDesk({ eventId }: { eventId: string }) {
+export default function EventDesk({ eventId, initialMode }: { eventId: string; initialMode?: DeskMode }) {
   if (!eventId) return <p>Escolha um evento para abrir o credenciamento.</p>;
-  return <EventDeskSession key={eventId} eventId={eventId} />;
+  // Chave só por evento: troca de modo via URL preserva impressora, busca e fluxos do posto.
+  return <EventDeskSession key={eventId} eventId={eventId} initialMode={initialMode} />;
 }
 
-function EventDeskSession({ eventId }: { eventId: string }) {
+function EventDeskSession({ eventId, initialMode }: { eventId: string; initialMode?: DeskMode }) {
+  const router = useRouter();
+  const pathname = usePathname() || '';
   const selectionVersion = useRef(0);
   const printVersion = useRef(0);
   const pendingAction = useRef(false);
@@ -373,8 +364,22 @@ function EventDeskSession({ eventId }: { eventId: string }) {
   const [benefitCode, setBenefitCode] = useState('');
   const preferredNameEdited = useRef(false);
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
-  const [mode, setMode] = useState<DeskMode>('search');
+  const [mode, setMode] = useState<DeskMode>(initialMode ?? 'search');
   const [origin, setOrigin] = useState('');
+
+  function navigateDeskMode(next: DeskMode) {
+    invalidateSelection();
+    setMode(next);
+    const nextPath = deskHref(eventId, next);
+    if (pathname !== nextPath) router.replace(nextPath);
+  }
+
+  useEffect(() => {
+    const slug = pathname.match(/\/painel\/check-in\/([^/?#]+)/u)?.[1];
+    const fromPath = deskModeFromSlug(slug);
+    if (fromPath && fromPath !== mode) setMode(fromPath);
+    else if (!slug && initialMode && initialMode !== mode) setMode(initialMode);
+  }, [pathname, initialMode]); // eslint-disable-line react-hooks/exhaustive-deps -- mode sync from URL only
 
   useEffect(() => {
     if (mode === 'register') {
@@ -471,13 +476,14 @@ function EventDeskSession({ eventId }: { eventId: string }) {
   useEffect(() => {
     setOrigin(window.location.origin);
     const applyHash = () => {
-      const next = hashMode[window.location.hash];
-      if (next) { invalidateSelection(); setMode(next); }
+      const next = DESK_HASH_MODE[window.location.hash] ?? hashMode[window.location.hash];
+      if (!next) return;
+      navigateDeskMode(next);
     };
-    applyHash();
+    if (!pathname.includes('/painel/check-in/')) applyHash();
     window.addEventListener('hashchange', applyHash);
     return () => window.removeEventListener('hashchange', applyHash);
-  }, []);
+  }, [eventId, pathname]); // eslint-disable-line react-hooks/exhaustive-deps -- hash compat only
 
   const capabilities = new Set(context?.capabilities ?? []);
   const canSearch = capabilities.has('credential') || capabilities.has('access_control') || capabilities.has('material_delivery');
@@ -719,7 +725,7 @@ function EventDeskSession({ eventId }: { eventId: string }) {
       setNotice(result.status === 'CONFIRMED'
         ? `Inscrição confirmada. Protocolo ${result.protocol}. Busque esse protocolo para imprimir a etiqueta.`
         : `Reserva criada com o protocolo ${result.protocol}. O pagamento segue com a pessoa inscrita.`);
-      setMode('search');
+      navigateDeskMode('search');
       setKind('PROTOCOL');
       setValue(result.protocol);
     } catch (reason) {
@@ -815,9 +821,7 @@ function EventDeskSession({ eventId }: { eventId: string }) {
           ...(organizer && capabilities.has('credential') ? [['labels', 'Configurar etiquetas']] : []),
           ...(capabilities.has('material_delivery') ? [['kit', 'Kit e camisas'], ['kit-report', 'Relatório de kits']] as Array<[DeskMode, string]> : []),
         ] as Array<[DeskMode, string]>).map(([next, label]) => <button key={next} type="button" aria-current={mode === next ? 'page' : undefined} onClick={() => {
-          invalidateSelection(); setMode(next);
-          const hash = Object.entries(hashMode).find(([, target]) => target === next)?.[0] ?? '';
-          window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash}`);
+          navigateDeskMode(next);
         }}>{label}</button>)}
       </nav>
       <details className={styles.linkDisclosure}>
@@ -831,7 +835,7 @@ function EventDeskSession({ eventId }: { eventId: string }) {
         organizer={organizer}
         totemLink={totemLink}
         issuedPath={totemAccessPath}
-        onOpen={(next) => { invalidateSelection(); setMode(next); }}
+        onOpen={(next) => { navigateDeskMode(next); }}
         onCopied={(message) => { setNotice(message); setError(''); }}
         onIssueTotemLink={issueTotemLink}
         onRevokeTotemLink={revokeTotemLink}
@@ -1120,7 +1124,7 @@ function EventDeskSession({ eventId }: { eventId: string }) {
       {!credentialLabelLayout(badge).fitWarning && <CredentialLabel label={badge} />}
     </section>}
   </div>
-  <EvaScreenSupport guide="desk" additionalQuestions={[
+  <EvaScreenSupport guide={evaGuideForDeskMode(mode)} additionalQuestions={[
       { question: 'Presença do dia é a mesma coisa que entrada?', answer: 'Não. A entrada registra a passagem na portaria. A presença do dia marca o calendário do evento, no fuso cadastrado.' },
       { question: 'Desfazer apaga o registro?', answer: 'Não. O estorno guarda o motivo e a hora. A pessoa deixa de constar como presente, e o histórico permanece na auditoria.' },
       { question: 'Material desfeito pode ser registrado de novo?', answer: 'Sim. A retirada deixa de valer e pode ser registrada outra vez. O motivo fica na auditoria.' },

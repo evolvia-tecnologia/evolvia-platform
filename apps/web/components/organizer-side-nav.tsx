@@ -49,7 +49,7 @@ export default function OrganizerSideNav({
   const baseId = useId();
 
   useEffect(() => {
-    const stored = readExpandedNavGroups();
+    const stored = readExpandedNavGroups(eventId);
     const next: Record<string, boolean> = { ...stored };
     for (const group of groups) {
       if (groupContainsPath(group, pathname)) next[group.id] = true;
@@ -57,12 +57,12 @@ export default function OrganizerSideNav({
     }
     setExpanded(next);
     setReady(true);
-  }, [groups, pathname]);
+  }, [groups, pathname, eventId]);
 
   function toggle(groupId: string) {
     setExpanded((current) => {
       const next = { ...current, [groupId]: !current[groupId] };
-      writeExpandedNavGroups(next);
+      writeExpandedNavGroups(next, eventId);
       return next;
     });
   }

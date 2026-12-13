@@ -36,7 +36,6 @@ test('cada perfil de apoio abre a mesma EVA, sem outro componente', () => {
     [registration, 'registration'],
     [participant, 'participant'],
     [account, 'participant'],
-    [desk, 'desk'],
     [kiosk, 'kiosk'],
     [invitation, 'invitation'],
     [access, 'access'],
@@ -48,9 +47,16 @@ test('cada perfil de apoio abre a mesma EVA, sem outro componente', () => {
     assert.equal(found.length, 1, guide);
   }
 
+  // Credenciamento: EVA contextual por modo (URL), reutilizando o mesmo componente.
+  assert.match(desk, /EvaScreenSupport guide=\{evaGuideForDeskMode\(mode\)\}/u);
+  assert.match(guides, /export function evaGuideForDeskMode/u);
+  assert.match(guides, /deskReader:/u);
+  assert.match(guides, /deskLabels:/u);
+  assert.match(guides, /deskPrint:/u);
+
   // Shell autenticado concentra overview/comunicação/inscrições/expositor/relatórios.
   // CAEX fica fora do shell e mantém montagem local; científico/certificados usam ScientificEvaHelp.
-  assert.match(workspace, /EvaScreenSupport guide=\{evaGuideForWorkspaceSection\(section\)\}/u);
+  assert.match(workspace, /EvaScreenSupport guide=\{evaGuideForWorkspaceSection\(section, reportSlug, deskMode\)\}/u);
   assert.match(workspace, /section !== 'scientific'/u);
   assert.match(workspace, /section !== 'certificates'/u);
   assert.match(caex, /<EvaScreenSupport guide="caex"/u);
@@ -61,7 +67,8 @@ test('cada perfil de apoio abre a mesma EVA, sem outro componente', () => {
   assert.match(guides, /case 'overview':\s*return 'overview'/u);
   assert.match(guides, /case 'exhibitors':\s*return 'exhibitorCentral'/u);
   assert.match(guides, /case 'caex':\s*return 'caex'/u);
-  assert.match(guides, /case 'reports':\s*return 'reports'/u);
+  assert.match(guides, /if \(section === 'reports'\) \{\s*return evaGuideForReportSlug\(reportSlug\);/u);
+  assert.match(guides, /export function evaGuideForReportSlug/u);
 
   assert.doesNotMatch(helpIndex, /EvaScreenSupport/u);
   assert.doesNotMatch(helpArticle, /EvaScreenSupport/u);
