@@ -211,7 +211,7 @@
 .navGroupChevron {
   color: var(--color-brand-blue-600);
   font-size: var(--font-size-sm);
-  line-height: 1;
+  line-height: var(--line-height-tight);
 }
 
 .navTreePanel {
@@ -238,7 +238,7 @@
   place-items: center;
   color: var(--color-brand-blue-600);
   font-size: var(--font-size-lg);
-  line-height: 1;
+  line-height: var(--line-height-tight);
 }
 
 .navItem {
