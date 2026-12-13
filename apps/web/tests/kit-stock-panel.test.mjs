@@ -7,7 +7,7 @@ const desk = await readFile(new URL('../components/event-desk.tsx', import.meta.
 const report = await readFile(new URL('../components/credential-operations.tsx', import.meta.url), 'utf8');
 const css = await readFile(new URL('../components/event-desk.module.css', import.meta.url), 'utf8');
 
-test('organizador configura kit e o operador registra tamanho com confirmação', () => {
+test('organizador configura kit e o operador registra tamanho com confirmação', async () => {
   assert.match(panel, /Kit e camisas/u);
   assert.match(panel, /Este evento entrega camisa por tamanho/u);
   assert.match(panel, /Estoque previsto/u);
@@ -16,7 +16,9 @@ test('organizador configura kit e o operador registra tamanho com confirmação'
   assert.match(panel, /Entregue/u);
   assert.match(panel, /não reserva estoque/u);
   assert.match(panel, /Salvar kit/u);
-  assert.match(desk, /#kit': 'kit'/u);
+  assert.match(desk, /DESK_HASH_MODE|deskHref|navigateDeskMode/u);
+  const deskRoutes = await readFile(new URL('../lib/desk-routes.ts', import.meta.url), 'utf8');
+  assert.match(deskRoutes, /'#kit': 'kit'/u);
   assert.match(desk, /Kit e camisas/u);
   assert.match(desk, /Preferência de tamanho/u);
   assert.match(desk, /A preferência não reserva estoque/u);
