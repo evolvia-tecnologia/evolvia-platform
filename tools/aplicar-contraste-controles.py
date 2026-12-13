@@ -44,10 +44,13 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent.parent
 ALVO = RAIZ / "apps" / "web" / "app" / "globals.css"
 
-# SHA de blob git do arquivo ANTES e DEPOIS. Verificados em 02/11/2026 contra
-# claude/qa-contrato-perfis-contraste.
-SHA_ANTES = "83927d989b5ad8d6ed65945167ee5324fdaa4847"
-SHA_DEPOIS = "ac5b1386cdce76bf61d08d04e85ba7492fc924cd"
+# SHA de blob git do arquivo ANTES e DEPOIS. Reancorados em 13/12/2026, com a
+# branch sincronizada com develop 78524f02: o globals.css de 02/11 nao existe
+# mais, e o script recusou escrever justamente por isso. As quatro
+# substituicoes foram reconferidas uma a uma, cada uma com exatamente uma
+# ocorrencia, antes de reancorar.
+SHA_ANTES = "fa0619caadc20064c227174579c937510a8bc566"
+SHA_DEPOIS = "1efd571bac7ab39f21a34c4d76bcc8eb10c90eff"
 
 TROCAS: list[tuple[str, str]] = [
     (
@@ -94,8 +97,9 @@ def main() -> int:
             f"ERRO: globals.css nao esta no estado que este script conhece.\n"
             f"  encontrado: {atual}\n"
             f"  esperado:   {SHA_ANTES}\n\n"
-            "O arquivo mudou desde 02/11. NAO vou escrever em cima: reveja as quatro\n"
-            "substituicoes a mao e atualize os SHAs deste script.",
+            "O arquivo mudou desde o reancoramento de 13/12. NAO vou escrever em\n"
+            "cima: reveja as quatro substituicoes a mao e atualize os SHAs\n"
+            "deste script.",
             file=sys.stderr,
         )
         return 1
