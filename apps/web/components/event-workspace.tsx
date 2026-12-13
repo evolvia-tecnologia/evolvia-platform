@@ -670,8 +670,11 @@ export default function EventWorkspace({
             <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel`}>Voltar à visão geral</Link>
           </section>
         ) : <EventCapabilityContext.Provider value={{ capabilities: capabilities ?? [], profileCode: payload.event.profileCode }}>{children}</EventCapabilityContext.Provider>}
-          {/* EVA global do shell: reutiliza guias existentes; telas com perguntas extras mantêm a própria ajuda. */}
-          {section !== 'check-in' && section !== 'financial' ? (
+          {/* EVA no shell: reutiliza guias existentes. Fora: check-in/financeiro (ajuda local), científico/certificados (ScientificEvaHelp), CAEX (fora do shell). */}
+          {section !== 'check-in'
+            && section !== 'financial'
+            && section !== 'scientific'
+            && section !== 'certificates' ? (
             <EvaScreenSupport guide={evaGuideForWorkspaceSection(section)} />
           ) : null}
         </div>

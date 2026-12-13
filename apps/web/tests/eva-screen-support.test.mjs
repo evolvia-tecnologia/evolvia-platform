@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-const [guides, widget, help, registration, participant, desk, kiosk, invitation, access, financial, helpLayout, helpIndex, helpArticle, account, workspace] = await Promise.all([
+const [guides, widget, help, registration, participant, desk, kiosk, invitation, access, financial, helpLayout, helpIndex, helpArticle, account, workspace, caex, certificate] = await Promise.all([
   '../lib/eva-support-guides.ts',
   '../components/eva-screen-support.tsx',
   '../components/scientific-eva-help.tsx',
@@ -18,6 +18,8 @@ const [guides, widget, help, registration, participant, desk, kiosk, invitation,
   '../components/public-help-article.tsx',
   '../app/participante/page.tsx',
   '../components/event-workspace.tsx',
+  '../components/exhibitor-caex.tsx',
+  '../components/event-certificate.tsx',
 ].map((path) => readFile(new URL(path, import.meta.url), 'utf8')));
 
 test('a ajuda da EVA permanece local e não encaminha dados para fora', () => {
@@ -46,8 +48,13 @@ test('cada perfil de apoio abre a mesma EVA, sem outro componente', () => {
     assert.equal(found.length, 1, guide);
   }
 
-  // Shell autenticado concentra overview/comunicação/inscrições/expositor/CAEX/relatórios
+  // Shell autenticado concentra overview/comunicação/inscrições/expositor/relatórios.
+  // CAEX fica fora do shell e mantém montagem local; científico/certificados usam ScientificEvaHelp.
   assert.match(workspace, /EvaScreenSupport guide=\{evaGuideForWorkspaceSection\(section\)\}/u);
+  assert.match(workspace, /section !== 'scientific'/u);
+  assert.match(workspace, /section !== 'certificates'/u);
+  assert.match(caex, /<EvaScreenSupport guide="caex"/u);
+  assert.match(certificate, /ScientificEvaHelp/u);
   assert.match(guides, /evaGuideForWorkspaceSection/u);
   assert.match(guides, /case 'registrations':\s*return 'registrations'/u);
   assert.match(guides, /case 'communication':\s*return 'communication'/u);
