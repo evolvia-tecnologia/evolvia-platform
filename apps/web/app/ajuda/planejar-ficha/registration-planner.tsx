@@ -1,6 +1,14 @@
 'use client';
 
+import Link from 'next/link';
 import { useMemo, useState } from 'react';
+
+import { LocalPlannerChoiceGroup } from '../../../components/local-planner-choice-group';
+import {
+  LocalPlannerShell,
+  LocalPlannerSummary,
+  type LocalPlannerState,
+} from '../../../components/local-planner-shell';
 import styles from './planejar-ficha.module.css';
 
 export const PLAN_LABELS = Object.freeze({
@@ -170,17 +178,17 @@ export function buildPlan(selected: Record<string, boolean>) {
   };
 }
 
+export function summaryStateFor(status: 'minimum' | 'optional' | 'justify'): LocalPlannerState {
+  if (status === 'justify') return 'stop';
+  if (status === 'optional') return 'ready';
+  return 'later';
+}
+
 const PLAN_ICONS = {
   minimum: '○',
   optional: '✓',
   justify: '!',
 } as const;
-
-const PLAN_CLASS = {
-  minimum: styles.planMinimum,
-  optional: styles.planOptional,
-  justify: styles.planJustify,
-};
 
 function flagLabel(item: { sensitive: boolean; excessive: boolean }) {
   if (item.sensitive && item.excessive) return 'Sensível e potencialmente excessivo';
@@ -189,109 +197,187 @@ function flagLabel(item: { sensitive: boolean; excessive: boolean }) {
   return '';
 }
 
+function optionLabel(item: {
+  label: string;
+  purpose: string;
+  sensitive: boolean;
+  excessive: boolean;
+}) {
+  const badges: string[] = [];
+  if (item.sensitive) badges.push('Coleta sensível');
+  if (item.excessive) badges.push('Potencialmente excessivo');
+  return badges.length > 0 ? `${item.label} (${badges.join(' · ')})` : item.label;
+}
+
+function optionDescription(item: {
+  purpose: string;
+  sensitive: boolean;
+  excessive: boolean;
+}) {
+  if (!requiresJustification(item)) return item.purpose;
+  return `${item.purpose} ${flagLabel(item)}. Peça justificativa de finalidade sem bloquear o planejamento.`;
+}
+
 export default function RegistrationPlanner() {
   const [selected, setSelected] = useState(emptySelection);
 
   const plan = useMemo(() => buildPlan(selected), [selected]);
+  const summaryState = summaryStateFor(plan.status);
 
-  function toggle(id: string) {
-    setSelected((current) => ({ ...current, [id]: !current[id] }));
+  function selectedValuesFor(groupId: string) {
+    const group = OPTIONAL_GROUPS.find((candidate) => candidate.id === groupId);
+    if (!group) return [];
+    return group.items
+      .map((item) => item.id)
+      .filter((id) => selected[id] === true);
+  }
+
+  function updateGroup(groupId: string, values: string[]) {
+    const group = OPTIONAL_GROUPS.find((candidate) => candidate.id === groupId);
+    if (!group) return;
+    const allowed = new Set(values);
+    setSelected((current) => {
+      const next = { ...current };
+      for (const item of group.items) {
+        next[item.id] = allowed.has(item.id);
+      }
+      return next;
+    });
   }
 
   function resetPlan() {
     setSelected(emptySelection());
   }
 
-  return <section className={styles.planner} aria-labelledby="planner-title">
-    <h2 id="planner-title">Planejador local da ficha mínima</h2>
-    <p className={styles.plannerLead}>
-      Os três campos mínimos permanecem no resumo. Marque só categorias
-      contextuais com finalidade. Não há campo de texto nem envio.
-    </p>
+  return (
+    <LocalPlannerShell
+      eyebrow="AJUDA PÚBLICA · PLANEJAMENTO LOCAL"
+      title="Planeje os campos mínimos da ficha de inscrição"
+      description="Use este planejador no navegador, em português do Brasil, para decidir o que pedir na ficha — antes de configurá-la. Nome completo, como deseja ser chamado e e-mail já entram como mínimo recomendado. Categorias opcionais são escolhas locais, sem texto livre. Nada aqui coleta dado pessoal, autentica, envia ou guarda o plano."
+    >
+      <div className={styles.layout}>
+        <div className={styles.questions}>
+          <div className={styles.notice} role="note">
+            <strong>Orientação local — minimização e finalidade, sem aconselhamento jurídico.</strong>
+            <span>
+              O plano vive só na memória desta página e some ao recarregar ou ao
+              reiniciar. Não há conta, cookie, armazenamento local, telemetria nem
+              chamada de rede. Esta ferramenta não configura a ficha real e
+              não afirma conformidade. Não substitui a minuta de Privacidade. A
+              decisão de pedir um dado continua humana.
+            </span>
+          </div>
 
-    <div className={`${styles.summary} ${PLAN_CLASS[plan.status]}`}>
-      <div className={styles.summaryHead}>
-        <h3 id="summary-title">Resumo do plano</h3>
-        <button type="button" className={styles.resetButton} onClick={resetPlan}>
-          Reiniciar plano
-        </button>
-      </div>
-      <div role="status" aria-live="polite" aria-atomic="true" aria-labelledby="summary-title">
-        <p className={styles.planLabel} data-plan={plan.status}>
-          <span className={styles.planIcon} aria-hidden="true">{PLAN_ICONS[plan.status]}</span>
-          {plan.label}
-        </p>
-        <p className={styles.planCount}>
-          {plan.minimumCount} campos mínimos.
-          {' '}{plan.optionalCount} {plan.optionalCount === 1 ? 'categoria opcional' : 'categorias opcionais'}.
-          {' '}{plan.justificationCount} {plan.justificationCount === 1 ? 'item exige justificativa' : 'itens exigem justificativa'}.
-        </p>
-        {plan.justificationCount > 0 ? <p className={styles.planWarning}>
-          Há itens selecionados que pedem justificativa de finalidade. O aviso
-          não bloqueia o planejamento e não é aconselhamento jurídico.
-        </p> : null}
-        <p className={styles.listHeading}>Mínimo recomendado — Não pode ser removido</p>
-        <ul className={styles.planList}>
-          {plan.minimum.map((item) => <li key={item.id}>{item.label}</li>)}
-        </ul>
-        {plan.optional.length > 0 ? <>
-          <p className={styles.listHeading}>Opcional com finalidade operacional</p>
-          <ul className={styles.planList}>
-            {plan.optional.map((item) => <li key={item.id}>{item.label}</li>)}
-          </ul>
-        </> : null}
-        {plan.justification.length > 0 ? <>
-          <p className={styles.listHeading}>Exige justificativa — não bloqueia o uso</p>
-          <ul className={styles.planList}>
-            {plan.justification.map((item) => <li key={item.id}>
-              {item.label}
-              {item.sensitive ? ' — coleta sensível' : ''}
-              {item.excessive ? ' — potencialmente excessivo' : ''}
-            </li>)}
-          </ul>
-        </> : null}
-      </div>
-    </div>
+          <section className={styles.plannerIntro} aria-labelledby="planner-title">
+            <h2 id="planner-title">Planejador local da ficha mínima</h2>
+            <p className={styles.plannerLead}>
+              Os três campos mínimos permanecem no resumo. Marque só categorias
+              contextuais com finalidade. Não há campo de texto nem envio.
+            </p>
+          </section>
 
-    <fieldset className={styles.group}>
-      <legend>Campos mínimos recomendados</legend>
-      <p className={styles.groupLead}>
-        Estes três campos já entram no plano de planejamento. Não podem ser
-        removidos do resumo. Não são campos para preencher dados reais aqui.
-      </p>
-      {MINIMUM_FIELDS.map((item) => <div key={item.id} className={styles.item}>
-        <span className={styles.lockMark} aria-hidden="true">●</span>
-        <div>
-          <p className={styles.itemTitle}>
-            {item.label}
-            <span className={styles.fixedBadge}>Fixo no plano mínimo</span>
-          </p>
-          <p className={styles.itemHelp}>{item.purpose}</p>
+          <section className={styles.minimumGroup} aria-labelledby="minimum-fields-title">
+            <h2 id="minimum-fields-title">Campos mínimos recomendados</h2>
+            <p className={styles.groupLead}>
+              Estes três campos já entram no plano de planejamento. Não podem ser
+              removidos do resumo. Não são campos para preencher dados reais aqui.
+            </p>
+            <ul className={styles.minimumList}>
+              {MINIMUM_FIELDS.map((item) => (
+                <li key={item.id} className={styles.minimumItem}>
+                  <p className={styles.itemTitle}>
+                    {item.label}
+                    <span className={styles.fixedBadge}>Fixo no plano mínimo</span>
+                  </p>
+                  <p className={styles.itemHelp}>{item.purpose}</p>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          {OPTIONAL_GROUPS.map((group) => (
+            <LocalPlannerChoiceGroup
+              key={group.id}
+              mode="checkbox"
+              legend={group.legend}
+              name={`registration-${group.id}`}
+              options={group.items.map((item) => ({
+                value: item.id,
+                label: optionLabel(item),
+                description: optionDescription(item),
+              }))}
+              values={selectedValuesFor(group.id)}
+              onChange={(values) => updateGroup(group.id, values)}
+            />
+          ))}
         </div>
-      </div>)}
-    </fieldset>
 
-    {OPTIONAL_GROUPS.map((group) => <fieldset key={group.id} className={styles.group}>
-      <legend>{group.legend}</legend>
-      {group.items.map((item) => <div key={item.id} className={styles.item}>
-        <input
-          id={item.id}
-          type="checkbox"
-          checked={selected[item.id] === true}
-          onChange={() => toggle(item.id)}
-        />
-        <label htmlFor={item.id}>
-          <span className={styles.itemTitle}>
-            {item.label}
-            {item.sensitive ? <span className={styles.sensitiveBadge}>Coleta sensível</span> : null}
-            {item.excessive ? <span className={styles.excessiveBadge}>Potencialmente excessivo</span> : null}
-          </span>
-          <span className={styles.itemHelp}>{item.purpose}</span>
-          {requiresJustification(item) ? <span className={styles.itemFlag}>
-            {flagLabel(item)}. Peça justificativa de finalidade sem bloquear o planejamento.
-          </span> : null}
-        </label>
-      </div>)}
-    </fieldset>)}
-  </section>;
+        <aside className={styles.result} aria-label="Resumo do planejamento">
+          <LocalPlannerSummary state={summaryState} title="Resumo do plano">
+            <p className={styles.planLabel} data-plan={plan.status}>
+              <span className={styles.planIcon} aria-hidden="true">{PLAN_ICONS[plan.status]}</span>
+              {plan.label}
+            </p>
+            <p className={styles.planCount}>
+              {plan.minimumCount} campos mínimos.
+              {' '}{plan.optionalCount} {plan.optionalCount === 1 ? 'categoria opcional' : 'categorias opcionais'}.
+              {' '}{plan.justificationCount} {plan.justificationCount === 1 ? 'item exige justificativa' : 'itens exigem justificativa'}.
+            </p>
+            {plan.justificationCount > 0 ? (
+              <p className={styles.planWarning}>
+                Há itens selecionados que pedem justificativa de finalidade. O aviso
+                não bloqueia o planejamento e não é aconselhamento jurídico.
+              </p>
+            ) : null}
+            <p className={styles.listHeading}>Mínimo recomendado — Não pode ser removido</p>
+            <ul className={styles.planList}>
+              {plan.minimum.map((item) => <li key={item.id}>{item.label}</li>)}
+            </ul>
+            {plan.optional.length > 0 ? (
+              <>
+                <p className={styles.listHeading}>Opcional com finalidade operacional</p>
+                <ul className={styles.planList}>
+                  {plan.optional.map((item) => <li key={item.id}>{item.label}</li>)}
+                </ul>
+              </>
+            ) : null}
+            {plan.justification.length > 0 ? (
+              <>
+                <p className={styles.listHeading}>Exige justificativa — não bloqueia o uso</p>
+                <ul className={styles.planList}>
+                  {plan.justification.map((item) => (
+                    <li key={item.id}>
+                      {item.label}
+                      {item.sensitive ? ' — coleta sensível' : ''}
+                      {item.excessive ? ' — potencialmente excessivo' : ''}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+          </LocalPlannerSummary>
+
+          <div className={styles.boundary} role="note">
+            <h2 id="limites-title">Limites desta página</h2>
+            <p>
+              O resumo é uma leitura local e determinística. Itens sensíveis ou
+              potencialmente excessivos pedem justificativa de finalidade e
+              não bloqueiam o uso. Continue pelas rotas públicas já existentes; nada
+              nesta página abre a ficha autenticada nem substitui Termos e Privacidade.
+            </p>
+            <ul className={styles.nextLinks}>
+              <li><Link href="/eventos">Explorar eventos</Link></li>
+              <li><Link href="/">Voltar ao início</Link></li>
+              <li><Link href="/privacidade">Ler a minuta de Privacidade</Link></li>
+              <li><Link href="/termos-de-uso">Ler a minuta de Termos de Uso</Link></li>
+            </ul>
+          </div>
+
+          <button type="button" className={styles.restart} onClick={resetPlan}>
+            Reiniciar plano
+          </button>
+        </aside>
+      </div>
+    </LocalPlannerShell>
+  );
 }

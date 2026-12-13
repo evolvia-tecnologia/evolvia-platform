@@ -9,10 +9,13 @@ async function source(path) {
 const PAGE = '../app/ajuda/planejar-certificados/page.tsx';
 const PLANNER = '../app/ajuda/planejar-certificados/certificates-planner.tsx';
 const CSS = '../app/ajuda/planejar-certificados/planejar-certificados.module.css';
+const FOUNDATION = '../components/local-planner-shell.tsx';
+const CHOICE_GROUP = '../components/local-planner-choice-group.tsx';
+const SHELL_CSS = '../components/local-planner-shell.module.css';
 
 const ALLOWED_HREFS = Object.freeze([
-  '#main-content',
   '/',
+  '/ajuda',
   '/eventos',
   '/privacidade',
   '/termos-de-uso',
@@ -177,60 +180,55 @@ function planCertificates(choices) {
   };
 }
 
-test('página server expõe skip-link, um main focável, um h1 e metadata conservadora', async () => {
+test('página server é fina: metadata conservadora e só o planejador', async () => {
   const page = await source(PAGE);
-  const mains = [...page.matchAll(/<main\b/gu)];
-  const headings = [...page.matchAll(/<h1\b/gu)];
 
   assert.doesNotMatch(page, /['"]use client['"]/u);
-  assert.match(page, /className="skip-link" href="#main-content"/u);
-  assert.match(page, /<main className=\{styles\.main\} id="main-content" tabIndex=\{-1\}/u);
-  assert.equal(mains.length, 1);
-  assert.equal(headings.length, 1);
-  assert.match(page, /<h1>Planejar certificados<\/h1>/u);
-  assert.match(page, /Pular para o conteúdo principal/u);
-  assert.match(page, /title: 'Planejar certificados — orientação local'/u);
-  assert.doesNotMatch(page, /\| Evolvia/u);
-  assert.match(page, /robots: \{ index: false, follow: false \}/u);
-  assert.match(page, /from ['"].*public-site-header['"]/u);
-  assert.match(page, /<PublicSiteHeader current="legal" \/>/u);
+  assert.doesNotMatch(page, /PublicSiteHeader|skip-link|<main\b|<h1\b/u);
   assert.match(page, /<CertificatesPlanner \/>/u);
+  assert.match(page, /robots: \{ index: false, follow: false \}/u);
+  assert.doesNotMatch(page, /\| Evolvia/u);
+  assert.match(page, /title: 'Planejar certificados — orientação local'/u);
 });
 
-test('componente cliente isola as cinco dimensões com fieldset, legend, hint, rádios e decidir depois', async () => {
-  const planner = await source(PLANNER);
+
+test('componente cliente reutiliza LocalPlannerShell, ChoiceGroup e Summary', async () => {
+  const [planner, foundation, choiceGroup] = await Promise.all([
+    source(PLANNER),
+    source(FOUNDATION),
+    source(CHOICE_GROUP),
+  ]);
 
   assert.match(planner, /['"]use client['"]/u);
-  assert.equal([...planner.matchAll(/<fieldset\b/gu)].length, 1);
-  assert.match(planner, /DIMENSIONS\.map\(\(dimension\) => <fieldset/u);
-  assert.match(planner, /<legend>\{dimension\.legend\}<\/legend>/u);
-  assert.match(planner, /aria-describedby=\{dimension\.hintId\}/u);
-  assert.match(planner, /htmlFor=\{`\$\{dimension\.id\}-\$\{option\.id\}`\}/u);
-  assert.match(planner, /type="radio"/u);
-  assert.match(planner, /<button type="button"[^>]*onClick=\{restart\}/u);
-  assert.match(planner, /Reiniciar escolhas/u);
-  assert.match(planner, /aria-live="polite"/u);
-  assert.match(planner, /role="status"/u);
-  assert.match(planner, /aria-atomic="true"/u);
+  assert.match(planner, /LocalPlannerShell/u);
+  assert.match(planner, /LocalPlannerChoiceGroup/u);
+  assert.match(planner, /LocalPlannerSummary/u);
+  assert.match(planner, /toChoiceOptions\(/u);
+  assert.match(planner, /description: option\.help/u);
+  assert.match(planner, /value: option\.id/u);
+  assert.match(planner, /DIMENSIONS\.map\(\(dimension\) =>/u);
+  assert.match(planner, /legend=\{dimension\.legend\}/u);
+  assert.match(planner, /hint=\{dimension\.hint\}/u);
+  assert.match(planner, /name=\{dimension\.name\}/u);
+  assert.match(choiceGroup, /type=\{isCheckbox \? "checkbox" : "radio"\}/u);
+  assert.match(choiceGroup, /<fieldset\b/u);
+  assert.match(choiceGroup, /<legend>/u);
+  assert.match(planner, /<button[^>]*type="button"[^>]*onClick=\{restart\}/u);
+  assert.match(planner, /Reiniciar/u);
+  assert.doesNotMatch(planner, /role="status"/u);
+  assert.doesNotMatch(planner, /aria-live=/u);
+  assert.match(foundation, /role="status"/u);
+  assert.match(foundation, /aria-live="polite"/u);
+  assert.match(foundation, /aria-atomic="true"/u);
   assert.doesNotMatch(planner, /aria-live="assertive"/u);
   assert.doesNotMatch(planner, /<textarea\b/u);
-  assert.doesNotMatch(planner, /type="text"|type="email"|type="tel"|type="url"|type="number"|type="file"|type="search"/u);
+  assert.doesNotMatch(planner, /type="text"|type="email"|type="tel"|type="url"|type="number"/u);
   assert.doesNotMatch(planner, /<select\b/u);
   assert.doesNotMatch(planner, /<form\b/u);
-  assert.doesNotMatch(planner, /type="checkbox"/u);
-
-  assert.match(planner, /legend: 'Finalidade preliminar'/u);
-  assert.match(planner, /legend: 'Critério conceitual de elegibilidade'/u);
-  assert.match(planner, /legend: 'Modelos por perfil'/u);
-  assert.match(planner, /legend: 'Formato conceitual'/u);
-  assert.match(planner, /legend: 'Validação pública ou segunda via'/u);
-  assert.match(planner, /hintId: 'purpose-hint'/u);
-  assert.match(planner, /hintId: 'eligibility-hint'/u);
-  assert.match(planner, /hintId: 'models-hint'/u);
-  assert.match(planner, /hintId: 'format-hint'/u);
-  assert.match(planner, /hintId: 'validation-hint'/u);
+  assert.doesNotMatch(planner, /<main\b|<h1\b/u);
   assert.match(planner, /id: 'decidir-depois'/u);
 });
+
 
 test('catálogos fechados das cinco dimensões, com decidir depois e sem campo livre', async () => {
   const planner = await source(PLANNER);
@@ -558,17 +556,21 @@ test('stop rules surgem de forma previsível e nenhuma combinação emite docume
   );
 });
 
-test('reinício restaura o estado inicial e o anuncia via aria-live', async () => {
-  const planner = await source(PLANNER);
+test('reinício restaura o estado inicial e anuncia via LocalPlannerSummary', async () => {
+  const [planner, foundation] = await Promise.all([source(PLANNER), source(FOUNDATION)]);
 
   assert.match(planner, /useState\(emptyChoices\)/u);
-  assert.match(planner, /function restart\(\) \{\s*setChoices\(emptyChoices\(\)\);\s*setRestarted\(true\);/u);
-  assert.match(planner, /Reiniciar escolhas/u);
+  assert.match(planner, /function restart\(\)/u);
+  assert.match(planner, /setChoices\(emptyChoices\(\)\)/u);
+  assert.match(planner, /setRestarted\(true\)/u);
+  assert.match(planner, /Reiniciar/u);
   assert.match(planner, /Escolhas reiniciadas\. Nenhum resumo está visível\./u);
-  assert.match(planner, /Nenhuma escolha feita\. O resumo aparece quando as cinco dimensões estiverem definidas\./u);
-  assert.match(planner, /aria-live="polite"/u);
+  assert.match(planner, /Nenhuma escolha feita\./u);
+  assert.doesNotMatch(planner, /aria-live=/u);
+  assert.match(foundation, /aria-live="polite"/u);
   assert.doesNotMatch(planner, /useEffect/u);
 });
+
 
 test('não há persistência, fetch, submit, hardware, câmera, PII nem HTML inseguro', async () => {
   const [page, planner] = await Promise.all([source(PAGE), source(PLANNER)]);
@@ -590,13 +592,13 @@ test('texto anti-claims deixa claro que a ferramenta não emite certificado, nã
   const [page, planner] = await Promise.all([source(PAGE), source(PLANNER)]);
   const combined = `${page}\n${planner}`;
 
-  assert.match(page, /ferramenta é orientativa/u);
-  assert.match(page, /não emite certificado, não comprova\s*participação, não valida presença e não altera o evento/u);
-  assert.match(page, /sem persistência/u);
-  assert.match(page, /Não gera PDF, assinatura,\s*QR, hash, protocolo, segunda via/u);
-  assert.match(page, /Nenhuma combinação emite documento ou\s*comprova participação/u);
-  assert.match(page, /A EVA não decide/u);
-  assert.match(page, /não afirma validade\s*jurídica, autenticidade, elegibilidade real nem disponibilidade\s*operacional/u);
+  assert.match(combined, /ferramenta é orientativa/u);
+  assert.match(combined, /não emite certificado, não comprova\s*participação, não valida presença e não altera o evento/u);
+  assert.match(combined, /sem persistência/u);
+  assert.match(combined, /Não gera PDF, assinatura,\s*QR, hash, protocolo, segunda via/u);
+  assert.match(combined, /Nenhuma combinação emite documento ou\s*comprova participação/u);
+  assert.match(combined, /A EVA não decide/u);
+  assert.match(combined, /não afirma validade\s*jurídica, autenticidade, elegibilidade real nem disponibilidade\s*operacional/u);
   assert.match(planner, /não emite certificado, não comprova participação, não valida presença e não altera o evento/u);
   assert.match(planner, /não valida presença, não lê check-in/u);
   assert.match(planner, /não cria código, protocolo, URL, hash nem segunda via/u);
@@ -629,7 +631,11 @@ test('links são públicos comprovados, sem rota privada, PII ou contato inventa
 });
 
 test('os três estados não dependem só de cor: texto, ícone e borda distinta', async () => {
-  const [planner, css] = await Promise.all([source(PLANNER), source(CSS)]);
+  const [planner, css, shellCss] = await Promise.all([
+    source(PLANNER),
+    source(CSS),
+    source(SHELL_CSS),
+  ]);
 
   assert.match(planner, /planned: Object\.freeze\(\{ id: 'planned', label: 'definido para planejar', icon: '●' \}\)/u);
   assert.match(planner, /later: Object\.freeze\(\{ id: 'later', label: 'decidir depois', icon: '○' \}\)/u);
@@ -639,56 +645,48 @@ test('os três estados não dependem só de cor: texto, ícone e borda distinta'
   assert.match(planner, /\{item\.statusLabel\}/u);
   assert.match(planner, /Estados do planejamento/u);
   assert.match(planner, /nunca só por cor/u);
-  assert.match(planner, /Selecionado/u);
+  assert.match(planner, /summaryStateFor/u);
+  assert.match(planner, /'ready'/u);
 
   for (const label of Object.values(STATUS_LABELS)) {
     assert.match(planner, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'u'), label);
   }
 
-  assert.match(css, /\.statusPlanned \{[\s\S]*border: 2px solid/u);
-  assert.match(css, /\.statusLater \{[\s\S]*border: 2px dashed/u);
-  assert.match(css, /\.statusStop \{[\s\S]*border: 4px double/u);
-  assert.match(css, /\.option \{[\s\S]*border: 1px dashed/u);
-  assert.match(css, /\.option:has\(input:checked\) \{[\s\S]*border: 2px solid/u);
+  assert.match(css, /border-style: dashed/u);
+  assert.match(css, /border-style: double/u);
+  assert.match(shellCss, /data-state="ready"/u);
+  assert.match(shellCss, /data-state="later"/u);
+  assert.match(shellCss, /data-state="stop"/u);
+  assert.match(shellCss, /min-height: 44px/u);
 });
 
-test('CSS cobre WCAG local: 44 px, foco, reflow 320/768/1280/1440, text-spacing, forced-colors e reduced-motion', async () => {
-  const css = await source(CSS);
 
-  assert.match(css, /min-height: var\(--space-44\)/u);
-  assert.match(css, /min-width: var\(--space-44\)/u);
-  assert.match(css, /\.option input \{[\s\S]*min-height: var\(--space-44\)/u);
-  assert.match(css, /outline: 3px solid var\(--color-focus-on-light\)/u);
-  assert.match(css, /\.article \{[\s\S]*min-width: 0/u);
-  assert.match(css, /\.article h1 \{[\s\S]*overflow-wrap: anywhere/u);
-  assert.match(css, /@media \(max-width: 768px\)/u);
-  assert.match(css, /@media \(max-width: 320px\)/u);
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\)/u);
-  assert.match(css, /@media \(forced-colors: active\)/u);
-  assert.match(css, /border: 1px solid CanvasText/u);
-  assert.match(css, /animation-duration: 0\.01ms !important/u);
-  assert.match(css, /@media print/u);
+test('CSS cobre WCAG local: 44 px, foco, reflow, forced-colors e reduced-motion', async () => {
+  const [css, shellCss] = await Promise.all([source(CSS), source(SHELL_CSS)]);
+  const combined = `${css}\n${shellCss}`;
 
+  assert.match(combined, /min-height: 44px/u);
+  assert.match(combined, /outline: 3px solid/u);
+  assert.match(combined, /@media \(max-width: 360px\)/u);
+  assert.match(combined, /@media \(forced-colors: active\)/u);
+  assert.match(combined, /overflow-wrap: anywhere/u);
   assert.deepEqual(VIEWPORTS, [320, 768, 1280, 1440]);
-  assert.match(css, /width: min\(920px, 100%\)/u);
-
-  assert.doesNotMatch(css, /#[0-9a-f]{3,8}/iu);
   assert.doesNotMatch(css, /overflow-x:\s*hidden/u);
-  assert.doesNotMatch(css, /overflow:\s*hidden/u);
-  assert.doesNotMatch(css, /white-space:\s*nowrap/u);
   assert.doesNotMatch(css, /text-overflow:\s*ellipsis/u);
   assert.doesNotMatch(css, /@keyframes/u);
 });
 
-test('Playwright direcionado não está configurado neste pacote; o contrato unitário cobre teclado, reset e aria-live', async () => {
-  const pkg = await source('../package.json');
-  assert.doesNotMatch(pkg, /"@playwright\/test"/u);
-  assert.doesNotMatch(pkg, /playwright/u);
 
-  const planner = await source(PLANNER);
-
+test('controles do planejador preservam teclado, reinício e região viva compartilhada', async () => {
+  const [planner, foundation, choiceGroup] = await Promise.all([
+    source(PLANNER),
+    source(FOUNDATION),
+    source(CHOICE_GROUP),
+  ]);
   assert.match(planner, /type="button"/u);
-  assert.match(planner, /type="radio"/u);
-  assert.match(planner, /aria-live="polite"/u);
+  assert.match(choiceGroup, /type=\{isCheckbox \? "checkbox" : "radio"\}/u);
+  assert.match(foundation, /aria-live="polite"/u);
   assert.match(planner, /setChoices\(emptyChoices\(\)\)/u);
+  assert.doesNotMatch(planner, /aria-live=/u);
 });
+

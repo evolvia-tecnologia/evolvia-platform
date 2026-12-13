@@ -1,6 +1,14 @@
 'use client';
 
+import Link from 'next/link';
 import { useMemo, useState } from 'react';
+
+import { LocalPlannerChoiceGroup } from '../../../components/local-planner-choice-group';
+import {
+  LocalPlannerShell,
+  LocalPlannerSummary,
+  type LocalPlannerState,
+} from '../../../components/local-planner-shell';
 import styles from './planejar-comunicacao.module.css';
 
 export type MomentId = 'confirmacao' | 'lembrete' | 'alteracao' | 'acesso' | 'pos-evento';
@@ -340,11 +348,20 @@ export function planCommunication(selection: PlannerSelection) {
   };
 }
 
+export function summaryStateFor(
+  plan: ReturnType<typeof planCommunication>,
+): LocalPlannerState {
+  if (!plan) return 'later';
+  if (plan.risks.length > 0) return 'stop';
+  return 'ready';
+}
+
 export default function CommunicationPlanner() {
   const [selection, setSelection] = useState(emptySelection);
   const [restarted, setRestarted] = useState(false);
 
   const plan = useMemo(() => planCommunication(selection), [selection]);
+  const summaryState = summaryStateFor(plan);
 
   const announcement = useMemo(() => {
     if (selection.moments.length === 0 && selection.channels.length === 0 && selection.needs.length === 0) {
@@ -358,15 +375,24 @@ export default function CommunicationPlanner() {
     return plan.announcement;
   }, [selection, plan, restarted]);
 
-  function toggle(groupId: 'moments' | 'channels' | 'needs', id: string) {
+  function updateGroup(groupId: 'moments' | 'channels' | 'needs', values: string[]) {
     setSelection((current) => {
       if (groupId === 'moments') {
-        return { ...current, moments: toggleOrdered(current.moments, id as MomentId, MOMENTS) };
+        return {
+          ...current,
+          moments: MOMENTS.map((item) => item.id).filter((id) => values.includes(id)),
+        };
       }
       if (groupId === 'channels') {
-        return { ...current, channels: toggleOrdered(current.channels, id as ChannelId, CHANNELS) };
+        return {
+          ...current,
+          channels: CHANNELS.map((item) => item.id).filter((id) => values.includes(id)),
+        };
       }
-      return { ...current, needs: toggleOrdered(current.needs, id as NeedId, NEEDS) };
+      return {
+        ...current,
+        needs: NEEDS.map((item) => item.id).filter((id) => values.includes(id)),
+      };
     });
   }
 
@@ -375,110 +401,158 @@ export default function CommunicationPlanner() {
     setRestarted(true);
   }
 
-  return <section className={styles.planner} aria-labelledby="planner-title">
-    <h2 id="planner-title">Montar o plano mínimo de comunicação</h2>
-    <p className={styles.plannerLead}>
-      Use opções fechadas. Não há campo livre, destinatário ou texto da mensagem.
-      O resultado só aparece depois de um momento e um canal e permanece só na memória desta página.
-    </p>
-
-    {GROUPS.map((group) => <fieldset key={group.id} className={styles.group} aria-describedby={group.hintId}>
-      <legend>{group.legend}</legend>
-      <p className={styles.fieldHint} id={group.hintId}>{group.hint}</p>
-      {group.options.map((option) => {
-        const selected = has(selection[group.id], option.id as never);
-        return <div key={option.id} className={styles.option}>
-          <input
-            id={`${group.id}-${option.id}`}
-            type="checkbox"
-            checked={selected}
-            onChange={() => toggle(group.id, option.id)}
-          />
-          <label htmlFor={`${group.id}-${option.id}`}>
-            <span className={styles.optionTitle}>
-              {option.label}
-              {selected ? <span className={styles.selectedMark}>Selecionado</span> : null}
+  return (
+    <LocalPlannerShell
+      eyebrow="AJUDA PÚBLICA · ORIENTAÇÃO LOCAL"
+      title="Planejar a comunicação do evento"
+      description="Defina momentos, canais e cuidados mínimos antes de abrir o Wizard. O plano aparece só nesta página, em português do Brasil, e some ao recarregar. Esta ferramenta é orientativa: não envia, não agenda, não configura canal e não coleta destinatário."
+    >
+      <div className={styles.layout}>
+        <div className={styles.questions}>
+          <div className={styles.notice} role="note">
+            <strong>Orientação local — sem persistência, sem envio e sem decisão automática.</strong>
+            <span>
+              As escolhas ficam apenas na memória deste navegador enquanto a página
+              permanece aberta. Não há conta, cookie, armazenamento local, telemetria
+              nem chamada de rede. A EVA pode orientar este plano, mas não aprova
+              nem dispara comunicação nesta ferramenta.
             </span>
-            <span className={styles.optionHelp}>{option.help}</span>
-          </label>
-        </div>;
-      })}
-    </fieldset>)}
+          </div>
 
-    <div className={`${styles.result} ${plan ? styles.resultReady : styles.resultStart}`}>
-      <div className={styles.resultHead}>
-        <h3 id="summary-title">Resumo do plano</h3>
-        <button type="button" className={styles.resetButton} onClick={restart}>
-          Reiniciar planejamento
-        </button>
-      </div>
-
-      <div role="status" aria-live="polite" aria-atomic="true" aria-labelledby="summary-title">
-        <p className={styles.announcement}>{announcement}</p>
-
-        {plan ? <>
-          <dl className={styles.summaryList}>
-            {plan.summary.map((item) => <div key={item.key}>
-              <dt>{item.key}</dt>
-              <dd>{item.value}</dd>
-            </div>)}
-          </dl>
-
-          <p className={styles.resultNote}>
-            O resumo separa conteúdo essencial, o que confirmar antes de enviar
-            e a decisão humana. Os três níveis aparecem por texto, ícone e estilo
-            de borda, nunca só por cor. Nada disso envia ou configura comunicação.
-          </p>
-
-          <ul className={styles.levelLegend} aria-label="Níveis de ação">
-            {Object.values(ACTION_LEVELS).map((level) => <li
-              key={level.id}
-              className={`${styles.levelItem} ${ACTION_CLASS[level.id]}`}
-            >
-              <span className={styles.attentionIcon} aria-hidden="true">{level.icon}</span>
-              <span>{level.label}</span>
-            </li>)}
-          </ul>
-
-          {plan.sections.map((section) => <section
-            key={section.id}
-            className={`${styles.actionSection} ${ACTION_CLASS[section.id]}`}
-            data-nivel={section.id}
-            aria-labelledby={`nivel-${section.id}-title`}
-          >
-            <h4 id={`nivel-${section.id}-title`} className={styles.checkpointHead}>
-              <span className={styles.attentionIcon} aria-hidden="true">{section.icon}</span>
-              <span className={styles.attentionLabel}>{section.label}</span>
-            </h4>
-            <ol className={styles.checkpoints}>
-              {section.items.map((item) => <li key={item.id} className={styles.checkpoint}>
-                <p className={styles.checkpointTitle}>{item.title}</p>
-                <p className={styles.checkpointDetail}>{item.detail}</p>
-              </li>)}
-            </ol>
-          </section>)}
-
-          <section className={styles.risks} aria-labelledby="risks-title">
-            <h4 id="risks-title">Orientações de risco</h4>
-            {plan.risks.length > 0 ? <ul className={styles.riskList}>
-              {plan.risks.map((risk) => <li key={risk.id} className={styles.risk} data-risk={risk.id}>
-                <p className={styles.checkpointHead}>
-                  <span className={styles.attentionIcon} aria-hidden="true">!</span>
-                  <span className={styles.attentionLabel}>Orientação de risco</span>
-                  <span className={styles.checkpointTitle}>{risk.title}</span>
-                </p>
-                <p className={styles.checkpointDetail}>{risk.text}</p>
-              </li>)}
-            </ul> : <p className={styles.resultNote}>
-              Nenhum risco automático foi sinalizado. A ausência de alerta não
-              certifica o envio nem a conformidade.
-            </p>}
+          <section className={styles.plannerIntro} aria-labelledby="planner-title">
+            <h2 id="planner-title">Montar o plano mínimo de comunicação</h2>
+            <p className={styles.plannerLead}>
+              Use opções fechadas. Não há campo livre, destinatário ou texto da mensagem.
+              O resultado só aparece depois de um momento e um canal e permanece só na memória desta página.
+            </p>
           </section>
-        </> : <p className={styles.resultNote}>
-          Selecione ao menos um momento e um canal para ver o resumo determinístico.
-          Os cuidados de conteúdo são opcionais e alteram riscos e confirmações.
-        </p>}
+
+          {GROUPS.map((group) => (
+            <LocalPlannerChoiceGroup
+              key={group.id}
+              mode="checkbox"
+              legend={group.legend}
+              hint={group.hint}
+              name={`communication-${group.id}`}
+              options={group.options.map((option) => ({
+                value: option.id,
+                label: option.label,
+                description: option.help,
+              }))}
+              values={[...selection[group.id]]}
+              onChange={(values) => updateGroup(group.id, values)}
+            />
+          ))}
+        </div>
+
+        <aside className={styles.result} aria-label="Resumo do planejamento">
+          <LocalPlannerSummary state={summaryState} title="Resumo do plano">
+            <p className={styles.announcement}>{announcement}</p>
+
+            {plan ? (
+              <>
+                <dl className={styles.summaryList}>
+                  {plan.summary.map((item) => (
+                    <div key={item.key}>
+                      <dt>{item.key}</dt>
+                      <dd>{item.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+
+                <p className={styles.resultNote}>
+                  O resumo separa conteúdo essencial, o que confirmar antes de enviar
+                  e a decisão humana. Os três níveis aparecem por texto, ícone e estilo
+                  de borda, nunca só por cor. Nada disso envia ou configura comunicação.
+                </p>
+
+                <ul className={styles.levelLegend} aria-label="Níveis de ação">
+                  {Object.values(ACTION_LEVELS).map((level) => (
+                    <li
+                      key={level.id}
+                      className={`${styles.levelItem} ${ACTION_CLASS[level.id]}`}
+                    >
+                      <span className={styles.attentionIcon} aria-hidden="true">{level.icon}</span>
+                      <span>{level.label}</span>
+                    </li>
+                  ))}
+                </ul>
+
+                {plan.sections.map((section) => (
+                  <section
+                    key={section.id}
+                    className={`${styles.actionSection} ${ACTION_CLASS[section.id]}`}
+                    data-nivel={section.id}
+                    aria-labelledby={`nivel-${section.id}-title`}
+                  >
+                    <h3 id={`nivel-${section.id}-title`} className={styles.checkpointHead}>
+                      <span className={styles.attentionIcon} aria-hidden="true">{section.icon}</span>
+                      <span className={styles.attentionLabel}>{section.label}</span>
+                    </h3>
+                    <ol className={styles.checkpoints}>
+                      {section.items.map((item) => (
+                        <li key={item.id} className={styles.checkpoint}>
+                          <p className={styles.checkpointTitle}>{item.title}</p>
+                          <p className={styles.checkpointDetail}>{item.detail}</p>
+                        </li>
+                      ))}
+                    </ol>
+                  </section>
+                ))}
+
+                <section className={styles.risks} aria-labelledby="risks-title">
+                  <h3 id="risks-title">Orientações de risco</h3>
+                  {plan.risks.length > 0 ? (
+                    <ul className={styles.riskList}>
+                      {plan.risks.map((risk) => (
+                        <li key={risk.id} className={styles.risk} data-risk={risk.id}>
+                          <p className={styles.checkpointHead}>
+                            <span className={styles.attentionIcon} aria-hidden="true">!</span>
+                            <span className={styles.attentionLabel}>Orientação de risco</span>
+                            <span className={styles.checkpointTitle}>{risk.title}</span>
+                          </p>
+                          <p className={styles.checkpointDetail}>{risk.text}</p>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className={styles.resultNote}>
+                      Nenhum risco automático foi sinalizado. A ausência de alerta não
+                      certifica o envio nem a conformidade.
+                    </p>
+                  )}
+                </section>
+              </>
+            ) : (
+              <p className={styles.resultNote}>
+                Selecione ao menos um momento e um canal para ver o resumo determinístico.
+                Os cuidados de conteúdo são opcionais e alteram riscos e confirmações.
+              </p>
+            )}
+          </LocalPlannerSummary>
+
+          <div className={styles.boundary} role="note">
+            <h2 id="limites-title">Limites desta página</h2>
+            <p>
+              O resumo não dispara e-mail, mensagem instantânea ou aviso na área
+              do participante. Não promete disponibilidade de canal, prazo, SLA,
+              entrega, template real nem conformidade jurídica. Continue pelas
+              rotas públicas já existentes; a autorização de qualquer envio
+              futuro continua humana.
+            </p>
+            <ul className={styles.nextLinks}>
+              <li><Link href="/eventos">Explorar eventos</Link></li>
+              <li><Link href="/">Voltar ao início</Link></li>
+              <li><Link href="/privacidade">Ler a minuta de Privacidade</Link></li>
+              <li><Link href="/termos-de-uso">Ler a minuta de Termos de Uso</Link></li>
+            </ul>
+          </div>
+
+          <button type="button" className={styles.restart} onClick={restart}>
+            Reiniciar planejamento
+          </button>
+        </aside>
       </div>
-    </div>
-  </section>;
+    </LocalPlannerShell>
+  );
 }

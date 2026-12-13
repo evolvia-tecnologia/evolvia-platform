@@ -1,6 +1,14 @@
 'use client';
 
+import Link from 'next/link';
 import { useMemo, useState } from 'react';
+
+import { LocalPlannerChoiceGroup } from '../../../components/local-planner-choice-group';
+import {
+  LocalPlannerShell,
+  LocalPlannerSummary,
+  type LocalPlannerState,
+} from '../../../components/local-planner-shell';
 import styles from './planejar-atendimento.module.css';
 
 export type MomentId = 'antes' | 'durante' | 'depois';
@@ -293,6 +301,20 @@ function labelsFor<T extends { id: string; label: string }>(options: readonly T[
   return options.filter((option) => ids.includes(option.id)).map((option) => option.label).join(', ');
 }
 
+function toChoiceOptions(options: readonly { id: string; label: string; help: string }[]) {
+  return options.map((option) => ({
+    value: option.id,
+    label: option.label,
+    description: option.help,
+  }));
+}
+
+export function summaryStateFor(overall: StatusId | null): LocalPlannerState {
+  if (!overall || overall === 'later') return 'later';
+  if (overall === 'stop') return 'stop';
+  return 'ready';
+}
+
 export function emptyChoices(): PlannerChoices {
   return {
     moments: [],
@@ -435,6 +457,7 @@ export default function SupportPlanner() {
 
   const plan = useMemo(() => planSupport(choices), [choices]);
   const nextStep = useMemo(() => nextStepFor(choices), [choices]);
+  const summaryState = summaryStateFor(plan?.overall ?? null);
 
   const announcement = useMemo(() => {
     if (
@@ -459,17 +482,17 @@ export default function SupportPlanner() {
     setChoices((current) => ({ ...current, [dimension]: value }));
   }
 
-  function toggleCheckbox(dimension: 'moments' | 'topics', id: string) {
+  function selectCheckbox(dimension: 'moments' | 'topics', values: string[]) {
     setChoices((current) => {
       if (dimension === 'moments') {
         return {
           ...current,
-          moments: toggleOrdered(current.moments, id as MomentId, MOMENT_OPTIONS),
+          moments: MOMENT_OPTIONS.map((item) => item.id).filter((id) => values.includes(id)),
         };
       }
       return {
         ...current,
-        topics: toggleOrdered(current.topics, id as TopicId, TOPIC_OPTIONS),
+        topics: TOPIC_OPTIONS.map((item) => item.id).filter((id) => values.includes(id)),
       };
     });
   }
@@ -479,140 +502,172 @@ export default function SupportPlanner() {
     setRestarted(true);
   }
 
-  return <section className={styles.planner} aria-labelledby="planner-title">
-    <h2 id="planner-title">Comparar o atendimento preliminar</h2>
-    <p className={styles.plannerLead}>
-      As seis dimensões usam opções fechadas, com decidir depois quando aplicável.
-      Não há campo livre. O resultado só aparece depois das seis escolhas e
-      permanece só na memória desta página.
-    </p>
-
-    {CHECKBOX_GROUPS.map((group) => <fieldset key={group.id} className={styles.group} aria-describedby={group.hintId}>
-      <legend>{group.legend}</legend>
-      <p className={styles.fieldHint} id={group.hintId}>{group.hint}</p>
-      {group.options.map((option) => {
-        const selected = has(choices[group.id] as readonly string[], option.id);
-        return <div key={option.id} className={styles.option}>
-          <input
-            id={`${group.id}-${option.id}`}
-            type="checkbox"
-            name={group.name}
-            checked={selected}
-            onChange={() => toggleCheckbox(group.id, option.id)}
-          />
-          <label htmlFor={`${group.id}-${option.id}`}>
-            <span className={styles.optionTitle}>
-              {option.label}
-              {selected ? <span className={styles.selectedMark}>Selecionado</span> : null}
+  return (
+    <LocalPlannerShell
+      eyebrow="AJUDA PÚBLICA · ORIENTAÇÃO LOCAL"
+      title="Planejar atendimento"
+      description="Compare momentos preliminares de suporte, canais só conceituais, grupos de dúvidas esperadas, uma faixa genérica de demanda, a necessidade de escalonamento humano e a alternativa acessível antes de configurar o evento. O resultado aparece só nesta página, em português do Brasil, e some ao recarregar. Esta ferramenta é orientativa: não envia mensagem, não abre chamado, não promete prazo e não oferece atendimento real."
+    >
+      <div className={styles.layout}>
+        <div className={styles.questions}>
+          <div className={styles.notice} role="note">
+            <strong>Orientação local — sem persistência e sem decisão automática.</strong>
+            <span>
+              As escolhas ficam apenas na memória deste navegador enquanto a página
+              permanece aberta. Não há conta, envio, cookie, armazenamento local,
+              rastreamento de uso, chamado, fila, prazo nem atendimento real.
+              A EVA pode orientar, mas não atende, não abre chamado e não dispara
+              mensagem nesta ferramenta. Esta página não afirma disponibilidade de
+              canal, tempo de resposta, resolução nem certificação.
             </span>
-            <span className={styles.optionHelp}>{option.help}</span>
-          </label>
-        </div>;
-      })}
-    </fieldset>)}
+          </div>
 
-    {RADIO_GROUPS.map((group) => <fieldset key={group.id} className={styles.group} aria-describedby={group.hintId}>
-      <legend>{group.legend}</legend>
-      <p className={styles.fieldHint} id={group.hintId}>{group.hint}</p>
-      {group.options.map((option) => {
-        const selected = choices[group.id] === option.id;
-        return <div key={option.id} className={styles.option}>
-          <input
-            id={`${group.id}-${option.id}`}
-            type="radio"
-            name={group.name}
-            checked={selected}
-            onChange={() => selectRadio(group.id, option.id)}
-          />
-          <label htmlFor={`${group.id}-${option.id}`}>
-            <span className={styles.optionTitle}>
-              {option.label}
-              {selected ? <span className={styles.selectedMark}>Selecionado</span> : null}
-            </span>
-            <span className={styles.optionHelp}>{option.help}</span>
-          </label>
-        </div>;
-      })}
-    </fieldset>)}
+          <section className={styles.plannerIntro} aria-labelledby="planner-title">
+            <h2 id="planner-title">Comparar o atendimento preliminar</h2>
+            <p className={styles.plannerLead}>
+              As seis dimensões usam opções fechadas, com decidir depois quando aplicável.
+              Não há campo livre. O resultado só aparece depois das seis escolhas e
+              permanece só na memória desta página.
+            </p>
+          </section>
 
-    <div className={`${styles.result} ${plan ? styles.resultReady : styles.resultStart}`}>
-      <div className={styles.resultHead}>
-        <h3 id="summary-title">Resumo das escolhas</h3>
-        <button type="button" className={styles.resetButton} onClick={restart}>
-          Reiniciar escolhas
-        </button>
-      </div>
+          {CHECKBOX_GROUPS.map((group) => (
+            <LocalPlannerChoiceGroup
+              key={group.id}
+              mode="checkbox"
+              legend={group.legend}
+              hint={group.hint}
+              name={group.name}
+              options={toChoiceOptions(group.options)}
+              values={[...choices[group.id]]}
+              onChange={(values) => selectCheckbox(group.id, values)}
+            />
+          ))}
 
-      <div role="status" aria-live="polite" aria-atomic="true" aria-labelledby="summary-title">
-        <p className={styles.announcement}>{announcement}</p>
+          {RADIO_GROUPS.map((group) => (
+            <LocalPlannerChoiceGroup
+              key={group.id}
+              legend={group.legend}
+              hint={group.hint}
+              name={group.name}
+              options={toChoiceOptions(group.options)}
+              value={choices[group.id]}
+              onChange={(value) => selectRadio(group.id, value)}
+            />
+          ))}
+        </div>
 
-        {plan ? <>
-          <p
-            className={`${styles.overall} ${STATUS_CLASS[plan.overall]}`}
-            data-status={plan.overall}
-          >
-            <span className={styles.statusIcon} aria-hidden="true">{plan.overallIcon}</span>
-            <span className={styles.statusLabel}>{plan.overallLabel}</span>
-          </p>
+        <aside className={styles.result} aria-label="Resumo do planejamento">
+          <LocalPlannerSummary state={summaryState} title="Resumo das escolhas">
+            <p className={styles.announcement}>{announcement}</p>
 
-          <dl className={styles.summaryList}>
-            {plan.dimensions.map((item) => <div
-              key={item.id}
-              className={STATUS_CLASS[item.status]}
-              data-status={item.status}
-            >
-              <dt>{item.title}</dt>
-              <dd>
-                <span className={styles.statusIcon} aria-hidden="true">{item.icon}</span>
-                <span className={styles.statusLabel}>{item.statusLabel}</span>
-                <span>{item.value}</span>
-              </dd>
-            </div>)}
-          </dl>
-
-          <p className={styles.resultNote}>
-            Os três estados aparecem por texto, ícone e estilo de borda, nunca só por cor.
-            Nada disso envia mensagem, abre chamado, promete prazo ou oferece atendimento real.
-          </p>
-
-          <ul className={styles.levelLegend} aria-label="Estados do planejamento">
-            {Object.values(STATUS).map((level) => <li
-              key={level.id}
-              className={`${styles.levelItem} ${STATUS_CLASS[level.id]}`}
-            >
-              <span className={styles.statusIcon} aria-hidden="true">{level.icon}</span>
-              <span>{level.label}</span>
-            </li>)}
-          </ul>
-
-          {plan.stopRules.length > 0 ? <>
-            <h4 className={styles.stopTitle} id="stop-rules-title">Regras de parada</h4>
-            <ol className={styles.checkpoints} aria-labelledby="stop-rules-title">
-              {plan.stopRules.map((item) => <li
-                key={item.id}
-                className={`${styles.checkpoint} ${STATUS_CLASS[item.status]}`}
-                data-status={item.status}
-                data-stop={item.id}
-              >
-                <p className={styles.checkpointHead}>
-                  <span className={styles.statusIcon} aria-hidden="true">{item.icon}</span>
-                  <span className={styles.statusLabel}>{item.statusLabel}</span>
-                  <span className={styles.checkpointTitle}>{item.title}</span>
+            {plan ? (
+              <>
+                <p
+                  className={`${styles.overall} ${STATUS_CLASS[plan.overall]}`}
+                  data-status={plan.overall}
+                >
+                  <span className={styles.statusIcon} aria-hidden="true">{plan.overallIcon}</span>
+                  <span className={styles.statusLabel}>{plan.overallLabel}</span>
                 </p>
-                <p className={styles.checkpointDetail}>{item.detail}</p>
-              </li>)}
-            </ol>
-          </> : <p className={styles.resultNote}>
-            Nenhuma regra de parada nesta combinação. Confirme as escolhas com a
-            pessoa responsável antes de configurar o evento. Nenhuma combinação
-            abre chamado ou promete atendimento.
-          </p>}
-        </> : <p className={styles.resultNote}>
-          {nextStep
-            ? `Combinação incompleta. Próximo passo: ${nextStep}`
-            : 'Escolha as seis dimensões para ver o resumo determinístico.'}
-        </p>}
+
+                <dl className={styles.summaryList}>
+                  {plan.dimensions.map((item) => (
+                    <div
+                      key={item.id}
+                      className={STATUS_CLASS[item.status]}
+                      data-status={item.status}
+                    >
+                      <dt>{item.title}</dt>
+                      <dd>
+                        <span className={styles.statusIcon} aria-hidden="true">{item.icon}</span>
+                        <span className={styles.statusLabel}>{item.statusLabel}</span>
+                        <span>{item.value}</span>
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+
+                <p className={styles.resultNote}>
+                  Os três estados aparecem por texto, ícone e estilo de borda, nunca só por cor.
+                  Nada disso envia mensagem, abre chamado, promete prazo ou oferece atendimento real.
+                </p>
+
+                <ul className={styles.levelLegend} aria-label="Estados do planejamento">
+                  {Object.values(STATUS).map((level) => (
+                    <li
+                      key={level.id}
+                      className={`${styles.levelItem} ${STATUS_CLASS[level.id]}`}
+                    >
+                      <span className={styles.statusIcon} aria-hidden="true">{level.icon}</span>
+                      <span>{level.label}</span>
+                    </li>
+                  ))}
+                </ul>
+
+                {plan.stopRules.length > 0 ? (
+                  <>
+                    <h3 className={styles.stopTitle} id="stop-rules-title">Regras de parada</h3>
+                    <ol className={styles.checkpoints} aria-labelledby="stop-rules-title">
+                      {plan.stopRules.map((item) => (
+                        <li
+                          key={item.id}
+                          className={`${styles.checkpoint} ${STATUS_CLASS[item.status]}`}
+                          data-status={item.status}
+                          data-stop={item.id}
+                        >
+                          <p className={styles.checkpointHead}>
+                            <span className={styles.statusIcon} aria-hidden="true">{item.icon}</span>
+                            <span className={styles.statusLabel}>{item.statusLabel}</span>
+                            <span className={styles.checkpointTitle}>{item.title}</span>
+                          </p>
+                          <p className={styles.checkpointDetail}>{item.detail}</p>
+                        </li>
+                      ))}
+                    </ol>
+                  </>
+                ) : (
+                  <p className={styles.resultNote}>
+                    Nenhuma regra de parada nesta combinação. Confirme as escolhas com a
+                    pessoa responsável antes de configurar o evento. Nenhuma combinação
+                    abre chamado ou promete atendimento.
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className={styles.resultNote}>
+                {nextStep
+                  ? `Combinação incompleta. Próximo passo: ${nextStep}`
+                  : 'Escolha as seis dimensões para ver o resumo determinístico.'}
+              </p>
+            )}
+          </LocalPlannerSummary>
+
+          <div className={styles.boundary} role="note">
+            <h2 id="limites-title">Limites desta página</h2>
+            <p>
+              O resumo não envia mensagem, não abre chamado, não promete prazo e
+              não oferece atendimento real. Não pede nome, e-mail, telefone,
+              endereço, assunto, mensagem, necessidade individual, texto livre ou
+              dado pessoal. Não cria equipe, responsável real, escala, contato,
+              canal, resposta automática ou histórico. Independente da combinação,
+              o resultado só descreve o que está definido para planejar, o que
+              ficou para decidir depois e o que exige pare e confirme. Nenhuma combinação
+              abre chamado ou promete atendimento.
+            </p>
+            <ul className={styles.nextLinks}>
+              <li><Link href="/eventos">Explorar eventos</Link></li>
+              <li><Link href="/">Voltar ao início</Link></li>
+              <li><Link href="/privacidade">Ler a minuta de Privacidade</Link></li>
+              <li><Link href="/termos-de-uso">Ler a minuta de Termos de Uso</Link></li>
+            </ul>
+          </div>
+
+          <button type="button" className={styles.restart} onClick={restart}>
+            Reiniciar escolhas
+          </button>
+        </aside>
       </div>
-    </div>
-  </section>;
+    </LocalPlannerShell>
+  );
 }
