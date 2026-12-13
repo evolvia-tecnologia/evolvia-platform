@@ -1,6 +1,14 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useMemo, useRef, useState } from 'react';
+
+import { LocalPlannerChoiceGroup } from '../../../components/local-planner-choice-group';
+import {
+  LocalPlannerShell,
+  LocalPlannerSummary,
+  type LocalPlannerState,
+} from '../../../components/local-planner-shell';
 import styles from './planejar-privacidade.module.css';
 
 export type PurposeId =
@@ -201,11 +209,6 @@ const DIMENSIONS = Object.freeze([
   },
 ] as const);
 
-const STATUS_CLASS = {
-  planned: styles.statusPlanned,
-  later: styles.statusLater,
-  stop: styles.statusStop,
-} as const;
 
 const INITIAL_ANNOUNCEMENT =
   'Nenhuma escolha feita. O resumo aparece quando as quatro dimensões estiverem definidas.';
@@ -337,12 +340,37 @@ export function planPrivacy(choices: PlannerChoices) {
   };
 }
 
+
+function toChoiceOptions(options: readonly { id: string; label: string; help: string }[]) {
+  return options.map((option) => ({
+    value: option.id,
+    label: option.label,
+    description: option.help,
+  }));
+}
+
+function summaryStateFor(overall: StatusId | null): LocalPlannerState {
+  if (!overall) return 'later';
+  if (overall === 'planned') return 'ready';
+  return overall;
+}
+
+function summaryTitleFor(overall: StatusId | null, nextStep: string | null) {
+  if (!overall) return 'Continue o planejamento';
+  if (overall === 'planned') return 'Definido para planejar';
+  if (overall === 'later') return 'Decisões registradas para depois';
+  return 'Pare e confirme';
+}
+
 export default function PrivacyPlanner() {
   const [choices, setChoices] = useState(emptyChoices);
   const [restarted, setRestarted] = useState(false);
+  const questionsRef = useRef<HTMLDivElement>(null);
 
   const plan = useMemo(() => planPrivacy(choices), [choices]);
   const nextStep = useMemo(() => nextStepFor(choices), [choices]);
+  const summaryState = summaryStateFor(plan?.overall ?? null);
+  const summaryTitle = summaryTitleFor(plan?.overall ?? null, nextStep);
 
   const announcement = useMemo(() => {
     if (!choices.purpose && !choices.data && !choices.retention && !choices.sharing) {
@@ -363,118 +391,116 @@ export default function PrivacyPlanner() {
   function restart() {
     setChoices(emptyChoices());
     setRestarted(true);
+    questionsRef.current
+      ?.querySelector<HTMLInputElement>('input[name="privacy-planner-purpose"]')
+      ?.focus();
   }
 
-  return <section className={styles.planner} aria-labelledby="planner-title">
-    <h2 id="planner-title">Comparar decisões mínimas de privacidade</h2>
-    <p className={styles.plannerLead}>
-      As quatro dimensões usam opções fechadas, com decidir depois quando aplicável.
-      Não há campo livre. O resultado só aparece depois das quatro escolhas e
-      permanece só na memória desta página.
-    </p>
-
-    {DIMENSIONS.map((dimension) => <fieldset key={dimension.id} className={styles.group} aria-describedby={dimension.hintId}>
-      <legend>{dimension.legend}</legend>
-      <p className={styles.fieldHint} id={dimension.hintId}>{dimension.hint}</p>
-      {dimension.options.map((option) => {
-        const selected = choices[dimension.id] === option.id;
-        return <div key={option.id} className={styles.option}>
-          <input
-            id={`${dimension.id}-${option.id}`}
-            type="radio"
-            name={dimension.name}
-            checked={selected}
-            onChange={() => select(dimension.id, option.id)}
-          />
-          <label htmlFor={`${dimension.id}-${option.id}`}>
-            <span className={styles.optionTitle}>
-              {option.label}
-              {selected ? <span className={styles.selectedMark}>Selecionado</span> : null}
-            </span>
-            <span className={styles.optionHelp}>{option.help}</span>
-          </label>
-        </div>;
-      })}
-    </fieldset>)}
-
-    <div className={`${styles.result} ${plan ? styles.resultReady : styles.resultStart}`}>
-      <div className={styles.resultHead}>
-        <h3 id="summary-title">Resumo das escolhas</h3>
-        <button type="button" className={styles.resetButton} onClick={restart}>
-          Reiniciar escolhas
-        </button>
-      </div>
-
-      <div role="status" aria-live="polite" aria-atomic="true" aria-labelledby="summary-title">
-        <p className={styles.announcement}>{announcement}</p>
-
-        {plan ? <>
-          <p
-            className={`${styles.overall} ${STATUS_CLASS[plan.overall]}`}
-            data-status={plan.overall}
-          >
-            <span className={styles.statusIcon} aria-hidden="true">{plan.overallIcon}</span>
-            <span className={styles.statusLabel}>{plan.overallLabel}</span>
+  return (
+    <LocalPlannerShell
+      eyebrow="Ajuda pública · orientação local"
+      title="Planejar privacidade"
+      description="Prepare decisões mínimas de privacidade antes de configurar a ficha do evento. Classifique uma finalidade inicial, a categoria mínima de dados prevista, uma diretriz preliminar de retenção e se haverá compartilhamento operacional com fornecedor. O resultado aparece só nesta página, em português do Brasil, e some ao recarregar. Esta ferramenta é orientativa: não coleta, não salva, não transmite, não autoriza tratamento, não altera política e não configura o evento."
+    >
+      <div className={styles.layout}>
+        <div className={styles.questions} ref={questionsRef}>
+          <p className={styles.plannerLead}>
+            As quatro dimensões usam opções fechadas, com decidir depois quando aplicável. Não há campo livre. O resultado só aparece depois das quatro escolhas e permanece só na memória desta página.
           </p>
+          
+          {DIMENSIONS.map((dimension) => (
+            <LocalPlannerChoiceGroup
+              key={dimension.id}
+              legend={dimension.legend}
+              hint={dimension.hint}
+              name={dimension.name}
+              options={toChoiceOptions(dimension.options)}
+              value={choices[dimension.id]}
+              onChange={(value) => select(dimension.id, value)}
+            />
+          ))}
+        </div>
 
-          <dl className={styles.summaryList}>
-            {plan.dimensions.map((item) => <div
-              key={item.id}
-              className={STATUS_CLASS[item.status]}
-              data-status={item.status}
-            >
-              <dt>{item.title}</dt>
-              <dd>
-                <span className={styles.statusIcon} aria-hidden="true">{item.icon}</span>
-                <span className={styles.statusLabel}>{item.statusLabel}</span>
-                <span>{item.value}</span>
-              </dd>
-            </div>)}
-          </dl>
-
-          <p className={styles.resultNote}>
-            Os três estados aparecem por texto, ícone e estilo de borda, nunca só por cor.
-            Nada disso coleta, salva, transmite, autoriza tratamento, altera política ou configura o evento.
-          </p>
-
-          <ul className={styles.levelLegend} aria-label="Estados do planejamento">
-            {Object.values(STATUS).map((level) => <li
-              key={level.id}
-              className={`${styles.levelItem} ${STATUS_CLASS[level.id]}`}
-            >
-              <span className={styles.statusIcon} aria-hidden="true">{level.icon}</span>
-              <span>{level.label}</span>
-            </li>)}
-          </ul>
-
-          {plan.stopRules.length > 0 ? <>
-            <h4 className={styles.stopTitle} id="stop-rules-title">Regras de parada</h4>
-            <ol className={styles.checkpoints} aria-labelledby="stop-rules-title">
-              {plan.stopRules.map((item) => <li
-                key={item.id}
-                className={`${styles.checkpoint} ${STATUS_CLASS[item.status]}`}
-                data-status={item.status}
-                data-stop={item.id}
-              >
-                <p className={styles.checkpointHead}>
-                  <span className={styles.statusIcon} aria-hidden="true">{item.icon}</span>
-                  <span className={styles.statusLabel}>{item.statusLabel}</span>
-                  <span className={styles.checkpointTitle}>{item.title}</span>
+        <aside className={styles.result} aria-label="Resumo do planejamento">
+          <LocalPlannerSummary state={summaryState} title={summaryTitle}>
+            <p className={styles.announcement}>{announcement}</p>
+            {plan ? (
+              <>
+                <p>
+                  Estado geral: {plan.overallLabel}. Os três estados aparecem por
+                  texto e ícone, nunca só por cor.
                 </p>
-                <p className={styles.checkpointDetail}>{item.detail}</p>
-              </li>)}
-            </ol>
-          </> : <p className={styles.resultNote}>
-            Nenhuma regra de parada nesta combinação. Confirme as escolhas com a
-            pessoa responsável antes de configurar o evento. A ausência de alerta
-            não afirma conformidade.
-          </p>}
-        </> : <p className={styles.resultNote}>
-          {nextStep
-            ? `Combinação incompleta. Próximo passo: ${nextStep}`
-            : 'Escolha as quatro dimensões para ver o resumo determinístico.'}
-        </p>}
+                <dl className={styles.summaryList}>
+                  {plan.dimensions.map((item) => (
+                    <div key={item.id} data-status={item.status}>
+                      <dt>{item.title}</dt>
+                      <dd>
+                        <span className={styles.statusIcon} aria-hidden="true">{item.icon}</span>
+                        <span className={styles.statusLabel}>{item.statusLabel}</span>
+                        <span>{item.value}</span>
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+                <ul className={styles.levelLegend} aria-label="Estados do planejamento">
+                  {Object.values(STATUS).map((level) => (
+                    <li key={level.id} className={styles.levelItem} data-status={level.id}>
+                      <span className={styles.statusIcon} aria-hidden="true">{level.icon}</span>
+                      <span>{level.label}</span>
+                    </li>
+                  ))}
+                </ul>
+                {plan.stopRules.length > 0 ? (
+                  <>
+                    <h3 id="stop-rules-title">Regras de parada</h3>
+                    <ol className={styles.checkpoints} aria-labelledby="stop-rules-title">
+                      {plan.stopRules.map((item) => (
+                        <li
+                          key={item.id}
+                          className={styles.checkpoint}
+                          data-status={item.status}
+                          data-stop={item.id}
+                        >
+                          <p className={styles.checkpointHead}>
+                            <span className={styles.statusIcon} aria-hidden="true">{item.icon}</span>
+                            <span className={styles.statusLabel}>{item.statusLabel}</span>
+                            <span>{item.title}</span>
+                          </p>
+                          <p className={styles.checkpointDetail}>{item.detail}</p>
+                        </li>
+                      ))}
+                    </ol>
+                  </>
+                ) : (
+                  <p>Nenhuma regra de parada nesta combinação. Confirme as escolhas com a pessoa responsável antes de configurar o evento. A ausência de alerta não afirma conformidade.</p>
+                )}
+              </>
+            ) : (
+              <p>
+                {nextStep
+                  ? `Combinação incompleta. Próximo passo: ${nextStep}`
+                  : 'Complete as escolhas para ver o resumo determinístico.'}
+              </p>
+            )}
+          </LocalPlannerSummary>
+
+          <div className={styles.boundary} role="note">
+            <h2>Limites desta ferramenta</h2>
+            <p>Orientação local — sem persistência e sem decisão automática. As escolhas ficam apenas na memória deste navegador enquanto a página permanece aberta. Não há conta, envio, cookie, armazenamento local, rastreamento de uso nem publicação real. A EVA não decide; a autorização continua humana. Esta página não substitui a minuta de Privacidade e não afirma conformidade.</p>
+<p>O resumo não coleta nome, e-mail, telefone, documento, empresa ou necessidade de acessibilidade. Não escolhe base legal, não fixa prazo jurídico, não registra aceite e não altera Termos ou Privacidade. Não cria ficha, inscrição, credencial, certificado, fornecedor, integração, contrato, evento ou publicação. Independente da combinação, o resultado só descreve o que está definido para planejar, o que ficou para decidir depois e o que exige pare e confirme. Nenhuma combinação afirma conformidade automática.</p>
+            <ul className={styles.nextLinks}>
+              <li><Link href="/eventos">Explorar eventos</Link></li>
+              <li><Link href="/">Voltar ao início</Link></li>
+              <li><Link href="/privacidade">Ler a minuta de Privacidade</Link></li>
+              <li><Link href="/termos-de-uso">Ler a minuta de Termos de Uso</Link></li>
+            </ul>
+          </div>
+
+          <button className={styles.restart} type="button" onClick={restart}>
+            Reiniciar escolhas
+          </button>
+        </aside>
       </div>
-    </div>
-  </section>;
+    </LocalPlannerShell>
+  );
 }

@@ -8,11 +8,14 @@ async function source(path) {
 
 const PAGE = '../app/ajuda/planejar-credenciamento/page.tsx';
 const PLANNER = '../app/ajuda/planejar-credenciamento/credentialing-planner.tsx';
-const CSS = '../app/ajuda/operational-planner.module.css';
+const CSS = '../app/ajuda/planejar-credenciamento/operational-planner.module.css';
+const FOUNDATION = '../components/local-planner-shell.tsx';
+const CHOICE_GROUP = '../components/local-planner-choice-group.tsx';
+const SHELL_CSS = '../components/local-planner-shell.module.css';
 
 const ALLOWED_HREFS = Object.freeze([
-  '#main-content',
   '/',
+  '/ajuda',
   '/eventos',
   '/privacidade',
   '/termos-de-uso',
@@ -155,23 +158,17 @@ function planCredentialing(choices) {
   };
 }
 
-test('página server expõe skip-link, um main focável, um h1 e metadata conservadora', async () => {
+test('página server fica fina: metadata e render do planejador, sem layout público duplicado', async () => {
   const page = await source(PAGE);
-  const mains = [...page.matchAll(/<main\b/gu)];
-  const headings = [...page.matchAll(/<h1\b/gu)];
 
   assert.doesNotMatch(page, /['"]use client['"]/u);
-  assert.match(page, /className="skip-link" href="#main-content"/u);
-  assert.match(page, /<main className=\{styles\.main\} id="main-content" tabIndex=\{-1\}/u);
-  assert.equal(mains.length, 1);
-  assert.equal(headings.length, 1);
-  assert.match(page, /<h1>Planejar credenciamento<\/h1>/u);
-  assert.match(page, /Pular para o conteúdo principal/u);
+  assert.doesNotMatch(page, /skip-link/u);
+  assert.doesNotMatch(page, /PublicSiteHeader/u);
+  assert.doesNotMatch(page, /<main\b/u);
+  assert.doesNotMatch(page, /<h1\b/u);
   assert.match(page, /title: 'Planejar credenciamento — orientação local'/u);
   assert.doesNotMatch(page, /\| Evolvia/u);
   assert.match(page, /robots: \{ index: false, follow: false \}/u);
-  assert.match(page, /from ['"].*public-site-header['"]/u);
-  assert.match(page, /<PublicSiteHeader current="legal" \/>/u);
   assert.match(page, /<CredentialingPlanner \/>/u);
 });
 
@@ -179,18 +176,25 @@ test('componente cliente isola as cinco dimensões com fieldset, legend, hint, r
   const planner = await source(PLANNER);
 
   assert.match(planner, /['"]use client['"]/u);
-  assert.equal([...planner.matchAll(/<fieldset\b/gu)].length, 1);
-  assert.match(planner, /DIMENSIONS\.map\(\(dimension\) => <fieldset/u);
-  assert.match(planner, /<legend>\{dimension\.legend\}<\/legend>/u);
-  assert.match(planner, /aria-describedby=\{dimension\.hintId\}/u);
-  assert.match(planner, /htmlFor=\{`\$\{dimension\.id\}-\$\{option\.id\}`\}/u);
-  assert.match(planner, /type="radio"/u);
+  assert.match(planner, /LocalPlannerShell/u);
+  assert.match(planner, /LocalPlannerChoiceGroup/u);
+  assert.match(planner, /LocalPlannerSummary/u);
+  assert.equal([...planner.matchAll(/<fieldset\b/gu)].length, 0);
+  assert.match(planner, /DIMENSIONS\.map\(\(dimension\) => \(/u);
+  assert.match(planner, /legend=\{dimension\.legend\}/u);
+  assert.match(planner, /hint=\{dimension\.hint\}/u);
+  assert.match(planner, /value: option\.id/u);
+  assert.match(planner, /description: option\.help/u);
+  assert.doesNotMatch(planner, /type="radio"/u);
   assert.match(planner, /<button type="button"[^>]*onClick=\{restart\}/u);
   assert.match(planner, /Reiniciar escolhas/u);
-  assert.match(planner, /aria-live="polite"/u);
-  assert.match(planner, /role="status"/u);
-  assert.match(planner, /aria-atomic="true"/u);
+  assert.equal((planner.match(/aria-live=/g) ?? []).length, 0);
+  assert.doesNotMatch(planner, /role="status"/u);
   assert.doesNotMatch(planner, /aria-live="assertive"/u);
+  const foundation = await source(FOUNDATION);
+  assert.match(foundation, /role="status"/u);
+  assert.match(foundation, /aria-live="polite"/u);
+  assert.match(foundation, /aria-atomic="true"/u);
   assert.doesNotMatch(planner, /<textarea\b/u);
   assert.doesNotMatch(planner, /type="text"|type="email"|type="tel"|type="url"|type="number"|type="file"|type="search"/u);
   assert.doesNotMatch(planner, /<select\b/u);
@@ -525,7 +529,8 @@ test('reinício restaura o estado inicial e o anuncia via aria-live', async () =
   assert.match(planner, /Reiniciar escolhas/u);
   assert.match(planner, /Escolhas reiniciadas\. Nenhum resumo está visível\./u);
   assert.match(planner, /Nenhuma escolha feita\. O resumo aparece quando as cinco dimensões estiverem definidas\./u);
-  assert.match(planner, /aria-live="polite"/u);
+  assert.equal((planner.match(/aria-live=/g) ?? []).length, 0);
+  assert.match(planner, /LocalPlannerSummary/u);
   assert.doesNotMatch(planner, /useEffect/u);
 });
 
@@ -550,13 +555,13 @@ test('texto anti-claims deixa claro que a ferramenta não faz check-in, não val
   const [page, planner] = await Promise.all([source(PAGE), source(PLANNER)]);
   const combined = `${page}\n${planner}`;
 
-  assert.match(page, /ferramenta é orientativa/u);
-  assert.match(page, /não faz check-in, não\s*valida QR, não imprime, não cria credencial e não registra presença/u);
-  assert.match(page, /sem persistência/u);
-  assert.match(page, /Não configura dispositivo,\s*impressora, leitor, rede/u);
-  assert.match(page, /Nenhuma combinação autoriza operação real/u);
-  assert.match(page, /A EVA não decide/u);
-  assert.match(page, /não afirma disponibilidade operacional, compatibilidade\s*de hardware nem certificação de acessibilidade/u);
+  assert.match(planner, /ferramenta é orientativa/u);
+  assert.match(combined, /não faz check-in, não\s*valida QR, não imprime, não cria credencial e não registra presença/u);
+  assert.match(combined, /sem persistência/u);
+  assert.match(combined, /Não configura dispositivo,\s*impressora, leitor, rede/u);
+  assert.match(combined, /Nenhuma combinação autoriza operação real/u);
+  assert.match(combined, /A EVA não decide/u);
+  assert.match(combined, /não afirma disponibilidade operacional, compatibilidade\s*de hardware nem certificação de acessibilidade/u);
   assert.match(planner, /não faz check-in, não valida QR, não imprime, não cria credencial e não registra presença/u);
   assert.match(planner, /não lê, não valida e não pede QR/u);
   assert.match(planner, /não certifica acessibilidade/u);
@@ -599,7 +604,6 @@ test('os três estados não dependem só de cor: texto, ícone e borda distinta'
   assert.match(planner, /\{item\.statusLabel\}/u);
   assert.match(planner, /Estados do planejamento/u);
   assert.match(planner, /nunca só por cor/u);
-  assert.match(planner, /Selecionado/u);
 
   for (const label of Object.values(STATUS_LABELS)) {
     assert.match(planner, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'u'), label);
@@ -619,8 +623,10 @@ test('CSS cobre WCAG local: 44 px, foco, reflow 320/768/1280/1440, text-spacing,
   assert.match(css, /min-width: var\(--space-44\)/u);
   assert.match(css, /\.option input \{[\s\S]*min-height: var\(--space-44\)/u);
   assert.match(css, /outline: 3px solid var\(--color-focus-on-light\)/u);
-  assert.match(css, /\.article \{[\s\S]*min-width: 0/u);
-  assert.match(css, /\.article h1 \{[\s\S]*overflow-wrap: anywhere/u);
+  const shellCss = await source(SHELL_CSS);
+  assert.match(css + '\n' + shellCss, /min-width:\s*0|overflow-wrap:\s*anywhere/u);
+  assert.match(shellCss, /overflow-wrap:\s*anywhere/u);
+  assert.match(shellCss, /min-height:\s*44px/u);
   assert.match(css, /@media \(max-width: 768px\)/u);
   assert.match(css, /@media \(max-width: 320px\)/u);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/u);
@@ -643,7 +649,9 @@ test('CSS cobre WCAG local: 44 px, foco, reflow 320/768/1280/1440, text-spacing,
 test('controles do planejador preservam teclado, reinício e aria-live', async () => {
   const planner = await source(PLANNER);
   assert.match(planner, /type="button"/u);
-  assert.match(planner, /type="radio"/u);
-  assert.match(planner, /aria-live="polite"/u);
+  assert.match(planner, /LocalPlannerChoiceGroup/u);
+  assert.equal((planner.match(/aria-live=/g) ?? []).length, 0);
   assert.match(planner, /setChoices\(emptyChoices\(\)\)/u);
+  const choiceGroup = await source(CHOICE_GROUP);
+  assert.match(choiceGroup, /type=\{isCheckbox \? "checkbox" : "radio"\}/u);
 });
