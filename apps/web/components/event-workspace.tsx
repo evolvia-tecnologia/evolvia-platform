@@ -233,17 +233,24 @@ export default function EventWorkspace({
   section,
   payload: providedPayload,
   contentTag = 'main',
+  reportSlug: reportSlugProp,
   children,
 }: {
   eventId: string;
   section: EventFlowSection;
   payload?: WorkspacePayload | null;
   contentTag?: 'main' | 'div';
+  /** Slug de /painel/relatorios/[slug] para EVA e breadcrumb. */
+  reportSlug?: string | null;
   children: ReactNode;
 }) {
   const router = useRouter();
   const pathname = usePathname() ?? '';
   const eventId = requestedEventId || '';
+  const reportSlug = reportSlugProp
+    ?? pathname.match(/\/painel\/relatorios\/([^/?#]+)/u)?.[1]
+    ?? null;
+  const deskMode = pathname.match(/\/painel\/check-in\/([^/?#]+)/u)?.[1] ?? null;
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const headerRef = useRef<HTMLElement>(null);
   const [view, setView] = useState(() => {
@@ -563,7 +570,7 @@ export default function EventWorkspace({
             && section !== 'financial'
             && section !== 'scientific'
             && section !== 'certificates' ? (
-            <EvaScreenSupport guide={evaGuideForWorkspaceSection(section)} />
+            <EvaScreenSupport guide={evaGuideForWorkspaceSection(section, reportSlug, deskMode)} />
           ) : null}
         </div>
       </Content>

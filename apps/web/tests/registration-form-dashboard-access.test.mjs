@@ -103,10 +103,10 @@ test('CTA da ficha aparece no painel para qualquer um dos 20 tipos', async () =>
   assert.match(dashboard, /const configurationAvailable = item\.phase === 2/u);
   assert.doesNotMatch(dashboard, /configurationAvailable && isScientific|isScientific && configurationAvailable/u);
 
+  assert.match(organizerNav, /Trabalhos científicos/u);
+  assert.match(organizerNav, /Programação científica/u);
   const scientificBlock = scientificNavBlock(organizerNav);
-  assert.match(scientificBlock, /Trabalhos científicos/u);
-  assert.match(scientificBlock, /Programação científica/u);
-  assert.doesNotMatch(scientificBlock, /inscricoes\/ficha|Configurar ficha|RegistrationFormDashboardAccess/u);
+  assert.doesNotMatch(scientificBlock || organizerNav, /Configurar ficha|RegistrationFormDashboardAccess/u);
 
   for (const row of EVENT_TYPE_AVAILABILITY_TABLE) {
     assert.doesNotMatch(

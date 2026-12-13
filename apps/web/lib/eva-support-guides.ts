@@ -5,6 +5,9 @@ export type EvaSupportGuideId =
   | 'registration'
   | 'kiosk'
   | 'desk'
+  | 'deskReader'
+  | 'deskLabels'
+  | 'deskPrint'
   | 'registrations'
   | 'help'
   | 'invitation'
@@ -15,7 +18,17 @@ export type EvaSupportGuideId =
   | 'communication'
   | 'exhibitorCentral'
   | 'caex'
-  | 'reports';
+  | 'reports'
+  | 'reportsOverview'
+  | 'reportsRegistration'
+  | 'reportsFinancial'
+  | 'reportsAttendance'
+  | 'reportsCredentials'
+  | 'reportsScientific'
+  | 'reportsBenefits'
+  | 'reportsVisits'
+  | 'reportsExports'
+  | 'reportsFields';
 
 type EvaSupportGuide = {
   context: string;
@@ -165,10 +178,133 @@ export const EVA_SUPPORT_GUIDES: Record<EvaSupportGuideId, EvaSupportGuide> = {
       { question: 'Você envia este relatório para fora?', answer: keptHere },
     ],
   },
+  reportsOverview: {
+    context: 'Visão consolidada',
+    intro: 'Posso orientar a leitura do resumo. Não misturo gestão operacional com estes indicadores.',
+    questions: [
+      { question: 'Por onde começo?', answer: 'Use os atalhos desta página ou o menu Relatórios para abrir um recorte específico. Cada URL mostra só o assunto escolhido.' },
+      { question: 'Posso exportar daqui?', answer: 'Sim. Os botões de exportação desta tela seguem o recorte consolidado disponível.' },
+      { question: 'Você abre fichas individuais?', answer: keptHere },
+    ],
+  },
+  reportsRegistration: {
+    context: 'Relatório de inscrições',
+    intro: 'Posso explicar categorias e situações. Não altero inscrições por esta conversa.',
+    questions: [
+      { question: 'Confirmadas incluem pendentes?', answer: 'Não. Situações pendentes, expiradas e canceladas aparecem no recorte de situação; os demais usam confirmadas.' },
+      { question: 'Onde gerencio inscritos?', answer: 'Use o atalho para a gestão de inscrições. Esta página permanece em Relatórios.' },
+      { question: 'Você lista nomes aqui?', answer: keptHere },
+    ],
+  },
+  reportsFinancial: {
+    context: 'Relatório financeiro',
+    intro: 'Posso explicar valores agregados do checkout. Não movo dinheiro nem emito nota.',
+    questions: [
+      { question: 'Recebido é caixa?', answer: 'Não. É pagamento confirmado no checkout, sem caixa presencial nem receita líquida automática.' },
+      { question: 'Onde configuro o responsável?', answer: 'Na gestão financeira do evento. Relatório e configuração são áreas distintas.' },
+      { question: 'Você revela compradores?', answer: keptHere },
+    ],
+  },
+  reportsAttendance: {
+    context: 'Relatório de credenciamento',
+    intro: 'Posso explicar o primeiro credenciamento por dia e horário. Não registro presença daqui.',
+    questions: [
+      { question: 'É fluxo de entradas?', answer: 'Não. Cada inscrição conta uma vez no primeiro credenciamento.' },
+      { question: 'Onde opero o posto?', answer: 'No credenciamento operacional. Esta página só apresenta indicadores.' },
+      { question: 'Você imprime etiquetas daqui?', answer: keptHere },
+    ],
+  },
+  reportsCredentials: {
+    context: 'Relatório de credenciais',
+    intro: 'Posso explicar emissões e impressões agregadas. Não emito credencial por esta conversa.',
+    questions: [
+      { question: 'Isto é o mesmo que presença?', answer: 'Não. Esta página destaca credenciais e impressões; presença fica no relatório de credenciamento.' },
+      { question: 'Onde imprimo?', answer: 'Na área de impressão do credenciamento operacional.' },
+      { question: 'Você mostra documentos?', answer: keptHere },
+    ],
+  },
+  reportsScientific: {
+    context: 'Relatório científico',
+    intro: 'Posso explicar a situação agregada dos trabalhos. Não altero pareceres daqui.',
+    questions: [
+      { question: 'Aceite prova apresentação?', answer: 'Não. Situação registrada e planejamento não comprovam apresentação ou presença.' },
+      { question: 'Onde avalio trabalhos?', answer: 'Na gestão científica. Relatório e avaliação são experiências distintas.' },
+      { question: 'Você revela autores?', answer: keptHere },
+    ],
+  },
+  reportsBenefits: {
+    context: 'Relatório de benefícios',
+    intro: 'Posso explicar cupons, convites ou cortesias com dados reais do evento. Não crio códigos daqui.',
+    questions: [
+      { question: 'De onde vêm estes números?', answer: 'Do relatório de pagamentos, quando houver, e do catálogo de benefícios com usos registrados.' },
+      { question: 'Onde cadastro cupons?', answer: 'Na gestão de benefícios. Esta página só consulta.' },
+      { question: 'Você revela quem usou o código?', answer: keptHere },
+    ],
+  },
+  reportsVisits: {
+    context: 'Relatório de visitas',
+    intro: 'Posso explicar aberturas agregadas da página pública. Não identifico visitantes.',
+    questions: [
+      { question: 'É visitante único?', answer: 'Não. Cada abertura aceita soma um, sem perfil, IP ou origem.' },
+      { question: 'Onde edito a divulgação?', answer: 'Na área de divulgação do evento.' },
+      { question: 'Você rastreia pessoas?', answer: keptHere },
+    ],
+  },
+  reportsExports: {
+    context: 'Exportações de relatórios',
+    intro: 'Posso orientar a exportação CSV do recorte disponível. Não invento colunas.',
+    questions: [
+      { question: 'O CSV segue os filtros?', answer: 'O recorte desta página e o filtro de dia, quando aplicável, seguem a exportação selecionada.' },
+      { question: 'Posso exportar tudo?', answer: 'Sim, quando a ação de todos os agregados estiver disponível nesta tela.' },
+      { question: 'Você envia o arquivo por e-mail?', answer: keptHere },
+    ],
+  },
+  reportsFields: {
+    context: 'Perfil dos participantes',
+    intro: 'Posso explicar campos estatísticos da ficha. Não altero respostas daqui.',
+    questions: [
+      { question: 'Por que um campo não aparece?', answer: 'Só entram campos estatísticos habilitados na ficha deste evento.' },
+      { question: 'Onde configuro a ficha?', answer: 'Na ficha de inscrição, fora desta página de relatório.' },
+      { question: 'Você mostra respostas nominais?', answer: keptHere },
+    ],
+  },
+  deskReader: {
+    context: 'Leitor de QR',
+    intro: 'Posso orientar a leitura no posto. Não invento presença.',
+    questions: [
+      { question: 'O que este modo faz?', answer: 'Lê o QR ou o código da etiqueta para localizar a inscrição neste evento.' },
+      { question: 'E se a leitura falhar?', answer: 'Use a busca do posto. A autorização continua no servidor.' },
+      { question: 'Você grava o documento completo?', answer: keptHere },
+    ],
+  },
+  deskLabels: {
+    context: 'Etiquetas do posto',
+    intro: 'Posso orientar a lista de etiquetas. Não altero o layout fiscal ou financeiro.',
+    questions: [
+      { question: 'Quem aparece na lista?', answer: 'Inscrições confirmadas deste evento, conforme a consulta do posto.' },
+      { question: 'A prévia ilegível imprime?', answer: 'Não. A plataforma bloqueia impressão quando a etiqueta não cabe.' },
+      { question: 'Você copia a lista para fora?', answer: keptHere },
+    ],
+  },
+  deskPrint: {
+    context: 'Impressão do posto',
+    intro: 'Posso orientar a impressão da lista. Não envio para impressoras externas daqui.',
+    questions: [
+      { question: 'Isto emite certificado?', answer: 'Não. É a lista operacional do posto deste evento.' },
+      { question: 'Posso usar Ctrl+P?', answer: 'Use o fluxo da tela. Bloqueios de legibilidade continuam valendo.' },
+      { question: 'Você mostra dados de outro evento?', answer: keptHere },
+    ],
+  },
 };
 
 /** Guia EVA do shell autenticado do evento (sem inventar capacidade nova). */
-export function evaGuideForWorkspaceSection(section: string): EvaSupportGuideId {
+export function evaGuideForWorkspaceSection(section: string, reportSlug?: string | null, deskMode?: string | null): EvaSupportGuideId {
+  if (section === 'reports') {
+    return evaGuideForReportSlug(reportSlug);
+  }
+  if (section === 'check-in') {
+    return evaGuideForDeskMode(deskMode);
+  }
   switch (section) {
     case 'overview':
       return 'overview';
@@ -176,17 +312,59 @@ export function evaGuideForWorkspaceSection(section: string): EvaSupportGuideId 
       return 'communication';
     case 'registrations':
       return 'registrations';
-    case 'check-in':
-      return 'desk';
     case 'financial':
       return 'financial';
     case 'exhibitors':
       return 'exhibitorCentral';
     case 'caex':
       return 'caex';
-    case 'reports':
-      return 'reports';
     default:
       return 'overview';
+  }
+}
+
+export function evaGuideForReportSlug(slug?: string | null): EvaSupportGuideId {
+  switch (slug) {
+    case 'visao-geral':
+      return 'reportsOverview';
+    case 'inscricoes':
+      return 'reportsRegistration';
+    case 'perfil':
+      return 'reportsFields';
+    case 'financeiro':
+      return 'reportsFinancial';
+    case 'cupons':
+    case 'cortesias':
+      return 'reportsBenefits';
+    case 'cientifico':
+    case 'avaliacoes-cientificas':
+      return 'reportsScientific';
+    case 'credenciamento':
+    case 'controle-acesso':
+      return 'reportsAttendance';
+    case 'credenciais':
+      return 'reportsCredentials';
+    case 'visitas':
+      return 'reportsVisits';
+    case 'exportacoes':
+      return 'reportsExports';
+    default:
+      return 'reports';
+  }
+}
+
+export function evaGuideForDeskMode(mode?: string | null): EvaSupportGuideId {
+  switch (mode) {
+    case 'reader':
+    case 'leitor':
+      return 'deskReader';
+    case 'labels':
+    case 'etiquetas':
+      return 'deskLabels';
+    case 'print':
+    case 'impressao':
+      return 'deskPrint';
+    default:
+      return 'desk';
   }
 }

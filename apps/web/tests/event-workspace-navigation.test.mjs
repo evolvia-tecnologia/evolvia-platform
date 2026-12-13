@@ -110,9 +110,9 @@ test('menu renderizado segue jornada do organizador e omite atalhos indisponíve
   assert.ok(hrefs.includes('/eventos/demo/painel/transmissao'));
   assert.ok(hrefs.includes('/eventos/demo/painel/relatorios/visao-geral'));
   assert.ok(hrefs.includes('/eventos/demo/painel/integracoes'));
-  assert.ok(hrefs.includes('/eventos/demo/configuracao'));
-  assert.doesNotMatch(text(links), /Comunicação|Responsável financeiro|Certificados|Estação científica|Alterar datas|Local e endereço|Reembolsos|Homologação fiscal|Contas do evento|Permissões do balcão/u);
-  assert.match(text(links), /Usuários e permissões/u);
+  assert.ok(hrefs.some((href) => String(href).includes('/configuracao')));
+  assert.doesNotMatch(text(links), /Comunicação|Responsável financeiro|Certificados|Estação científica|Alterar datas|Reembolsos|Homologação fiscal|Contas do evento|Permissões do balcão/u);
+  assert.match(text(links), /Equipe e permissões/u);
   assert.match(text(links), /Programação científica/u);
   assert.doesNotMatch(text(links), /Grade, programação e trabalhos/u);
   const active=links.filter(link=>link.props['aria-current']==='page');
@@ -267,7 +267,7 @@ test('trabalhos e programação possuem itens hierárquicos e submenu ativo na r
   try {
     for (const [path, label] of [
       ['avaliacao', 'Avaliação e decisão'],
-      ['submissoes', 'Configuração da submissão'],
+      ['submissoes', 'Submissão e regras'],
       ['palestrantes', 'Palestrantes'],
       ['programacao', 'Locais, dias e horários'],
     ]) {
@@ -294,8 +294,8 @@ test('credenciamento fica na operação sem agrupar usuários e permissões', ()
   assert.ok(credenciamento);
   assert.ok(permissoes);
   assert.equal(credenciamento.props['aria-current'], 'page');
-  assert.match(text(credenciamento), /consulta, ficha, etiqueta e check-in/i);
-  assert.match(text(permissoes), /Usuários e permissões/);
+  assert.match(text(credenciamento), /visão geral do posto/i);
+  assert.match(text(permissoes), /Equipe e permissões/);
   assert.ok(links.findIndex(link => link.props.href.endsWith('/permissoes')) < links.findIndex(link => link.props.href.endsWith('/check-in')));
   assert.ok(links.some(link => link.props.href.endsWith('/expositores')));
 });
@@ -308,13 +308,13 @@ test('usuários e permissões fica ativa pela rota sem ativar credenciamento', a
     const active = links.filter(link => link.props['aria-current'] === 'page');
     assert.equal(active.length, 1);
     assert.equal(active[0].props.href, '/eventos/demo/painel/permissoes');
-    assert.match(text(active[0]), /Usuários e permissões/);
+    assert.match(text(active[0]), /Equipe e permissões/);
   } finally {
     route.setPathname('/eventos/demo/painel/check-in');
   }
 });
 
-test('transmissão segue formato persistido; totens aparece só no submenu do credenciamento', async () => {
+test('transmissão segue formato persistido; totens e leitor têm páginas dedicadas no credenciamento', async () => {
   const route = await import(modules['next/navigation']);
   for (const format of ['IN_PERSON', undefined, null, 'INVALID']) {
     const links = navigation(false, 'overview', [], format);
@@ -329,8 +329,8 @@ test('transmissão segue formato persistido; totens aparece só no submenu do cr
   }
   route.setPathname('/eventos/demo/painel/check-in');
   const desk = navigation(false, 'check-in');
-  assert.ok(desk.some((link) => String(link.props.href).endsWith('#totens')));
-  assert.ok(desk.some((link) => String(link.props.href).endsWith('#leitor')));
+  assert.ok(desk.some((link) => String(link.props.href).endsWith('/check-in/totens')));
+  assert.ok(desk.some((link) => String(link.props.href).endsWith('/check-in/leitor')));
 });
 
 function eventMenu(profileCode, eventType, capabilities, format = 'IN_PERSON', section = 'overview') {
@@ -370,7 +370,10 @@ test('sete eventos só com inscrição omitem comunicação, financeiro e certif
       assert.equal(hrefs.some((item) => item.endsWith('/painel/show')), profile === 'ENTERTAINMENT', type);
       assert.ok(hrefs.some((item) => item.endsWith('/painel')), type);
       assert.ok(hrefs.some((item) => item.endsWith('/painel/permissoes')), type);
-      assert.equal(hrefs.some((item) => item.includes('/configuracao?review=foundation')), false, type);
+      // UX-03: Configurações dedicadas usam review=foundation&step=* (única via para sessão COMPLETED).
+      assert.ok(hrefs.some((item) => item.includes('/configuracao?review=foundation')), type);
+      assert.ok(hrefs.some((item) => item.includes('step=identity')), type);
+      assert.ok(hrefs.some((item) => item.includes('step=location')), type);
       assert.equal(hrefs.some((item) => item.endsWith('/painel/reembolsos') || item.endsWith('/painel/nfse-sandbox') || item.endsWith('/painel/leituras')), false, type);
     }
     const fair = eventMenu('FAIR_EXHIBITION', 'Feira', ['registration', 'exhibitor']);

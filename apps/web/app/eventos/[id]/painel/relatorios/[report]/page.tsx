@@ -1,7 +1,8 @@
 import { redirect } from 'next/navigation';
 import EventWorkspace from '../../../../../../components/event-workspace';
 import PostEventReports from '../../../../../../components/post-event-reports';
-import ReportsSubnav from '../../../../../../components/reports-subnav';
+import ReportBenefitsPanel from '../../../../../../components/report-benefits-panel';
+import ReportBridgePanel from '../../../../../../components/report-bridge-panel';
 import { reportRouteBySlug, reportsHubHref } from '../../../../../../lib/report-routes';
 
 export default async function DedicatedReportPage({
@@ -13,20 +14,81 @@ export default async function DedicatedReportPage({
   const route = reportRouteBySlug(slug);
   if (!route) redirect(reportsHubHref(id));
 
-  if (route.kind === 'module' && route.modulePath) {
-    redirect(`/eventos/${encodeURIComponent(id)}${route.modulePath}`);
-  }
+  const managementHref = route.managementPath
+    ? `/eventos/${encodeURIComponent(id)}${route.managementPath}`
+    : '';
 
-  return (
-    <EventWorkspace eventId={id} section="reports">
-      <ReportsSubnav eventId={id} />
+  let body: React.ReactNode;
+  if (route.kind === 'benefits' && (route.focus === 'discounts' || route.focus === 'courtesy')) {
+    body = (
+      <ReportBenefitsPanel
+        eventId={id}
+        focus={route.focus}
+        title={route.title}
+        managementPath={route.managementPath}
+      />
+    );
+  } else if (route.kind === 'bridge' && !route.sectionIds?.length) {
+    body = (
+      <ReportBridgePanel
+        title={route.title}
+        description={route.description}
+        managementHref={managementHref}
+        managementLabel="Abrir área de gestão"
+      />
+    );
+  } else if (route.kind === 'bridge' && route.sectionIds?.includes('scientific')) {
+    body = (
+      <>
+        <ReportBridgePanel
+          title={route.title}
+          description={route.description}
+          managementHref={managementHref}
+          managementLabel="Abrir avaliações científicas"
+        />
+        <PostEventReports
+          key={`${id}-${slug}`}
+          eventId={id}
+          focus="scientific"
+          pageTitle="Indicadores científicos disponíveis"
+          csvSectionId="scientific"
+        />
+      </>
+    );
+  } else if (route.kind === 'bridge' && route.sectionIds?.includes('attendance')) {
+    body = (
+      <>
+        <ReportBridgePanel
+          title={route.title}
+          description={route.description}
+          managementHref={managementHref}
+          managementLabel="Abrir controle de acesso"
+        />
+        <PostEventReports
+          key={`${id}-${slug}`}
+          eventId={id}
+          focus="attendance"
+          pageTitle="Indicadores de presença disponíveis"
+          csvSectionId="attendance"
+        />
+      </>
+    );
+  } else {
+    body = (
       <PostEventReports
         key={`${id}-${slug}`}
         eventId={id}
-        initialSection={route.sectionId ?? 'all'}
+        focus={route.focus}
         pageTitle={route.title}
-        exportsFocus={route.kind === 'exports'}
+        managementPath={route.managementPath}
+        csvSectionId={route.sectionIds?.[0]}
       />
+    );
+  }
+
+  return (
+    <EventWorkspace eventId={id} section="reports" reportSlug={slug}>
+      {body}
     </EventWorkspace>
   );
 }
