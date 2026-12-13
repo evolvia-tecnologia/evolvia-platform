@@ -1,6 +1,14 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useMemo, useRef, useState } from 'react';
+
+import { LocalPlannerChoiceGroup } from '../../../components/local-planner-choice-group';
+import {
+  LocalPlannerShell,
+  LocalPlannerSummary,
+  type LocalPlannerState,
+} from '../../../components/local-planner-shell';
 import styles from './planejar-identidade-visual.module.css';
 
 export type ElementId =
@@ -117,11 +125,6 @@ export const STOP_RULES = Object.freeze([
   },
 ] as const);
 
-const BUCKET_CLASS = {
-  ready: styles.bucketReady,
-  adjust: styles.bucketAdjust,
-  stop: styles.bucketStop,
-} as const;
 
 const INITIAL_ANNOUNCEMENT =
   'Nenhuma escolha feita. Marque o estado de cada elemento para separar o que está pronto para revisão, o que precisa de ajuste e o que pede para parar e confirmar.';
@@ -193,11 +196,35 @@ export function planVisualIdentity(choices: PlannerChoices) {
   };
 }
 
+function toChoiceOptions(options: readonly { id: string; label: string; help: string }[]) {
+  return options.map((option) => ({
+    value: option.id,
+    label: option.label,
+    description: option.help,
+  }));
+}
+
+function summaryStateFor(plan: ReturnType<typeof planVisualIdentity>): LocalPlannerState {
+  if (plan.answered === 0) return 'later';
+  if (plan.stop.length > 0) return 'stop';
+  if (plan.adjust.length > 0 || plan.pending.length > 0) return 'later';
+  return 'ready';
+}
+
+function summaryTitleFor(state: LocalPlannerState) {
+  if (state === 'ready') return 'Definido para planejar';
+  if (state === 'stop') return 'Pare e confirme';
+  return 'Continue o planejamento';
+}
+
 export default function VisualIdentityPlanner() {
   const [choices, setChoices] = useState(emptyChoices);
   const [restarted, setRestarted] = useState(false);
+  const questionsRef = useRef<HTMLDivElement>(null);
 
   const plan = useMemo(() => planVisualIdentity(choices), [choices]);
+  const summaryState = summaryStateFor(plan);
+  const summaryTitle = summaryTitleFor(summaryState);
 
   const announcement = useMemo(() => {
     if (plan.answered === 0) {
@@ -208,131 +235,184 @@ export default function VisualIdentityPlanner() {
     return plan.announcement;
   }, [plan, restarted]);
 
-  function select(elementId: ElementId, value: ReadinessId) {
-    setChoices((current) => ({ ...current, [elementId]: value }));
+  function select(elementId: ElementId, value: string) {
+    if (
+      value === 'pronto-para-revisar'
+      || value === 'ainda-falta'
+      || value === 'nao-se-aplica'
+    ) {
+      setChoices((current) => ({ ...current, [elementId]: value }));
+    }
   }
 
   function restart() {
     setChoices(emptyChoices());
     setRestarted(true);
+    questionsRef.current
+      ?.querySelector<HTMLInputElement>('input[name="visual-identity-nome-publico"]')
+      ?.focus();
   }
 
-  return <section className={styles.planner} aria-labelledby="planner-title">
-    <h2 id="planner-title">Preparação da identidade visual</h2>
-    <p className={styles.plannerLead}>
-      Cada grupo usa só três escolhas fechadas: pronto para revisar, ainda falta
-      e não se aplica. Não há campo livre, envio de arquivo nem persistência.
-      O resumo permanece só na memória desta página.
-    </p>
-
-    <div className={`${styles.result} ${plan.answered > 0 ? styles.resultReady : styles.resultStart}`}>
-      <div className={styles.resultHead}>
-        <h3 id="summary-title">Resumo do planejamento</h3>
-        <button type="button" className={styles.resetButton} onClick={restart}>
-          Reiniciar planejamento
-        </button>
-      </div>
-
-      <div role="status" aria-live="polite" aria-atomic="true" aria-labelledby="summary-title">
-        <p className={styles.announcement}>{announcement}</p>
-
-        <p className={styles.resultNote}>
-          Os três estados aparecem por texto, ícone e estilo de borda, nunca só por cor.
-          Itens em não se aplica não entram nos grupos de revisão.
-          Nada disso valida marca, certifica acessibilidade, faz upload ou altera o evento.
-        </p>
-
-        <ul className={styles.levelLegend} aria-label="Estados do resumo">
-          {Object.values(BUCKETS).map((bucket) => <li
-            key={bucket.id}
-            className={`${styles.levelItem} ${BUCKET_CLASS[bucket.id]}`}
-          >
-            <span className={styles.bucketIcon} aria-hidden="true">{bucket.icon}</span>
-            <span>{bucket.label}</span>
-          </li>)}
-        </ul>
-
-        <div className={styles.buckets}>
-          <section
-            className={`${styles.bucket} ${styles.bucketReady}`}
-            aria-labelledby="bucket-ready-title"
-            data-bucket="ready"
-          >
-            <h4 id="bucket-ready-title" className={styles.bucketTitle}>
-              <span className={styles.bucketIcon} aria-hidden="true">{BUCKETS.ready.icon}</span>
-              {BUCKETS.ready.label}
-            </h4>
-            {plan.ready.length === 0 ? <p className={styles.bucketEmpty}>
-              Nenhum elemento pronto para revisão ainda.
-            </p> : <ul className={styles.bucketList}>
-              {plan.ready.map((item) => <li key={item.id}>{item.legend}</li>)}
-            </ul>}
-          </section>
-
-          <section
-            className={`${styles.bucket} ${styles.bucketAdjust}`}
-            aria-labelledby="bucket-adjust-title"
-            data-bucket="adjust"
-          >
-            <h4 id="bucket-adjust-title" className={styles.bucketTitle}>
-              <span className={styles.bucketIcon} aria-hidden="true">{BUCKETS.adjust.icon}</span>
-              {BUCKETS.adjust.label}
-            </h4>
-            {plan.adjust.length === 0 ? <p className={styles.bucketEmpty}>
-              Nenhum elemento precisa de ajuste neste momento.
-            </p> : <ul className={styles.bucketList}>
-              {plan.adjust.map((item) => <li key={item.id}>{item.legend}</li>)}
-            </ul>}
-          </section>
-
-          <section
-            className={`${styles.bucket} ${styles.bucketStop}`}
-            aria-labelledby="bucket-stop-title"
-            data-bucket="stop"
-          >
-            <h4 id="bucket-stop-title" className={styles.bucketTitle}>
-              <span className={styles.bucketIcon} aria-hidden="true">{BUCKETS.stop.icon}</span>
-              {BUCKETS.stop.label}
-            </h4>
-            {plan.stop.length === 0 ? <p className={styles.bucketEmpty}>
-              Nenhuma regra de parada ativa neste momento.
-            </p> : <ul className={styles.stopList}>
-              {plan.stop.map((rule) => <li key={rule.id} data-stop-rule={rule.id}>
-                <span className={styles.stopTitle}>{rule.title}</span>
-                <span className={styles.stopDetail}>{rule.detail}</span>
-              </li>)}
-            </ul>}
-          </section>
-        </div>
-      </div>
-    </div>
-
-    {IDENTITY_ELEMENTS.map((element) => <fieldset
-      key={element.id}
-      className={styles.group}
-      aria-describedby={`${element.id}-purpose`}
+  return (
+    <LocalPlannerShell
+      eyebrow="Ajuda pública · orientação local"
+      title="Planejar identidade visual do evento"
+      description="Marque o estado de preparação de elementos genéricos — nome público, logotipo, paleta, tipografia, imagem principal, alternativas textuais, direitos de uso e versões para fundos claro e escuro — antes de abrir o Wizard. As escolhas são fechadas, ficam só nesta página, em português do Brasil, e somem ao recarregar. Esta ferramenta não valida marca, não certifica acessibilidade, não faz upload e não altera o evento."
     >
-      <legend>{element.legend}</legend>
-      <p className={styles.fieldHint} id={`${element.id}-purpose`}>{element.purpose}</p>
-      {READINESS_OPTIONS.map((option) => {
-        const selected = choices[element.id] === option.id;
-        return <div key={option.id} className={styles.option}>
-          <input
-            id={`${element.id}-${option.id}`}
-            type="radio"
-            name={`visual-identity-${element.id}`}
-            checked={selected}
-            onChange={() => select(element.id, option.id)}
-          />
-          <label htmlFor={`${element.id}-${option.id}`}>
-            <span className={styles.optionTitle}>
-              {option.label}
-              {selected ? <span className={styles.selectedMark}>Selecionado</span> : null}
-            </span>
-            <span className={styles.optionHelp}>{option.help}</span>
-          </label>
-        </div>;
-      })}
-    </fieldset>)}
-  </section>;
+      <div className={styles.layout}>
+        <div className={styles.questions} ref={questionsRef}>
+          <p className={styles.plannerLead}>
+            Cada grupo usa só três escolhas fechadas: pronto para revisar, ainda falta
+            e não se aplica. Não há campo livre, envio de arquivo nem persistência.
+            O resumo permanece só na memória desta página.
+          </p>
+
+          <section className={styles.guidance} aria-labelledby="orientacoes-title">
+            <h2 id="orientacoes-title">Orientações genéricas e não conclusivas</h2>
+            <p>
+              Estas notas lembram proporção, legibilidade, consistência e contraste.
+              Elas não inventam dimensão, paleta, fonte ou requisito proprietário,
+              não criam guideline oficial e não certificam marca, copyright ou WCAG.
+            </p>
+            <ul>
+              <li>Proporção: preserve a relação visual do logotipo e da imagem principal em recortes e fundos diferentes, sem medir em pixels nem definir margem segura.</li>
+              <li>Legibilidade: confira se nome, logotipo e texto previsto permanecem reconhecíveis, sem escolher família tipográfica ou tamanho.</li>
+              <li>Consistência: use a mesma linguagem visual nos materiais previstos, sem publicar manual de marca nesta página.</li>
+              <li>Contraste: revise a leitura em fundo claro e fundo escuro, sem número de razão e sem selo de conformidade.</li>
+            </ul>
+          </section>
+
+          <section className={styles.stopGuide} aria-labelledby="paradas-title">
+            <h2 id="paradas-title">Regras de parada para confirmar com a pessoa responsável</h2>
+            <p>
+              Se alguma combinação abaixo aparecer no resumo, pare e confirme antes
+              de avançar. A lista não bloqueia a página, não analisa o arquivo e
+              não substitui revisão jurídica ou de acessibilidade.
+            </p>
+            <ul>
+              <li>Imagem sem direito de uso: logotipo ou imagem marcada como pronta sem autorização confirmada.</li>
+              <li>Informação transmitida só por imagem ou cor: paleta ou imagem pronta sem equivalente em texto.</li>
+              <li>Contraste não verificado: paleta, tipografia ou logotipo prontos sem versões para os dois fundos.</li>
+              <li>Logotipo ilegível: logotipo marcado como pronto sem versão prevista para fundo claro e fundo escuro.</li>
+              <li>Ausência de alternativa textual: logotipo ou imagem prontos sem texto equivalente confirmado.</li>
+            </ul>
+          </section>
+
+          {IDENTITY_ELEMENTS.map((element) => (
+            <LocalPlannerChoiceGroup
+              key={element.id}
+              legend={element.legend}
+              hint={element.purpose}
+              name={`visual-identity-${element.id}`}
+              options={toChoiceOptions(READINESS_OPTIONS)}
+              value={choices[element.id]}
+              onChange={(value) => select(element.id, value)}
+            />
+          ))}
+        </div>
+
+        <aside className={styles.result} aria-label="Resumo do planejamento">
+          <LocalPlannerSummary state={summaryState} title={summaryTitle}>
+            <p className={styles.announcement}>{announcement}</p>
+            <p>
+              Os três estados aparecem por texto, ícone e estilo de borda, nunca só por cor.
+              Itens em não se aplica não entram nos grupos de revisão.
+              Nada disso valida marca, certifica acessibilidade, faz upload ou altera o evento.
+            </p>
+            <ul className={styles.levelLegend} aria-label="Estados do resumo">
+              {Object.values(BUCKETS).map((bucket) => (
+                <li key={bucket.id} className={styles.levelItem} data-bucket={bucket.id}>
+                  <span className={styles.statusIcon} aria-hidden="true">{bucket.icon}</span>
+                  <span>{bucket.label}</span>
+                </li>
+              ))}
+            </ul>
+            <div className={styles.buckets}>
+              <section
+                className={styles.bucket}
+                aria-labelledby="bucket-ready-title"
+                data-bucket="ready"
+              >
+                <h3 id="bucket-ready-title" className={styles.bucketTitle}>
+                  <span className={styles.statusIcon} aria-hidden="true">{BUCKETS.ready.icon}</span>
+                  {BUCKETS.ready.label}
+                </h3>
+                {plan.ready.length === 0 ? (
+                  <p>Nenhum elemento pronto para revisão ainda.</p>
+                ) : (
+                  <ul className={styles.bucketList}>
+                    {plan.ready.map((item) => <li key={item.id}>{item.legend}</li>)}
+                  </ul>
+                )}
+              </section>
+              <section
+                className={styles.bucket}
+                aria-labelledby="bucket-adjust-title"
+                data-bucket="adjust"
+              >
+                <h3 id="bucket-adjust-title" className={styles.bucketTitle}>
+                  <span className={styles.statusIcon} aria-hidden="true">{BUCKETS.adjust.icon}</span>
+                  {BUCKETS.adjust.label}
+                </h3>
+                {plan.adjust.length === 0 ? (
+                  <p>Nenhum elemento precisa de ajuste neste momento.</p>
+                ) : (
+                  <ul className={styles.bucketList}>
+                    {plan.adjust.map((item) => <li key={item.id}>{item.legend}</li>)}
+                  </ul>
+                )}
+              </section>
+              <section
+                className={styles.bucket}
+                aria-labelledby="bucket-stop-title"
+                data-bucket="stop"
+              >
+                <h3 id="bucket-stop-title" className={styles.bucketTitle}>
+                  <span className={styles.statusIcon} aria-hidden="true">{BUCKETS.stop.icon}</span>
+                  {BUCKETS.stop.label}
+                </h3>
+                {plan.stop.length === 0 ? (
+                  <p>Nenhuma regra de parada ativa neste momento.</p>
+                ) : (
+                  <ul className={styles.stopList}>
+                    {plan.stop.map((rule) => (
+                      <li key={rule.id} data-stop-rule={rule.id}>
+                        <span className={styles.stopTitle}>{rule.title}</span>
+                        <span className={styles.stopDetail}>{rule.detail}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </div>
+          </LocalPlannerSummary>
+
+          <div className={styles.boundary} role="note">
+            <h2>Limites desta ferramenta</h2>
+            <p>
+              Orientação local — sem arquivo, sem persistência e sem decisão automática.
+              Não envie logotipo, imagem, paleta, fonte, URL, nome da marca, contato ou dado pessoal.
+              Não há campo livre, recorte, conversão, armazenamento ou download.
+              O plano vive só na memória desta página. A EVA não decide;
+              a autorização de uso e a revisão humana continuam fora desta tela.
+            </p>
+            <p>
+              O resumo não valida marca, não certifica acessibilidade, não faz upload, não escolhe cor real, não altera o design system e não publica o evento.
+              Continue pelas rotas públicas já existentes; nada aqui abre o Wizard nem substitui Termos e Privacidade.
+            </p>
+            <ul className={styles.nextLinks}>
+              <li><Link href="/eventos">Explorar eventos</Link></li>
+              <li><Link href="/">Voltar ao início</Link></li>
+              <li><Link href="/privacidade">Ler a minuta de Privacidade</Link></li>
+              <li><Link href="/termos-de-uso">Ler a minuta de Termos de Uso</Link></li>
+            </ul>
+          </div>
+
+          <button className={styles.restart} type="button" onClick={restart}>
+            Reiniciar planejamento
+          </button>
+        </aside>
+      </div>
+    </LocalPlannerShell>
+  );
 }
