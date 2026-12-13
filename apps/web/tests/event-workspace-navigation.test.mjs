@@ -15,6 +15,8 @@ const modules = {
   '../lib/operator-journey': url(compile('../lib/operator-journey.ts')),
   './event-admin-dashboard.module.css': url('export default new Proxy({},{get:(_,key)=>key});'),
   './accessibility-panel': url('export default function AccessibilityPanel(){return null;}'),
+  './eva-screen-support': url('export default function EvaScreenSupport(){return null;}'),
+  '../lib/eva-support-guides': url('export const evaGuideForWorkspaceSection=(section)=>section==="communication"?"communication":"overview";'),
 };
 modules['../lib/operator-workspace-nav'] = url(
   compile('../lib/operator-workspace-nav.ts').replace(
@@ -68,22 +70,27 @@ test('import desconhecido no harness nomeia o módulo', () => {
     /O harness de navegação do workspace não conhece o import "\.\.\/lib\/modulo-novo"\./u,
   );
 });
-test('menu renderizado segue preparação, científico, operação e integrações',()=>{
+test('menu renderizado segue jornada do organizador e omite atalhos indisponíveis',()=>{
   const links=navigation(true,'check-in',[],'HYBRID');
   assert.deepEqual(links.map(link=>link.props.href),[
-    '/eventos/demo/painel','/eventos/demo/configuracao?review=foundation&step=identity','/eventos/demo/configuracao?review=foundation&step=location','/eventos/demo/painel/divulgacao',
-    '/eventos/demo/painel/inscricoes/categorias-lotes','/eventos/demo/painel/inscricoes/ficha','/eventos/demo/painel/inscricoes/beneficios','/eventos/demo/painel/reembolsos','/eventos/demo/painel/nfse-sandbox',
-    '/eventos/demo/cientifico/grade','/eventos/demo/painel/inscricoes','/eventos/demo/painel/leituras','/eventos/demo/painel/check-in','/eventos/demo/painel/permissoes','/eventos/demo/painel/transmissao','/eventos/demo/painel/relatorios','/eventos/demo/painel/integracoes',
+    '/eventos/demo/painel','/eventos/demo/painel/permissoes',
+    '/eventos/demo/painel/divulgacao',
+    '/eventos/demo/painel/inscricoes/categorias-lotes','/eventos/demo/painel/inscricoes/ficha','/eventos/demo/painel/inscricoes/beneficios','/eventos/demo/painel/inscricoes',
+    '/eventos/demo/cientifico/grade',
+    '/eventos/demo/painel/check-in','/eventos/demo/painel/transmissao',
+    '/eventos/demo/painel/relatorios','/eventos/demo/painel/integracoes',
   ]);
-  assert.doesNotMatch(text(links), /Trabalhos científicos|Comunicação|Responsável financeiro|Certificados|Estação científica/u);
+  assert.doesNotMatch(text(links), /Trabalhos científicos|Comunicação|Responsável financeiro|Certificados|Estação científica|Alterar datas|Local e endereço|Reembolsos|Homologação fiscal|Contas do evento|Permissões do balcão/u);
+  assert.match(text(links), /Usuários e permissões/u);
   assert.match(text(links), /Programação científicaPalestrantes/u);
   assert.match(text(links), /Palestrantes, atividades, locais, dias e horários/u);
   assert.doesNotMatch(text(links), /Grade, programação e trabalhos/u);
   const active=links.filter(link=>link.props['aria-current']==='page');assert.equal(active.length,1);assert.match(text(active[0]),/Credenciamento/);
   const enabled = navigation(true, 'check-in', ['communication', 'payment', 'certificate', 'scientific_submission'], 'HYBRID');
-  for (const href of ['/painel/comunicacao', '/painel/financeiro', '/painel/certificados', '/cientifico/trabalhos']) {
+  for (const href of ['/painel/comunicacao', '/painel/financeiro', '/painel/certificados', '/cientifico/trabalhos', '/painel/reembolsos', '/painel/nfse-sandbox', '/painel/leituras']) {
     assert.ok(enabled.some((link) => link.props.href.endsWith(href)), href);
   }
+  assert.match(text(enabled), /Homologação fiscalAmbiente de testes/u);
   assert.equal(enabled.some((link) => String(link.props.href).includes('submissoes#estacao')), false);
   assert.doesNotMatch(text(enabled), /Estação científica/u);
 });
@@ -142,7 +149,7 @@ test('expositor ocupa um grupo próprio fora dos links de operação', () => {
   assert.deepEqual(nodes(group).filter(node => node.type === 'a').map(node => node.props.href), ['/eventos/demo/painel/expositores', '/eventos/demo/painel/caex']);
   const children = nav.props.children.flat().filter(Boolean);
   assert.ok(children.indexOf(group) > children.findIndex(node => node.props?.href === '/eventos/demo/painel/certificados'));
-  assert.ok(children.indexOf(group) < children.findIndex(node => node.props?.children === 'Conexões'));
+  assert.ok(children.indexOf(group) < children.findIndex(node => node.props?.children === 'Pós-evento'));
 });
 
 test('menu lateral pode ser ocultado e expandido com indicação acessível e conteúdo preservado', async () => {
@@ -222,16 +229,20 @@ test('trabalhos e programação possuem grupos separados e um único item ativo 
 });
 
 
-test('secretaria agrupa credenciamento e totens sem incluir expositor', () => {
-  const tree = Workspace({eventId:'demo',section:'check-in',payload:{event:{id:'demo',name:'Evento',status:'PUBLISHED',profileCode:'SCIENTIFIC_EVENT',organization:{name:'Organização'}},session:{completionPercent:100},answers:{capabilities:['exhibitor']}},children:'Conteúdo'});
-  const group = nodes(tree).find(node=>node.props?.role==='group' && node.props['aria-label']==='Secretaria e credenciamento');
-  assert.ok(group);
-  assert.deepEqual(nodes(group).filter(node=>node.type==='a').map(node=>node.props.href), ['/eventos/demo/painel/check-in', '/eventos/demo/painel/permissoes']);
-  assert.match(text(group), /consulta, ficha, etiqueta e check-in/);
-  assert.doesNotMatch(text(group), /CAEX|Expositor/);
+test('credenciamento fica na operação sem agrupar usuários e permissões', () => {
+  const links = navigation(false, 'check-in', ['exhibitor']);
+  const credenciamento = links.find(link => link.props.href === '/eventos/demo/painel/check-in');
+  const permissoes = links.find(link => link.props.href === '/eventos/demo/painel/permissoes');
+  assert.ok(credenciamento);
+  assert.ok(permissoes);
+  assert.equal(credenciamento.props['aria-current'], 'page');
+  assert.match(text(credenciamento), /consulta, ficha, etiqueta e check-in/i);
+  assert.match(text(permissoes), /Usuários e permissões/);
+  assert.ok(links.findIndex(link => link.props.href.endsWith('/permissoes')) < links.findIndex(link => link.props.href.endsWith('/check-in')));
+  assert.ok(links.some(link => link.props.href.endsWith('/expositores')));
 });
 
-test('permissões do balcão fica ativa pela rota sem alterar a seção de credenciamento', async () => {
+test('usuários e permissões fica ativa pela rota sem ativar credenciamento', async () => {
   const route = await import(modules['next/navigation']);
   route.setPathname('/eventos/demo/painel/permissoes');
   try {
@@ -239,7 +250,7 @@ test('permissões do balcão fica ativa pela rota sem alterar a seção de crede
     const active = links.filter(link => link.props['aria-current'] === 'page');
     assert.equal(active.length, 1);
     assert.equal(active[0].props.href, '/eventos/demo/painel/permissoes');
-    assert.match(text(active[0]), /Permissões do balcão/);
+    assert.match(text(active[0]), /Usuários e permissões/);
   } finally {
     route.setPathname('/eventos/demo/painel/check-in');
   }
@@ -295,7 +306,10 @@ test('sete eventos só com inscrição omitem comunicação, financeiro e certif
       assert.equal(hrefs.some((item) => item.includes('/cientifico/trabalhos') || item.includes('estacao')), false, type);
       assert.equal(hrefs.some((item) => item.endsWith('/cientifico/grade')), profile === 'SCIENTIFIC_EVENT', type);
       assert.equal(hrefs.some((item) => item.endsWith('/painel/show')), profile === 'ENTERTAINMENT', type);
-      assert.ok(hrefs.some((item) => item.includes('/configuracao?review=foundation')), type);
+      assert.ok(hrefs.some((item) => item.endsWith('/painel')), type);
+      assert.ok(hrefs.some((item) => item.endsWith('/painel/permissoes')), type);
+      assert.equal(hrefs.some((item) => item.includes('/configuracao?review=foundation')), false, type);
+      assert.equal(hrefs.some((item) => item.endsWith('/painel/reembolsos') || item.endsWith('/painel/nfse-sandbox') || item.endsWith('/painel/leituras')), false, type);
     }
     const fair = eventMenu('FAIR_EXHIBITION', 'Feira', ['registration', 'exhibitor']);
     assert.ok(fair.hrefs.some((item) => item.endsWith('/expositores')));
