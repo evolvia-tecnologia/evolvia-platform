@@ -8,7 +8,7 @@ import { ApiError, api, clearSession, getToken } from '../lib/api';
 import styles from './exhibitor-company-area.module.css';
 
 type Progress = 'OPENED' | 'PENDING' | 'EXPIRED';
-type Section = 'profile' | 'representatives' | 'forms' | 'payments' | 'downloads';
+type Section = 'profile' | 'representatives' | 'forms' | 'payments' | 'downloads' | 'messages';
 type Company = {
   id: string; kind: 'EXHIBITOR' | 'PROVIDER'; nationality: string; document: string; loginEmail: string;
   legalName: string; tradeName: string; booth: string; areaLabel: string;
@@ -48,6 +48,7 @@ const SECTIONS: { id: Section; label: string }[] = [
   { id: 'forms', label: 'Formulários' },
   { id: 'payments', label: 'Pagamentos' },
   { id: 'downloads', label: 'Downloads' },
+  { id: 'messages', label: 'Mensagens' },
 ];
 const PROGRESS_LABEL: Record<Progress | 'ALL', string> = {
   ALL: 'Todos', OPENED: 'Acessado', PENDING: 'Acesso pendente', EXPIRED: 'Vencido',
@@ -254,10 +255,33 @@ function CompanyDesk({ slug }: { slug: string }) {
       </div>}
       {section === 'payments' && <Payments portal={portal} />}
       {section === 'downloads' && <Downloads portal={portal} />}
+      {section === 'messages' && <CompanyMessageForm key={company.id} busy={busy || refreshNeeded} onSend={(input) => run(async () => {
+        await api(`/public/events/${encodeURIComponent(slug)}/exhibitor/companies/${company.id}/messages`, { method: 'POST', body: JSON.stringify(input) });
+      }, 'Mensagem registrada para a organização.')} />}
     </div>
     {supportFooter}
     </div>
   </section>;
+}
+
+function CompanyMessageForm({ busy, onSend }: { busy: boolean; onSend: (input: { subject: string; body: string }) => Promise<boolean> }) {
+  const [subject, setSubject] = useState('');
+  const [body, setBody] = useState('');
+
+  return <form className={styles.form} onSubmit={async (event) => {
+    event.preventDefault();
+    if (await onSend({ subject, body })) {
+      setSubject('');
+      setBody('');
+    }
+  }}>
+    <fieldset disabled={busy}>
+      <legend>Enviar mensagem à organização</legend>
+      <label>Assunto<input value={subject} onChange={(event) => setSubject(event.target.value)} minLength={2} maxLength={80} required /></label>
+      <label>Mensagem<textarea value={body} onChange={(event) => setBody(event.target.value)} minLength={2} maxLength={1000} required /></label>
+      <button className={styles.primary} type="submit">Registrar mensagem</button>
+    </fieldset>
+  </form>;
 }
 
 function Profile({ portal, busy, onSave }: { portal: Portal; busy: boolean; onSave: (input: Record<string, string>) => void }) {
