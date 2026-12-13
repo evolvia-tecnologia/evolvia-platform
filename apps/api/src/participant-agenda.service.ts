@@ -4,6 +4,7 @@ import { ACTIVITY_COURTESY_CODE, readCourtesyQuotas } from './activity-courtesy.
 import { ACTIVITY_ENROLLMENT_LIMIT_CODE, readEnrollmentRule, type ActivityEnrollmentLimit } from './activity-enrollment-limit.policy';
 import { ActivityTransmissionService } from './activity-transmission.service';
 import { ParticipantAreaService } from './participant-area.service';
+import { ModeracaoBloqueouError, revalidarModeracao } from './platform-moderation-enforcement';
 import {
   classifyAgenda,
   emailMatchesHash,
@@ -55,6 +56,28 @@ export class ParticipantAgendaService {
     throw new ConflictException('Não foi possível reservar a vaga. Tente de novo.');
   }
 
+  /**
+   * Moderação administrativa (#691, decisão de 13/12/2026): matrícula nova e
+   * confirmação de pedido são barradas em SUSPENSO e em REMOVIDO.
+   *
+   * `cancel` e `declineRequested` NÃO passam por aqui, de propósito: desistir e
+   * recusar liberam vaga e são direito de quem já estava dentro. Barrar isso
+   * prenderia o participante numa atividade de evento sob apuração.
+   *
+   * Recusa com a MESMA frase de atividade inexistente: a área do participante
+   * não conta que há moderação em curso. Erro de leitura do banco sobe intacto.
+   */
+  private async exigirModeracaoLiberada(tx: Prisma.TransactionClient, eventId: string): Promise<void> {
+    try {
+      await revalidarModeracao(tx, eventId, 'nova_matricula_em_atividade');
+    } catch (error) {
+      if (error instanceof ModeracaoBloqueouError) {
+        throw new NotFoundException('Atividade não encontrada neste evento.');
+      }
+      throw error;
+    }
+  }
+
   async cancel(slug: string, authorization: string | undefined, activityId: string) {
     const scope = await this.scope(slug, authorization);
     const current = await this.prisma.eventActivityEnrollment.findFirst({
@@ -95,6 +118,7 @@ export class ParticipantAgendaService {
   ) {
     const row = await this.requestedRow(tx, scope, enrollmentId);
     await this.requireConfirmedReservation(tx, scope, row.reservationId);
+    await this.exigirModeracaoLiberada(tx, scope.eventId);
     const activity = await tx.scientificProgramActivity.findFirst({
       where: { id: row.activityId, eventId: scope.eventId, organizationId: scope.organizationId, status: ScientificProgramActivityStatus.PUBLISHED },
       select: { ...activitySelect, _count: { select: { participants: true } } },
@@ -206,6 +230,7 @@ export class ParticipantAgendaService {
 
   private async enrollOnce(tx: Prisma.TransactionClient, scope: Scope, activityId: string) {
     await this.requireConfirmedReservation(tx, scope, scope.reservationId);
+    await this.exigirModeracaoLiberada(tx, scope.eventId);
     const activity = await tx.scientificProgramActivity.findFirst({
       where: { id: activityId, eventId: scope.eventId, organizationId: scope.organizationId, status: ScientificProgramActivityStatus.PUBLISHED },
       select: { ...activitySelect, _count: { select: { participants: true } } },
