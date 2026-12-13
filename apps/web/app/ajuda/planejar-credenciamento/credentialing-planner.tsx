@@ -500,6 +500,7 @@ export default function CredentialingPlanner() {
             pessoa responsável antes de configurar o evento. Nenhuma combinação
             autoriza operação real.
           </p>}
+            </> : null}
           </LocalPlannerSummary>
 
           <div className={styles.boundary} role="note">

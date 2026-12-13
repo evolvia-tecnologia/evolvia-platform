@@ -502,6 +502,7 @@ export default function MaterialsPlanner() {
             pessoa responsável antes de configurar o evento. Nenhuma combinação
             movimenta ou autoriza estoque ou entrega.
           </p>}
+            </> : null}
           </LocalPlannerSummary>
 
           <div className={styles.boundary} role="note">
