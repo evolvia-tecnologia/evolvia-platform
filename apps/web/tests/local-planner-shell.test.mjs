@@ -41,10 +41,14 @@ test("padroniza escolhas nativas, rotuladas e descritas", () => {
   assert.match(choices, /<fieldset/);
   assert.match(choices, /<legend>/);
   assert.match(choices, /<label/);
-  assert.match(choices, /type="radio"/);
+  assert.match(choices, /type=\{isCheckbox \? "checkbox" : "radio"\}/);
+  assert.match(choices, /mode\?: "radio"/);
+  assert.match(choices, /mode: "checkbox"/);
   assert.match(choices, /aria-describedby=\{hintId\}/);
-  assert.match(choices, /checked=\{value === option\.value\}/);
-  assert.match(choices, /onChange\(event\.currentTarget\.value\)/);
+  assert.match(choices, /checked=\{checked\}/);
+  assert.match(choices, /handleRadioChange/);
+  assert.match(choices, /handleCheckboxChange/);
+  assert.match(choices, /event\.currentTarget\.value/);
 });
 
 test("padroniza os três resultados sem depender somente de cor", () => {

@@ -35,6 +35,14 @@
 @media (max-width: 320px) { .boundary, .notice, .actionSection, .risk { padding: 0.75rem; } }
 @media (min-width: 1280px) { .actionSection { padding: var(--space-20); } }
 @media (min-width: 1440px) { .layout { gap: 2.5rem; } }
-@media (prefers-reduced-motion: reduce) { * { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; } }
+@media (prefers-reduced-motion: reduce) {
+  .layout,
+  .layout * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
 @media (forced-colors: active) { .boundary, .notice, .actionEssential, .actionConfirm, .actionHuman, .risk, .restart { border: 1px solid CanvasText; background: Canvas; color: CanvasText; } .restart:focus-visible, .nextLinks a:focus-visible { outline-color: Highlight; } }
 @media print { .restart { display: none; } }
