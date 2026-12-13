@@ -1,6 +1,14 @@
 'use client';
 
+import Link from 'next/link';
 import { useMemo, useState } from 'react';
+
+import { LocalPlannerChoiceGroup } from '../../../components/local-planner-choice-group';
+import {
+  LocalPlannerShell,
+  LocalPlannerSummary,
+  type LocalPlannerState,
+} from '../../../components/local-planner-shell';
 import styles from './planejar-acessibilidade.module.css';
 
 type PlanStatus = 'empty' | 'planned';
@@ -165,6 +173,10 @@ export function buildAccessibilityPlan(selections: Record<string, boolean>) {
   };
 }
 
+export function summaryStateFor(status: PlanStatus): LocalPlannerState {
+  return status === 'empty' ? 'later' : 'ready';
+}
+
 const STATUS_ICONS: Record<PlanStatus, string> = {
   empty: '○',
   planned: '≡',
@@ -174,11 +186,6 @@ const LEVEL_ICONS: Record<ActionLevel, string> = {
   plan: '1',
   confirm: '2',
   validate: '3',
-};
-
-const STATUS_CLASS: Record<PlanStatus, string> = {
-  empty: styles.planEmpty,
-  planned: styles.planActive,
 };
 
 const LEVEL_CLASS: Record<ActionLevel, string> = {
@@ -193,79 +200,155 @@ export default function AccessibilityPlanner() {
   const [selections, setSelections] = useState(emptySelections);
 
   const plan = useMemo(() => buildAccessibilityPlan(selections), [selections]);
+  const summaryState = summaryStateFor(plan.status);
 
-  function toggle(id: string) {
-    setSelections((current) => ({ ...current, [id]: !current[id] }));
+  function selectedValuesFor(groupId: string) {
+    const group = PLANNER_GROUPS.find((candidate) => candidate.id === groupId);
+    if (!group) return [];
+    return group.items
+      .map((item) => item.id)
+      .filter((id) => selections[id] === true);
+  }
+
+  function updateGroup(groupId: string, values: string[]) {
+    const group = PLANNER_GROUPS.find((candidate) => candidate.id === groupId);
+    if (!group) return;
+    const allowed = new Set(values);
+    setSelections((current) => {
+      const next = { ...current };
+      for (const item of group.items) {
+        next[item.id] = allowed.has(item.id);
+      }
+      return next;
+    });
   }
 
   function resetPlan() {
     setSelections(emptySelections());
   }
 
-  return <section className={styles.planner} aria-labelledby="planner-title">
-    <h2 id="planner-title">Necessidades genéricas do evento</h2>
-    <p className={styles.plannerLead}>
-      Cada grupo tem um propósito e opções genéricas. Não há campo livre, nome
-      de pessoa nem condição médica. Marcar um item só atualiza o plano local.
-    </p>
+  return (
+    <LocalPlannerShell
+      eyebrow="AJUDA PÚBLICA · ORIENTAÇÃO LOCAL"
+      title="Planejar acessibilidade do evento"
+      description="Marque necessidades genéricas para antecipar o que planejar, o que confirmar com o fornecedor ou o local e o que validar com a pessoa responsável, antes de abrir o Wizard. Nada é enviado, nada fica salvo e o evento não muda. Esta ferramenta não certifica acessibilidade e não substitui a escuta das pessoas."
+    >
+      <div className={styles.layout}>
+        <div className={styles.questions}>
+          <div className={styles.notice} role="note">
+            <strong>Orientação local — sem persistência, sem coleta e sem alteração do evento.</strong>
+            <span>
+              As marcações ficam apenas na memória deste navegador enquanto a
+              página permanece aberta. Não há conta, envio, cookie, armazenamento
+              local, rastreamento de uso nem mudança no evento real. Não peça
+              nome, contato, documento, diagnóstico, deficiência ou condição de
+              saúde nesta página.
+            </span>
+          </div>
 
-    <div className={`${styles.summary} ${STATUS_CLASS[plan.status]}`}>
-      <div className={styles.summaryHead}>
-        <h3 id="summary-title">Plano de confirmação</h3>
-        <button type="button" className={styles.resetButton} onClick={resetPlan}>
-          Reiniciar planejamento
-        </button>
-      </div>
-      <div role="status" aria-live="polite" aria-atomic="true" aria-labelledby="summary-title">
-        <p className={styles.summaryLabel} data-plan-status={plan.status}>
-          <span className={styles.statusIcon} aria-hidden="true">{STATUS_ICONS[plan.status]}</span>
-          {plan.headline}
-        </p>
-        <p className={styles.summaryCount}>
-          {plan.selectedCount} de {plan.totalCount} necessidades marcadas.
-          {plan.status === 'empty'
-            ? ' Marque os grupos abaixo para separar o que planejar, o que confirmar com o fornecedor ou o local e o que validar com a pessoa responsável. Esta leitura não certifica acessibilidade, não substitui a escuta das pessoas e não altera o evento.'
-            : ' O resumo abaixo separa as ações em três níveis. Continua sem certificar acessibilidade, sem substituir a escuta das pessoas e sem alterar o evento.'}
-        </p>
-        <div className={styles.levels}>
-          {LEVEL_ORDER.map((level) => {
-            const items = plan.levels[level];
-            return <section
-              key={level}
-              className={`${styles.level} ${LEVEL_CLASS[level]}`}
-              aria-labelledby={`level-${level}-title`}
-              data-level={level}
-            >
-              <h4 id={`level-${level}-title`} className={styles.levelTitle}>
-                <span className={styles.levelIcon} aria-hidden="true">{LEVEL_ICONS[level]}</span>
-                {ACTION_LEVELS[level]}
-              </h4>
-              {items.length === 0 ? <p className={styles.levelEmpty}>
-                Nenhuma ação neste nível ainda.
-              </p> : <ul className={styles.levelList}>
-                {items.map((item) => <li key={item.id}>{item.planLabel}</li>)}
-              </ul>}
-            </section>;
-          })}
+          <section className={styles.plannerIntro} aria-labelledby="planner-title">
+            <h2 id="planner-title">Necessidades genéricas do evento</h2>
+            <p className={styles.plannerLead}>
+              Cada grupo tem um propósito e opções genéricas. Não há campo livre, nome
+              de pessoa nem condição médica. Marcar um item só atualiza o plano local.
+            </p>
+          </section>
+
+          {PLANNER_GROUPS.map((group) => (
+            <LocalPlannerChoiceGroup
+              key={group.id}
+              mode="checkbox"
+              legend={group.legend}
+              hint={group.purpose}
+              name={`accessibility-${group.id}`}
+              options={group.items.map((item) => ({
+                value: item.id,
+                label: item.label,
+                description: item.help,
+              }))}
+              values={selectedValuesFor(group.id)}
+              onChange={(values) => updateGroup(group.id, values)}
+            />
+          ))}
+
+          <section className={styles.guidance} aria-labelledby="orientacoes-title">
+            <h2 id="orientacoes-title">Orientações genéricas e não conclusivas</h2>
+            <p>
+              Estas notas lembram pontos frequentes. Elas não fecham diagnóstico,
+              não certificam WCAG e não substituem ouvir as pessoas que vão ao evento.
+            </p>
+            <ul>
+              <li>Libras e legendas: planeje interpretação e legendas sem garantir qualidade automática.</li>
+              <li>Audiodescrição e alternativas textuais: descreva o essencial das imagens, vídeos e documentos.</li>
+              <li>Rotas acessíveis: confirme com o local a chegada, a circulação e a saída.</li>
+              <li>Assentos e banheiros: reserve circulação e confirme banheiro acessível com o local.</li>
+              <li>Contraste e tamanho: revise a leitura em tela e nos materiais, sem selo de conformidade.</li>
+              <li>Pausas: preveja ritmo e intervalos na programação, sem protocolo clínico.</li>
+              <li>Canal humano: defina como pedir ajuda no evento, sem cadastrar pessoa aqui.</li>
+            </ul>
+          </section>
         </div>
-      </div>
-    </div>
 
-    {PLANNER_GROUPS.map((group) => <fieldset key={group.id} className={styles.group}>
-      <legend>{group.legend}</legend>
-      <p className={styles.purpose}>{group.purpose}</p>
-      {group.items.map((item) => <div key={item.id} className={styles.item}>
-        <input
-          id={item.id}
-          type="checkbox"
-          checked={selections[item.id] === true}
-          onChange={() => toggle(item.id)}
-        />
-        <label htmlFor={item.id}>
-          <span className={styles.itemTitle}>{item.label}</span>
-          <span className={styles.itemHelp}>{item.help}</span>
-        </label>
-      </div>)}
-    </fieldset>)}
-  </section>;
+        <aside className={styles.result} aria-label="Resumo do planejamento">
+          <LocalPlannerSummary state={summaryState} title="Plano de confirmação">
+            <p className={styles.summaryLabel} data-plan-status={plan.status}>
+              <span className={styles.statusIcon} aria-hidden="true">{STATUS_ICONS[plan.status]}</span>
+              {plan.headline}
+            </p>
+            <p className={styles.summaryCount}>
+              {plan.selectedCount} de {plan.totalCount} necessidades marcadas.
+              {plan.status === 'empty'
+                ? ' Marque os grupos abaixo para separar o que planejar, o que confirmar com o fornecedor ou o local e o que validar com a pessoa responsável. Esta leitura não certifica acessibilidade, não substitui a escuta das pessoas e não altera o evento.'
+                : ' O resumo abaixo separa as ações em três níveis. Continua sem certificar acessibilidade, sem substituir a escuta das pessoas e sem alterar o evento.'}
+            </p>
+            <div className={styles.levels}>
+              {LEVEL_ORDER.map((level) => {
+                const items = plan.levels[level];
+                return (
+                  <section
+                    key={level}
+                    className={`${styles.level} ${LEVEL_CLASS[level]}`}
+                    aria-labelledby={`level-${level}-title`}
+                    data-level={level}
+                  >
+                    <h3 id={`level-${level}-title`} className={styles.levelTitle}>
+                      <span className={styles.levelIcon} aria-hidden="true">{LEVEL_ICONS[level]}</span>
+                      {ACTION_LEVELS[level]}
+                    </h3>
+                    {items.length === 0 ? (
+                      <p className={styles.levelEmpty}>Nenhuma ação neste nível ainda.</p>
+                    ) : (
+                      <ul className={styles.levelList}>
+                        {items.map((item) => <li key={item.id}>{item.planLabel}</li>)}
+                      </ul>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+          </LocalPlannerSummary>
+
+          <div className={styles.boundary} role="note">
+            <h2 id="limites-title">Limites desta página</h2>
+            <p>
+              O planejador não abre formulário de solicitação, não cria canal de
+              atendimento, não envia orçamento e não altera Wizard, mídia, catálogo
+              ou evento publicado. A leitura local nunca afirma que o evento é
+              acessível, conforme ou pronto para certificação.
+            </p>
+            <ul className={styles.nextLinks}>
+              <li><Link href="/eventos">Explorar eventos</Link></li>
+              <li><Link href="/">Voltar ao início</Link></li>
+              <li><Link href="/privacidade">Ler a minuta de Privacidade</Link></li>
+              <li><Link href="/termos-de-uso">Ler a minuta de Termos de Uso</Link></li>
+            </ul>
+          </div>
+
+          <button type="button" className={styles.restart} onClick={resetPlan}>
+            Reiniciar planejamento
+          </button>
+        </aside>
+      </div>
+    </LocalPlannerShell>
+  );
 }
