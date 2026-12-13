@@ -45,12 +45,14 @@ export default async function DedicatedReportPage({
           description={route.description}
           managementHref={managementHref}
           managementLabel="Abrir avaliações científicas"
+          pageHeading={false}
         />
         <PostEventReports
           key={`${id}-${slug}`}
           eventId={id}
           focus="scientific"
-          pageTitle="Indicadores científicos disponíveis"
+          pageTitle={route.title}
+          managementPath={route.managementPath}
           csvSectionId="scientific"
         />
       </>
@@ -63,12 +65,14 @@ export default async function DedicatedReportPage({
           description={route.description}
           managementHref={managementHref}
           managementLabel="Abrir controle de acesso"
+          pageHeading={false}
         />
         <PostEventReports
           key={`${id}-${slug}`}
           eventId={id}
           focus="attendance"
-          pageTitle="Indicadores de presença disponíveis"
+          pageTitle={route.title}
+          managementPath={route.managementPath}
           csvSectionId="attendance"
         />
       </>

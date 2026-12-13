@@ -38,7 +38,11 @@ function loadComponents(api, pathname = '/eventos/evento-qa/painel') {
     new Function('require', 'module', 'exports', result.outputText)((name) => {
       if (name.endsWith('.css')) return { __esModule: true, default: {} };
       if (name === 'next/link') return ({ children, ...props }) => React.createElement('a', props, children);
-      if (name === 'next/navigation') return { useRouter: () => router, usePathname: () => pathname };
+      if (name === 'next/navigation') return {
+        useRouter: () => router,
+        usePathname: () => pathname,
+        useSearchParams: () => ({ toString: () => '', get: () => null }),
+      };
       if (name === '../lib/api') return { api, ApiError, getToken: () => 'qa-session' };
       if (['./accessibility-panel', './event-subject-areas', './publication-editor', './integrations-hub', './eva-screen-support'].includes(name)) return () => null;
       if (name.startsWith('.')) {

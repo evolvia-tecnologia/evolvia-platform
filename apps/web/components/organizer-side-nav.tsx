@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { useEffect, useId, useMemo, useState } from 'react';
 import {
   buildOrganizerNav,
@@ -25,9 +25,12 @@ type Props = {
   onNavigate?: () => void;
 };
 
-function itemActive(item: OrganizerNavItem, pathname: string): boolean {
-  if (item.match) return item.match(pathname);
-  return pathname === item.href || pathname.startsWith(`${item.href}/`);
+/** Pathname + query — necessário para destaque de /configuracao?step=… */
+function itemActive(item: OrganizerNavItem, location: string): boolean {
+  if (item.match) return item.match(location);
+  const pathOnly = location.split('?')[0] ?? location;
+  const hrefPath = item.href.split('?')[0] ?? item.href;
+  return pathOnly === hrefPath || pathOnly.startsWith(`${hrefPath}/`);
 }
 
 export default function OrganizerSideNav({
@@ -40,6 +43,11 @@ export default function OrganizerSideNav({
   onNavigate,
 }: Props) {
   const pathname = usePathname() || '';
+  const searchParams = useSearchParams();
+  const location = useMemo(() => {
+    const query = searchParams?.toString() ?? '';
+    return query ? `${pathname}?${query}` : pathname;
+  }, [pathname, searchParams]);
   const groups = useMemo(
     () => buildOrganizerNav({ eventId, capabilities, format, profileCode, isShow }),
     [eventId, capabilities, format, profileCode, isShow],
@@ -52,12 +60,12 @@ export default function OrganizerSideNav({
     const stored = readExpandedNavGroups(eventId);
     const next: Record<string, boolean> = { ...stored };
     for (const group of groups) {
-      if (groupContainsPath(group, pathname)) next[group.id] = true;
+      if (groupContainsPath(group, location)) next[group.id] = true;
       else if (next[group.id] === undefined) next[group.id] = group.id === 'gestao' || group.id === 'relatorios';
     }
     setExpanded(next);
     setReady(true);
-  }, [groups, pathname, eventId]);
+  }, [groups, location, eventId]);
 
   function toggle(groupId: string) {
     setExpanded((current) => {
@@ -72,7 +80,7 @@ export default function OrganizerSideNav({
   }
 
   function renderLink(item: OrganizerNavItem, nested = false) {
-    const active = itemActive(item, pathname);
+    const active = itemActive(item, location);
     return (
       <Link
         key={item.id}
@@ -92,10 +100,10 @@ export default function OrganizerSideNav({
   }
 
   function renderGroup(group: OrganizerNavGroup) {
-    const open = ready ? Boolean(expanded[group.id]) : groupContainsPath(group, pathname);
+    const open = ready ? Boolean(expanded[group.id]) : groupContainsPath(group, location);
     const panelId = `${baseId}-${group.id}-panel`;
     const buttonId = `${baseId}-${group.id}-button`;
-    const hasActive = groupContainsPath(group, pathname);
+    const hasActive = groupContainsPath(group, location);
     return (
       <div key={group.id} className={styles.navTreeGroup} data-open={open ? 'true' : 'false'} data-active-branch={hasActive ? 'true' : undefined}>
         <button

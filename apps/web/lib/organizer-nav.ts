@@ -47,6 +47,12 @@ function pathEnds(pathname: string, suffix: string): boolean {
   return pathname.includes(suffix);
 }
 
+/** Path do wizard de configuração do evento (não o posto /check-in/configuracao). */
+function isEventConfigPath(pathname: string): boolean {
+  const pathOnly = pathname.split('?')[0] ?? pathname;
+  return /\/eventos\/[^/]+\/configuracao(?:\/|$)/u.test(pathOnly);
+}
+
 export function buildOrganizerNav(ctx: OrganizerNavContext): OrganizerNavGroup[] {
   const { eventId, capabilities, isShow } = ctx;
   const hasPayment = showsPaymentNavigation(capabilities);
@@ -76,20 +82,20 @@ export function buildOrganizerNav(ctx: OrganizerNavContext): OrganizerNavGroup[]
         id: 'foundation',
         label: 'Configurações do evento',
         href: base(eventId, '/configuracao?review=foundation'),
-        match: (p) => pathEnds(p, '/configuracao') && !p.includes('step='),
+        match: (p) => isEventConfigPath(p) && !p.includes('step='),
         icon: '⚙',
       },
       {
         id: 'foundation-identity',
         label: 'Informações e datas',
         href: base(eventId, '/configuracao?review=foundation&step=identity'),
-        match: (p) => p.includes('/configuracao') && p.includes('step=identity'),
+        match: (p) => isEventConfigPath(p) && p.includes('step=identity'),
       },
       {
         id: 'foundation-location',
         label: 'Localização e formato',
         href: base(eventId, '/configuracao?review=foundation&step=location'),
-        match: (p) => p.includes('/configuracao') && (p.includes('step=location') || p.includes('step=format')),
+        match: (p) => isEventConfigPath(p) && (p.includes('step=location') || p.includes('step=format')),
       },
       {
         id: 'permissions',
@@ -301,16 +307,13 @@ export function buildOrganizerNav(ctx: OrganizerNavContext): OrganizerNavGroup[]
     {
       id: 'check-in',
       label: 'Credenciamento',
-      description: 'Visão geral do posto',
-      href: base(eventId, '/painel/check-in'),
-      match: (p) => /\/painel\/check-in\/?$/u.test(p.replace(/\?.*$/u, '')),
-      icon: '▣',
-    },
-    {
-      id: 'desk-search',
-      label: 'Busca de participantes',
+      description: 'Busca e operação do posto',
       href: base(eventId, '/painel/check-in/busca'),
-      match: (p) => /\/painel\/check-in\/busca(?:\/|$)/u.test(p),
+      match: (p) => {
+        const pathOnly = p.replace(/\?.*$/u, '');
+        return /\/painel\/check-in\/?$/u.test(pathOnly) || /\/painel\/check-in\/busca(?:\/|$)/u.test(pathOnly);
+      },
+      icon: '▣',
     },
     {
       id: 'desk-reader',
@@ -320,15 +323,15 @@ export function buildOrganizerNav(ctx: OrganizerNavContext): OrganizerNavGroup[]
     },
     {
       id: 'desk-labels',
-      label: 'Etiquetas',
+      label: 'Etiquetas e posto',
       href: base(eventId, '/painel/check-in/etiquetas'),
-      match: (p) => /\/painel\/check-in\/etiquetas(?:\/|$)/u.test(p),
+      match: (p) => /\/painel\/check-in\/(?:etiquetas|configuracao)(?:\/|$)/u.test(p),
     },
     {
       id: 'desk-report',
       label: 'Relatório do posto',
       href: base(eventId, '/painel/check-in/relatorio'),
-      match: (p) => /\/painel\/check-in\/relatorio(?:\/|$)/u.test(p),
+      match: (p) => /\/painel\/check-in\/relatorio(?:\/|$)/u.test(p) && !p.includes('relatorio-kits'),
     },
     {
       id: 'desk-print',
@@ -342,7 +345,37 @@ export function buildOrganizerNav(ctx: OrganizerNavContext): OrganizerNavGroup[]
       href: base(eventId, '/painel/check-in/totens'),
       match: (p) => /\/painel\/check-in\/totens(?:\/|$)/u.test(p),
     },
+    {
+      id: 'desk-raffle',
+      label: 'Sorteio',
+      href: base(eventId, '/painel/check-in/sorteio'),
+      match: (p) => /\/painel\/check-in\/sorteio(?:\/|$)/u.test(p),
+    },
   ];
+  if (capabilities.includes('registration')) {
+    operationItems.push({
+      id: 'desk-register',
+      label: 'Nova inscrição',
+      href: base(eventId, '/painel/check-in/nova-inscricao'),
+      match: (p) => /\/painel\/check-in\/nova-inscricao(?:\/|$)/u.test(p),
+    });
+  }
+  if (capabilities.includes('material_delivery')) {
+    operationItems.push(
+      {
+        id: 'desk-kit',
+        label: 'Kits',
+        href: base(eventId, '/painel/check-in/kit'),
+        match: (p) => /\/painel\/check-in\/kit(?:\/|$)/u.test(p) && !p.includes('relatorio-kits'),
+      },
+      {
+        id: 'desk-kit-report',
+        label: 'Relatório de kits',
+        href: base(eventId, '/painel/check-in/relatorio-kits'),
+        match: (p) => /\/painel\/check-in\/relatorio-kits(?:\/|$)/u.test(p),
+      },
+    );
+  }
   if (isShow) {
     operationItems.push({
       id: 'show',

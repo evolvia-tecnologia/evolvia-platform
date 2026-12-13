@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { createContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError, api, getToken } from '../lib/api';
 import {
   acceptWorkspacePayload,
@@ -121,6 +121,39 @@ function scientificCrumb(pathname: string, eventId: string, fallback: string) {
   }
   if (worksPath(pathname)) return <strong>Trabalhos científicos</strong>;
   if (programPath(pathname)) return <strong>Programação científica</strong>;
+
+  if (/\/painel\/permissoes(?:\/|$)/u.test(pathname) || /\/painel\/minhas-permissoes(?:\/|$)/u.test(pathname)) {
+    return <strong>Equipe e permissões</strong>;
+  }
+  if (/\/painel\/pessoas(?:\/|$)/u.test(pathname)) return <strong>Inscritos</strong>;
+  if (/\/painel\/avaliacao(?:\/|$)/u.test(pathname)) return <strong>Avaliação do evento</strong>;
+  if (/\/painel\/leituras(?:\/|$)/u.test(pathname)) return <strong>Leituras</strong>;
+  if (/\/painel\/limite-atividades(?:\/|$)/u.test(pathname)) return <strong>Limite de atividades</strong>;
+  if (/\/painel\/fila-atividades(?:\/|$)/u.test(pathname)) return <strong>Fila de atividades</strong>;
+
+  const deskMode = pathname.match(/\/painel\/check-in\/([^/?#]+)/u)?.[1];
+  const deskLabels: Record<string, string> = {
+    busca: 'Busca',
+    leitor: 'Leitor de QR',
+    etiquetas: 'Etiquetas',
+    relatorio: 'Relatório do posto',
+    impressao: 'Impressão',
+    sorteio: 'Sorteio',
+    totens: 'Totens',
+    kit: 'Kits',
+    'relatorio-kits': 'Relatório de kits',
+    'nova-inscricao': 'Nova inscrição',
+    configuracao: 'Configuração do posto',
+  };
+  if (deskMode && deskLabels[deskMode]) {
+    return <>
+      <Link href={`/eventos/${eventId}/painel/check-in/busca`}>Credenciamento</Link>
+      <span aria-hidden="true">/</span>
+      <strong>{deskLabels[deskMode]}</strong>
+    </>;
+  }
+  if (/\/painel\/check-in(?:\/|$)/u.test(pathname)) return <strong>Credenciamento</strong>;
+
   return <strong>{fallback}</strong>;
 }
 
@@ -264,14 +297,15 @@ export default function EventWorkspace({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [operatorCapabilities, setOperatorCapabilities] = useState<RespostaDeCapacidades | null | undefined>(undefined);
 
-  if (view.eventId !== eventId) {
+  useEffect(() => {
+    if (view.eventId === eventId) return;
     const next = providedPayload?.event.id === eventId && eventId
       ? acceptWorkspacePayload(replaceWorkspaceEvent<WorkspacePayload>(eventId), eventId, providedPayload)
       : replaceWorkspaceEvent<WorkspacePayload>(eventId);
     setView(next);
     setMenuOpen(false);
     setOperatorCapabilities(undefined);
-  }
+  }, [eventId, providedPayload, view.eventId]);
 
   useEffect(() => {
     if (!eventId) return;
@@ -514,15 +548,17 @@ export default function EventWorkspace({
           <strong>{payload.event.name}</strong>
           <small>{payload.answers.eventType ?? 'Evento'}</small>
         </div>
-        <OrganizerSideNav
-          eventId={eventId}
-          capabilities={capabilities ?? []}
-          format={payload.event.format}
-          profileCode={payload.event.profileCode}
-          isShow={isShow}
-          navigationTabIndex={navigationTabIndex}
-          onNavigate={closeMenu}
-        />
+        <Suspense fallback={null}>
+          <OrganizerSideNav
+            eventId={eventId}
+            capabilities={capabilities ?? []}
+            format={payload.event.format}
+            profileCode={payload.event.profileCode}
+            isShow={isShow}
+            navigationTabIndex={navigationTabIndex}
+            onNavigate={closeMenu}
+          />
+        </Suspense>
         <div className={styles.sidebarFooter}>
           <span aria-hidden="true">◎</span>
           <p><strong>Ambiente de configuração</strong>Nada é publicado automaticamente.</p>

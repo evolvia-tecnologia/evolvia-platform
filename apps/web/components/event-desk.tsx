@@ -377,8 +377,14 @@ function EventDeskSession({ eventId, initialMode }: { eventId: string; initialMo
   useEffect(() => {
     const slug = pathname.match(/\/painel\/check-in\/([^/?#]+)/u)?.[1];
     const fromPath = deskModeFromSlug(slug);
-    if (fromPath && fromPath !== mode) setMode(fromPath);
-    else if (!slug && initialMode && initialMode !== mode) setMode(initialMode);
+    if (fromPath) {
+      if (fromPath !== mode) setMode(fromPath);
+      return;
+    }
+    if (!slug) {
+      const fallback = initialMode ?? 'search';
+      if (fallback !== mode) setMode(fallback);
+    }
   }, [pathname, initialMode]); // eslint-disable-line react-hooks/exhaustive-deps -- mode sync from URL only
 
   useEffect(() => {

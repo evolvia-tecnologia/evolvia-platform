@@ -24,7 +24,9 @@ test('catálogo de relatórios permanece em /relatorios sem redirect de gestão'
   assert.equal(mod.REPORT_ROUTE_DEFS.some((item) => item.kind === 'module'), false);
   assert.equal(mod.reportRouteBySlug('cupons').kind, 'benefits');
   assert.equal(mod.reportRouteBySlug('credenciais').focus, 'credentials');
+  assert.deepEqual(mod.reportRouteBySlug('credenciais').sectionIds, ['credentials']);
   assert.equal(mod.reportRouteBySlug('credenciamento').focus, 'attendance');
   assert.equal(mod.reportsHubHref('evt'), '/eventos/evt/painel/relatorios/visao-geral');
   assert.equal(mod.slugForReportSection('payment'), 'financeiro');
+  assert.equal(mod.slugForReportSection('credentials'), 'credenciais');
 });

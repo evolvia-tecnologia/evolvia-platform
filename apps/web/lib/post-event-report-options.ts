@@ -11,6 +11,7 @@ export function postEventReportOptions(report: PostEventReport): ReportOption[] 
     { id: 'attendance', title: 'Resumo do credenciamento', description: 'Primeiro credenciamento por dia e horário.', group: 'Credenciamento' },
     { id: 'attendance-day', title: 'Credenciados por dia', description: 'Data do primeiro credenciamento de cada inscrição.', group: 'Credenciamento' },
     { id: 'attendance-hour', title: 'Credenciados por horário', description: 'Primeiro credenciamento por hora, com filtro de dia.', group: 'Credenciamento' },
+    { id: 'credentials', title: 'Credenciais e impressões', description: 'Emissões e impressões confirmadas, sem o recorte de presença por dia.', group: 'Credenciamento' },
   );
   if (report.fields.length) options.push({ id: 'fields', title: 'Perfil dos participantes', description: 'Todos os campos estatísticos habilitados na ficha.', group: 'Perfil dos participantes' });
   for (const field of report.fields) options.push({ id: 'field:' + field.code, title: field.label, description: report.attendanceEnabled ? 'Respostas e credenciamento neste campo.' : 'Distribuição das respostas neste campo.', group: 'Perfil dos participantes' });
@@ -50,8 +51,13 @@ export function selectedReportCsv(report: PostEventReport, id: string, day = 'al
     {label:'Confirmadas', count:report.registration.confirmed}, {label:'Reservas pendentes', count:report.registration.pending},
     {label:'Reservas expiradas', count:report.registration.expired}, {label:'Canceladas', count:report.registration.cancelled},
   ]);
-  if (id === 'attendance' && report.credentialPrints) {
-    for (const row of reportCredentialCounts(report.credentialPrints)) rows.push([row.label, row.value]);
+  if (id === 'credentials') {
+    if (report.credentialPrints) {
+      for (const row of reportCredentialCounts(report.credentialPrints)) rows.push([row.label, row.value]);
+      rows.push(['Critério', 'Somente emissões e impressões confirmadas. Não inclui credenciamento por dia ou horário.']);
+    } else {
+      rows.push(['Critério', 'Não há contagens de credenciais e impressões neste evento.']);
+    }
   }
   if (id.startsWith('attendance')) {
     rows.push(['Dia selecionado', day === 'all' ? 'Todos os dias com registro' : day], ['Critério', 'Cada inscrição conta uma vez, no primeiro credenciamento. Não representa fluxo de entradas e saídas.']);

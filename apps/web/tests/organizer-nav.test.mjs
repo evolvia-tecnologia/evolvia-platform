@@ -54,3 +54,41 @@ test('relatórios expõem submenus gated e módulos existentes', () => {
   assert.ok(reports.includes('Cupons e descontos'));
   assert.ok(reports.includes('Exportações'));
 });
+
+test('configuração do evento não compete com configuração do posto', () => {
+  const groups = mod.buildOrganizerNav({
+    eventId: 'demo',
+    capabilities: ['credential', 'registration', 'material_delivery'],
+    format: 'IN_PERSON',
+    profileCode: 'CORPORATE_TRAINING',
+    isShow: false,
+  });
+  const items = groups.flatMap((group) => group.items);
+  const byId = Object.fromEntries(items.map((item) => [item.id, item]));
+  const deskCfg = '/eventos/demo/painel/check-in/configuracao';
+  const foundation = '/eventos/demo/configuracao?review=foundation';
+  const identity = '/eventos/demo/configuracao?review=foundation&step=identity';
+  assert.equal(byId.foundation.match(deskCfg), false);
+  assert.equal(byId.foundation.match(foundation), true);
+  assert.equal(byId['foundation-identity'].match(identity), true);
+  assert.equal(byId['foundation-identity'].match(foundation), false);
+  assert.equal(byId['desk-labels'].match(deskCfg), true);
+  assert.equal(byId['check-in'].href.endsWith('/painel/check-in/busca'), true);
+  assert.equal(byId['check-in'].match('/eventos/demo/painel/check-in/busca'), true);
+  assert.ok(items.some((item) => item.id === 'desk-register'));
+  assert.ok(items.some((item) => item.id === 'desk-kit'));
+});
+
+test('posto omite kits e nova inscrição sem capacidade', () => {
+  const groups = mod.buildOrganizerNav({
+    eventId: 'demo',
+    capabilities: ['credential'],
+    format: 'IN_PERSON',
+    profileCode: 'CORPORATE_TRAINING',
+    isShow: false,
+  });
+  const ids = groups.find((group) => group.id === 'operacao').items.map((item) => item.id);
+  assert.ok(ids.includes('check-in'));
+  assert.equal(ids.includes('desk-register'), false);
+  assert.equal(ids.includes('desk-kit'), false);
+});

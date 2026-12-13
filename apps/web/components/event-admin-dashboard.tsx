@@ -170,7 +170,10 @@ export default function EventAdminDashboard({ eventId, section }: { eventId: str
   const router = useRouter();
   const safeEventId = eventId || '';
   const [view, setView] = useState(() => initialWorkspaceView<EventAdminPayload>(safeEventId));
-  if (view.eventId !== safeEventId) setView(replaceWorkspaceEvent(safeEventId));
+
+  useEffect(() => {
+    if (view.eventId !== safeEventId) setView(replaceWorkspaceEvent(safeEventId));
+  }, [safeEventId, view.eventId]);
 
   useEffect(() => {
     if (!safeEventId) return;
@@ -394,9 +397,9 @@ export default function EventAdminDashboard({ eventId, section }: { eventId: str
                     <p>{item.summary}</p>
                     {configurationAvailable && <Link className={styles.secondaryButton} href={registrationFormHref(eventId)}>Configurar ficha de inscrição</Link>}
                     {checkInAvailable && <div className={styles.actionLinks}>
-                      <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel/inscricoes`}>Ver relatório de presenças</Link>
-                      <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel/check-in`}>Abrir posto</Link>
-                      <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel/check-in#totens`}>Abrir totens</Link>
+                      <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel/relatorios/credenciamento`}>Ver relatório de presenças</Link>
+                      <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel/check-in/busca`}>Abrir posto</Link>
+                      <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel/check-in/totens`}>Abrir totens</Link>
                     </div>}
                   </div>
                 </li>;

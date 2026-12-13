@@ -66,7 +66,7 @@ export default function PostEventReports({
       : focus === 'scientific' ? 'scientific'
       : focus === 'payment' ? 'payment'
       : focus === 'attendance' ? 'attendance'
-      : focus === 'credentials' ? 'attendance'
+      : focus === 'credentials' ? 'credentials'
       : focus === 'visits' ? 'visits'
       : 'all');
 
