@@ -1,7 +1,18 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useMemo, useRef, useState } from 'react';
+
+import { LocalPlannerChoiceGroup } from '../../../components/local-planner-choice-group';
+import {
+  LocalPlannerShell,
+  LocalPlannerSummary,
+  type LocalPlannerState,
+} from '../../../components/local-planner-shell';
+import { EVENT_PROFILE_GROUPS } from '../../../lib/event-profile-catalog';
 import styles from './planejar-expositores.module.css';
+
+const fairGroup = EVENT_PROFILE_GROUPS.find((group) => group.id === 'fair');
 
 export type ModelId = 'estande-fisico' | 'presenca-digital' | 'patrocinio-sem-estande' | 'decidir-depois';
 export type OriginId = 'convite' | 'venda-futura' | 'curadoria' | 'decidir-depois';
@@ -271,11 +282,6 @@ const DIMENSIONS = Object.freeze([
   },
 ] as const);
 
-const STATUS_CLASS = {
-  planned: styles.statusPlanned,
-  later: styles.statusLater,
-  stop: styles.statusStop,
-} as const;
 
 const INITIAL_ANNOUNCEMENT =
   'Nenhuma escolha feita. O resumo aparece quando as sete dimensões estiverem definidas.';
@@ -433,23 +439,40 @@ export function planExhibitors(choices: PlannerChoices) {
   };
 }
 
+
+function toChoiceOptions(options: readonly { id: string; label: string; help: string }[]) {
+  return options.map((option) => ({
+    value: option.id,
+    label: option.label,
+    description: option.help,
+  }));
+}
+
+function summaryStateFor(overall: StatusId | null): LocalPlannerState {
+  if (!overall) return 'later';
+  if (overall === 'planned') return 'ready';
+  return overall;
+}
+
+function summaryTitleFor(overall: StatusId | null, nextStep: string | null) {
+  if (!overall) return 'Continue o planejamento';
+  if (overall === 'planned') return 'Definido para planejar';
+  if (overall === 'later') return 'Decisões registradas para depois';
+  return 'Pare e confirme';
+}
+
 export default function ExhibitorsPlanner() {
   const [choices, setChoices] = useState(emptyChoices);
   const [restarted, setRestarted] = useState(false);
+  const questionsRef = useRef<HTMLDivElement>(null);
 
   const plan = useMemo(() => planExhibitors(choices), [choices]);
   const nextStep = useMemo(() => nextStepFor(choices), [choices]);
+  const summaryState = summaryStateFor(plan?.overall ?? null);
+  const summaryTitle = summaryTitleFor(plan?.overall ?? null, nextStep);
 
   const announcement = useMemo(() => {
-    if (
-      !choices.model
-      && !choices.origin
-      && !choices.publicProfile
-      && !choices.infrastructure
-      && !choices.teamCredentials
-      && !choices.leads
-      && !choices.concurrency
-    ) {
+    if (!choices.model && !choices.origin && !choices.publicProfile && !choices.infrastructure && !choices.teamCredentials && !choices.leads && !choices.concurrency) {
       return restarted
         ? 'Escolhas reiniciadas. Nenhum resumo está visível.'
         : INITIAL_ANNOUNCEMENT;
@@ -467,119 +490,135 @@ export default function ExhibitorsPlanner() {
   function restart() {
     setChoices(emptyChoices());
     setRestarted(true);
+    questionsRef.current
+      ?.querySelector<HTMLInputElement>('input[name="exhibitors-planner-model"]')
+      ?.focus();
   }
 
-  return <section className={styles.planner} aria-labelledby="planner-title">
-    <h2 id="planner-title">Comparar o modelo inicial de expositores</h2>
-    <p className={styles.plannerLead}>
-      As sete dimensões usam opções fechadas, com decidir depois quando aplicável.
-      Não há campo livre. O resultado só aparece depois das sete escolhas e
-      permanece só na memória desta página. Esta página não altera o catálogo dos
-      19 tipos nem cria regra paralela de venda, reserva ou cadastro.
-    </p>
-
-    {DIMENSIONS.map((dimension) => <fieldset key={dimension.id} className={styles.group} aria-describedby={dimension.hintId}>
-      <legend>{dimension.legend}</legend>
-      <p className={styles.fieldHint} id={dimension.hintId}>{dimension.hint}</p>
-      {dimension.options.map((option) => {
-        const selected = choices[dimension.id] === option.id;
-        return <div key={option.id} className={styles.option}>
-          <input
-            id={`${dimension.id}-${option.id}`}
-            type="radio"
-            name={dimension.name}
-            checked={selected}
-            onChange={() => select(dimension.id, option.id)}
-          />
-          <label htmlFor={`${dimension.id}-${option.id}`}>
-            <span className={styles.optionTitle}>
-              {option.label}
-              {selected ? <span className={styles.selectedMark}>Selecionado</span> : null}
-            </span>
-            <span className={styles.optionHelp}>{option.help}</span>
-          </label>
-        </div>;
-      })}
-    </fieldset>)}
-
-    <div className={`${styles.result} ${plan ? styles.resultReady : styles.resultStart}`}>
-      <div className={styles.resultHead}>
-        <h3 id="summary-title">Resumo das escolhas</h3>
-        <button type="button" className={styles.resetButton} onClick={restart}>
-          Reiniciar escolhas
-        </button>
-      </div>
-
-      <div role="status" aria-live="polite" aria-atomic="true" aria-labelledby="summary-title">
-        <p className={styles.announcement}>{announcement}</p>
-
-        {plan ? <>
-          <p
-            className={`${styles.overall} ${STATUS_CLASS[plan.overall]}`}
-            data-status={plan.overall}
-          >
-            <span className={styles.statusIcon} aria-hidden="true">{plan.overallIcon}</span>
-            <span className={styles.statusLabel}>{plan.overallLabel}</span>
+  return (
+    <LocalPlannerShell
+      eyebrow="Ajuda pública · orientação local"
+      title="Planejar expositores"
+      description="Antecipe o modelo preliminar de presença, a origem conceitual, a necessidade futura de perfil público, as necessidades conceituais de infraestrutura, credenciais de equipe e coleta de leads, e uma faixa genérica de simultaneidade antes de configurar uma feira. O resultado aparece só nesta página, em português do Brasil, e some ao recarregar. Esta ferramenta é orientativa: não vende estande, não cadastra expositor, não reserva espaço e não coleta lead."
+    >
+      <div className={styles.layout}>
+        <div className={styles.questions} ref={questionsRef}>
+          <p className={styles.plannerLead}>
+            As sete dimensões usam opções fechadas, com decidir depois quando aplicável. Não há campo livre. O resultado só aparece depois das sete escolhas e permanece só na memória desta página. Esta página não pede empresa, marca, logo, contato, metragem, valor ou mapa.
           </p>
+          {fairGroup ? (
+            <section className={styles.policy} aria-labelledby="fair-orientation-title">
+              <h2 id="fair-orientation-title">Orientação de feira a partir do catálogo</h2>
+              <p>
+                A família {fairGroup.label} vem do catálogo dos 19 tipos, em
+                leitura. Os tipos abaixo são os do próprio catálogo. Esta página
+                não altera o catálogo e não cria uma regra paralela de
+                obrigatoriedade, venda, reserva ou cadastro.
+              </p>
+              <p>{fairGroup.description}</p>
+              <ul className={styles.policyList}>
+                {fairGroup.options.map((option) => (
+                  <li key={option.value}>
+                    <span className={styles.policyType}>{option.title}</span>
+                    <span>{option.value}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+          {DIMENSIONS.map((dimension) => (
+            <LocalPlannerChoiceGroup
+              key={dimension.id}
+              legend={dimension.legend}
+              hint={dimension.hint}
+              name={dimension.name}
+              options={toChoiceOptions(dimension.options)}
+              value={choices[dimension.id]}
+              onChange={(value) => select(dimension.id, value)}
+            />
+          ))}
+        </div>
 
-          <dl className={styles.summaryList}>
-            {plan.dimensions.map((item) => <div
-              key={item.id}
-              className={STATUS_CLASS[item.status]}
-              data-status={item.status}
-            >
-              <dt>{item.title}</dt>
-              <dd>
-                <span className={styles.statusIcon} aria-hidden="true">{item.icon}</span>
-                <span className={styles.statusLabel}>{item.statusLabel}</span>
-                <span>{item.value}</span>
-              </dd>
-            </div>)}
-          </dl>
-
-          <p className={styles.resultNote}>
-            Os três estados aparecem por texto, ícone e estilo de borda, nunca só por cor.
-            Nada disso vende estande, cadastra expositor, reserva espaço ou coleta lead.
-          </p>
-
-          <ul className={styles.levelLegend} aria-label="Estados do planejamento">
-            {Object.values(STATUS).map((level) => <li
-              key={level.id}
-              className={`${styles.levelItem} ${STATUS_CLASS[level.id]}`}
-            >
-              <span className={styles.statusIcon} aria-hidden="true">{level.icon}</span>
-              <span>{level.label}</span>
-            </li>)}
-          </ul>
-
-          {plan.stopRules.length > 0 ? <>
-            <h4 className={styles.stopTitle} id="stop-rules-title">Regras de parada</h4>
-            <ol className={styles.checkpoints} aria-labelledby="stop-rules-title">
-              {plan.stopRules.map((item) => <li
-                key={item.id}
-                className={`${styles.checkpoint} ${STATUS_CLASS[item.status]}`}
-                data-status={item.status}
-                data-stop={item.id}
-              >
-                <p className={styles.checkpointHead}>
-                  <span className={styles.statusIcon} aria-hidden="true">{item.icon}</span>
-                  <span className={styles.statusLabel}>{item.statusLabel}</span>
-                  <span className={styles.checkpointTitle}>{item.title}</span>
+        <aside className={styles.result} aria-label="Resumo do planejamento">
+          <LocalPlannerSummary state={summaryState} title={summaryTitle}>
+            <p className={styles.announcement}>{announcement}</p>
+            {plan ? (
+              <>
+                <p>
+                  Estado geral: {plan.overallLabel}. Os três estados aparecem por
+                  texto e ícone, nunca só por cor.
                 </p>
-                <p className={styles.checkpointDetail}>{item.detail}</p>
-              </li>)}
-            </ol>
-          </> : <p className={styles.resultNote}>
-            Nenhuma regra de parada nesta combinação. Confirme as escolhas com a
-            pessoa responsável antes de configurar a feira. Nenhuma combinação
-            vende, reserva ou coleta.
-          </p>}
-        </> : <p className={styles.resultNote}>
-          {nextStep
-            ? `Combinação incompleta. Próximo passo: ${nextStep}`
-            : 'Escolha as sete dimensões para ver o resumo determinístico.'}
-        </p>}
+                <dl className={styles.summaryList}>
+                  {plan.dimensions.map((item) => (
+                    <div key={item.id} data-status={item.status}>
+                      <dt>{item.title}</dt>
+                      <dd>
+                        <span className={styles.statusIcon} aria-hidden="true">{item.icon}</span>
+                        <span className={styles.statusLabel}>{item.statusLabel}</span>
+                        <span>{item.value}</span>
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+                <ul className={styles.levelLegend} aria-label="Estados do planejamento">
+                  {Object.values(STATUS).map((level) => (
+                    <li key={level.id} className={styles.levelItem} data-status={level.id}>
+                      <span className={styles.statusIcon} aria-hidden="true">{level.icon}</span>
+                      <span>{level.label}</span>
+                    </li>
+                  ))}
+                </ul>
+                {plan.stopRules.length > 0 ? (
+                  <>
+                    <h3 id="stop-rules-title">Regras de parada</h3>
+                    <ol className={styles.checkpoints} aria-labelledby="stop-rules-title">
+                      {plan.stopRules.map((item) => (
+                        <li
+                          key={item.id}
+                          className={styles.checkpoint}
+                          data-status={item.status}
+                          data-stop={item.id}
+                        >
+                          <p className={styles.checkpointHead}>
+                            <span className={styles.statusIcon} aria-hidden="true">{item.icon}</span>
+                            <span className={styles.statusLabel}>{item.statusLabel}</span>
+                            <span>{item.title}</span>
+                          </p>
+                          <p className={styles.checkpointDetail}>{item.detail}</p>
+                        </li>
+                      ))}
+                    </ol>
+                  </>
+                ) : (
+                  <p>Nenhuma regra de parada nesta combinação. Confirme as escolhas com a pessoa responsável antes de configurar o evento. Nada aqui vende, reserva ou coleta.</p>
+                )}
+              </>
+            ) : (
+              <p>
+                {nextStep
+                  ? `Combinação incompleta. Próximo passo: ${nextStep}`
+                  : 'Complete as escolhas para ver o resumo determinístico.'}
+              </p>
+            )}
+          </LocalPlannerSummary>
+
+          <div className={styles.boundary} role="note">
+            <h2>Limites desta ferramenta</h2>
+            <p>Orientação local — sem persistência e sem decisão automática. As escolhas ficam apenas na memória deste navegador enquanto a página permanece aberta. Não há conta, envio, cookie, armazenamento local, rastreamento de uso nem operação real. A EVA não decide; a autorização continua humana. Esta página não afirma reserva, contratação, disponibilidade, conformidade ou autorização.</p>
+<p>O resumo não vende estande, não cadastra expositor, não reserva espaço e não coleta lead. Não configura empresa, marca, logo, contato, metragem, valor, mapa, contrato, credencial, scanner, produto ou inventário. Não pede empresa, marca, logo, contato, nome, arquivo, texto livre ou dado pessoal. Independente da combinação, o resultado só descreve o que está definido para planejar, o que ficou para decidir depois e o que exige pare e confirme. Nenhuma combinação vende, reserva ou coleta.</p>
+            <ul className={styles.nextLinks}>
+              <li><Link href="/eventos">Explorar eventos</Link></li>
+              <li><Link href="/">Voltar ao início</Link></li>
+              <li><Link href="/privacidade">Ler a minuta de Privacidade</Link></li>
+              <li><Link href="/termos-de-uso">Ler a minuta de Termos de Uso</Link></li>
+            </ul>
+          </div>
+
+          <button className={styles.restart} type="button" onClick={restart}>
+            Reiniciar escolhas
+          </button>
+        </aside>
       </div>
-    </div>
-  </section>;
+    </LocalPlannerShell>
+  );
 }
