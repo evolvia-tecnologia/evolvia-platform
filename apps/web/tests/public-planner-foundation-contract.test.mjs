@@ -513,31 +513,34 @@ function accessesUnsafeCodeProperty(source, name) {
   ]);
   let found = false;
 
-  const expressionLooksComputed = (node, visiting = new Set()) => {
+  // True only when the expression is used to *build* a property key
+  // (join/concat/string + / template), not when it is a normal domain value
+  // from a helper call such as `const overall = planCertificates(...)`.
+  const initializerBuildsDynamicKey = (node) => {
     if (!node) {
       return false;
     }
+    if (ts.isParenthesizedExpression(node)) {
+      return initializerBuildsDynamicKey(node.expression);
+    }
     if (
-      ts.isCallExpression(node) ||
-      ts.isBinaryExpression(node) ||
-      ts.isTemplateExpression(node) ||
-      ts.isConditionalExpression(node)
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.PlusToken
     ) {
       return true;
     }
-    if (ts.isParenthesizedExpression(node)) {
-      return expressionLooksComputed(node.expression, visiting);
+    if (ts.isTemplateExpression(node)) {
+      return true;
     }
-    if (ts.isIdentifier(node) && !visiting.has(node.text)) {
-      // Reuse the evaluator's known initializers by reparsing via staticPropertyName path:
-      // if the identifier does not resolve to a plain string literal, treat as computed.
-      const resolved = evaluateStaticString(node);
-      if (resolved !== undefined) {
-        return false;
-      }
-      // Identifier with no resolvable string binding (e.g. join()-built keys).
-      // Conservative: only flag when a same-scope initializer exists and is computed.
-      return false;
+    if (ts.isConditionalExpression(node)) {
+      return (
+        initializerBuildsDynamicKey(node.whenTrue) ||
+        initializerBuildsDynamicKey(node.whenFalse)
+      );
+    }
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const method = node.expression.name.text;
+      return method === "join" || method === "concat";
     }
     return false;
   };
@@ -567,7 +570,7 @@ function accessesUnsafeCodeProperty(source, name) {
       if (folded !== undefined) {
         return forbiddenProperties.has(folded);
       }
-      return expressionLooksComputed(initializer);
+      return initializerBuildsDynamicKey(initializer);
     }
     if (
       ts.isCallExpression(argument) ||
