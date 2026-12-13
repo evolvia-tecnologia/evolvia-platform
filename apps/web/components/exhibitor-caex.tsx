@@ -271,6 +271,7 @@ function CaexDesk({ eventId }: { eventId: string }) {
     </div>
     <footer className={styles.caexFooter}>Evolvia · CAEX · {home.event?.name || 'Atendimento do evento'}</footer>
     </div>
+    {/* CAEX não passa pelo EventWorkspace; mantém a EVA local desta tela. */}
     <EvaScreenSupport guide="caex" />
   </section>;
 }
