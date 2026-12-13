@@ -7,7 +7,7 @@ import { ApiError, api, getToken } from '../lib/api';
 import { formatEventDate } from '../lib/event-time-zone';
 import { postEventReportCsv, reportCredentialCounts, reportPaymentAmounts, reportPercent, submissionStatusLabels, type PostEventBucket, type PostEventReport } from '../lib/post-event-report';
 import { reportHref, type ReportFocus } from '../lib/report-routes';
-import { selectedReportCsv } from '../lib/post-event-report-options';
+import { reportSectionsCsv, selectedReportCsv } from '../lib/post-event-report-options';
 import styles from './post-event-reports.module.css';
 import PostEventOverview from './post-event-overview';
 
@@ -44,6 +44,7 @@ export default function PostEventReports({
   pageTitle,
   managementPath,
   csvSectionId,
+  csvSectionIds,
 }: {
   eventId: string;
   /** Escopo visual travado pela URL. */
@@ -52,6 +53,7 @@ export default function PostEventReports({
   managementPath?: string;
   /** ID usado no CSV selecionado (fonte de verdade da página). */
   csvSectionId?: string;
+  csvSectionIds?: readonly string[];
 }) {
   const router = useRouter();
   const [view, setView] = useState<{ eventId: string; data: PostEventReport | null; loading: boolean; error: string }>({ eventId, data: null, loading: true, error: '' });
@@ -94,7 +96,10 @@ export default function PostEventReports({
   function exportCsv(selected = false) {
     if (!data) return;
     try {
-      const blob = new Blob([selected ? selectedReportCsv(data, exportSection, day) : postEventReportCsv(data)], { type: 'text/csv;charset=utf-8' });
+      const csv = !selected ? postEventReportCsv(data)
+        : csvSectionIds ? reportSectionsCsv(data, csvSectionIds, day)
+        : selectedReportCsv(data, exportSection, day);
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a'); link.href = url;
       link.download = `evolvia-relatorio-${selected ? exportSection.replace(/[^a-z0-9-]/gi, '-') : 'todos'}-${eventId}.csv`;
