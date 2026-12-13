@@ -1,7 +1,16 @@
 'use client';
 
+import Link from 'next/link';
 import { useMemo, useState } from 'react';
+
+import { LocalPlannerChoiceGroup } from '../../../components/local-planner-choice-group';
+import {
+  LocalPlannerShell,
+  LocalPlannerSummary,
+  type LocalPlannerState,
+} from '../../../components/local-planner-shell';
 import styles from './planejar-materiais.module.css';
+
 
 export type NeedId = 'nenhum-material' | 'item-unico' | 'kit';
 export type MomentId = 'chegada' | 'atividade-especifica' | 'saida';
@@ -336,12 +345,29 @@ export function planMaterials(choices: PlannerChoices) {
   };
 }
 
+function summaryMeta(plan: ReturnType<typeof planMaterials>): {
+  state: LocalPlannerState;
+  title: string;
+} {
+  if (!plan) {
+    return { state: 'later', title: 'Continue o planejamento' };
+  }
+  if (plan.overall === 'planned') {
+    return { state: 'ready', title: 'Definido para planejar' };
+  }
+  if (plan.overall === 'later') {
+    return { state: 'later', title: 'Decisões registradas para depois' };
+  }
+  return { state: 'stop', title: 'Pare e confirme' };
+}
+
 export default function MaterialsPlanner() {
   const [choices, setChoices] = useState(emptyChoices);
   const [restarted, setRestarted] = useState(false);
 
   const plan = useMemo(() => planMaterials(choices), [choices]);
   const nextStep = useMemo(() => nextStepFor(choices), [choices]);
+  const summary = summaryMeta(plan);
 
   const announcement = useMemo(() => {
     if (
@@ -370,50 +396,52 @@ export default function MaterialsPlanner() {
     setRestarted(true);
   }
 
-  return <section className={styles.planner} aria-labelledby="planner-title">
-    <h2 id="planner-title">Comparar o plano preliminar de materiais e kits</h2>
-    <p className={styles.plannerLead}>
-      As cinco dimensões usam opções fechadas, com decidir depois quando aplicável.
-      Não há campo livre. O resultado só aparece depois das cinco escolhas e
-      permanece só na memória desta página.
-    </p>
+  return (
+    <LocalPlannerShell
+      eyebrow="AJUDA PÚBLICA · ORIENTAÇÃO LOCAL"
+      title="Planejar materiais e kits"
+      description="Compare a necessidade preliminar, o momento conceitual de entrega, a diferenciação por categoria, uma faixa genérica de volume e a necessidade de comprovante ou registro antes de configurar capacidades operacionais. O resultado aparece só nesta página, em português do Brasil, e some ao recarregar. Esta ferramenta é orientativa: não cria item, estoque, lote, categoria, comprovante ou registro de entrega."
+    >
+      <div className={styles.layout}>
+        <div className={styles.questions}>
+          <h2 id="planner-title">Comparar o plano preliminar de materiais e kits</h2>
+          <p className={styles.plannerLead}>
+            As cinco dimensões usam opções fechadas, com decidir depois quando aplicável.
+            Não há campo livre. O resultado só aparece depois das cinco escolhas e
+            permanece só na memória desta página.
+            A EVA não decide; a autorização continua humana.
+            Esta página não afirma disponibilidade operacional, rastreabilidade
+            real nem conformidade.
+          </p>
 
-    {DIMENSIONS.map((dimension) => <fieldset key={dimension.id} className={styles.group} aria-describedby={dimension.hintId}>
-      <legend>{dimension.legend}</legend>
-      <p className={styles.fieldHint} id={dimension.hintId}>{dimension.hint}</p>
-      {dimension.options.map((option) => {
-        const selected = choices[dimension.id] === option.id;
-        return <div key={option.id} className={styles.option}>
-          <input
-            id={`${dimension.id}-${option.id}`}
-            type="radio"
-            name={dimension.name}
-            checked={selected}
-            onChange={() => select(dimension.id, option.id)}
-          />
-          <label htmlFor={`${dimension.id}-${option.id}`}>
-            <span className={styles.optionTitle}>
-              {option.label}
-              {selected ? <span className={styles.selectedMark}>Selecionado</span> : null}
-            </span>
-            <span className={styles.optionHelp}>{option.help}</span>
-          </label>
-        </div>;
-      })}
-    </fieldset>)}
+          {DIMENSIONS.map((dimension) => (
+            <LocalPlannerChoiceGroup
+              key={dimension.id}
+              legend={dimension.legend}
+              hint={dimension.hint}
+              name={dimension.name}
+              options={dimension.options.map((option) => ({
+                value: option.id,
+                label: option.label,
+                description: option.help,
+              }))}
+              value={choices[dimension.id]}
+              onChange={(value) => select(dimension.id, value)}
+            />
+          ))}
+        </div>
 
-    <div className={`${styles.result} ${plan ? styles.resultReady : styles.resultStart}`}>
-      <div className={styles.resultHead}>
-        <h3 id="summary-title">Resumo das escolhas</h3>
-        <button type="button" className={styles.resetButton} onClick={restart}>
-          Reiniciar escolhas
-        </button>
-      </div>
+        <aside className={`${styles.result} ${plan ? styles.resultReady : styles.resultStart}`} aria-label="Resumo do planejamento">
+          <div className={styles.resultHead}>
+            <button type="button" className={styles.resetButton} onClick={restart}>
+              Reiniciar escolhas
+            </button>
+          </div>
 
-      <div role="status" aria-live="polite" aria-atomic="true" aria-labelledby="summary-title">
-        <p className={styles.announcement}>{announcement}</p>
+          <LocalPlannerSummary state={summary.state} title={summary.title}>
+            <p className={styles.announcement}>{announcement}</p>
 
-        {plan ? <>
+            {plan ? <>
           <p
             className={`${styles.overall} ${STATUS_CLASS[plan.overall]}`}
             data-status={plan.overall}
@@ -453,7 +481,7 @@ export default function MaterialsPlanner() {
           </ul>
 
           {plan.stopRules.length > 0 ? <>
-            <h4 className={styles.stopTitle} id="stop-rules-title">Regras de parada</h4>
+            <h3 className={styles.stopTitle} id="stop-rules-title">Regras de parada</h3>
             <ol className={styles.checkpoints} aria-labelledby="stop-rules-title">
               {plan.stopRules.map((item) => <li
                 key={item.id}
@@ -474,12 +502,31 @@ export default function MaterialsPlanner() {
             pessoa responsável antes de configurar o evento. Nenhuma combinação
             movimenta ou autoriza estoque ou entrega.
           </p>}
-        </> : <p className={styles.resultNote}>
-          {nextStep
-            ? `Combinação incompleta. Próximo passo: ${nextStep}`
-            : 'Escolha as cinco dimensões para ver o resumo determinístico.'}
-        </p>}
+          </LocalPlannerSummary>
+
+          <div className={styles.boundary} role="note">
+            <h2 id="limites-title">Limites desta página</h2>
+            <p>
+              O resumo não cria item, estoque, lote, categoria, comprovante ou
+              registro de entrega. Não cadastra itens, não movimenta estoque e não
+              registra entregas. Não pede nome, e-mail, documento, categoria, item,
+              quantidade, data, local, texto livre ou dado pessoal. Não configura
+              fornecedor, equipe, capacidade física, logística, impressão, QR,
+              RFID ou dispositivo. Independente da combinação, o resultado só
+              descreve o que está definido para planejar, o que ficou para
+              decidir depois e o que exige pare e confirme. Nenhuma combinação
+              movimenta ou autoriza estoque ou entrega.
+              Orientação local — sem persistência e sem decisão automática.
+            </p>
+            <ul className={styles.nextLinks}>
+              <li><Link href="/eventos">Explorar eventos</Link></li>
+              <li><Link href="/">Voltar ao início</Link></li>
+              <li><Link href="/privacidade">Ler a minuta de Privacidade</Link></li>
+              <li><Link href="/termos-de-uso">Ler a minuta de Termos de Uso</Link></li>
+            </ul>
+          </div>
+        </aside>
       </div>
-    </div>
-  </section>;
+    </LocalPlannerShell>
+  );
 }

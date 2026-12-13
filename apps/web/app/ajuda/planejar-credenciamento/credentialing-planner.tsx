@@ -1,7 +1,16 @@
 'use client';
 
+import Link from 'next/link';
 import { useMemo, useState } from 'react';
+
+import { LocalPlannerChoiceGroup } from '../../../components/local-planner-choice-group';
+import {
+  LocalPlannerShell,
+  LocalPlannerSummary,
+  type LocalPlannerState,
+} from '../../../components/local-planner-shell';
 import styles from '../operational-planner.module.css';
+
 
 export type ArrivalId = 'balcao-assistido' | 'autoatendimento' | 'combinacao';
 export type IdentificationId = 'confirmacao-nominal' | 'qr-futuro' | 'decidir-depois';
@@ -334,12 +343,29 @@ export function planCredentialing(choices: PlannerChoices) {
   };
 }
 
+function summaryMeta(plan: ReturnType<typeof planCredentialing>): {
+  state: LocalPlannerState;
+  title: string;
+} {
+  if (!plan) {
+    return { state: 'later', title: 'Continue o planejamento' };
+  }
+  if (plan.overall === 'planned') {
+    return { state: 'ready', title: 'Definido para planejar' };
+  }
+  if (plan.overall === 'later') {
+    return { state: 'later', title: 'Decisões registradas para depois' };
+  }
+  return { state: 'stop', title: 'Pare e confirme' };
+}
+
 export default function CredentialingPlanner() {
   const [choices, setChoices] = useState(emptyChoices);
   const [restarted, setRestarted] = useState(false);
 
   const plan = useMemo(() => planCredentialing(choices), [choices]);
   const nextStep = useMemo(() => nextStepFor(choices), [choices]);
+  const summary = summaryMeta(plan);
 
   const announcement = useMemo(() => {
     if (
@@ -368,50 +394,52 @@ export default function CredentialingPlanner() {
     setRestarted(true);
   }
 
-  return <section className={styles.planner} aria-labelledby="planner-title">
-    <h2 id="planner-title">Comparar o modelo inicial de credenciamento</h2>
-    <p className={styles.plannerLead}>
-      As cinco dimensões usam opções fechadas, com decidir depois quando aplicável.
-      Não há campo livre. O resultado só aparece depois das cinco escolhas e
-      permanece só na memória desta página.
-    </p>
+  return (
+    <LocalPlannerShell
+      eyebrow="AJUDA PÚBLICA · ORIENTAÇÃO LOCAL"
+      title="Planejar credenciamento"
+      description="Compare um modelo preliminar de chegada, a identificação prevista, a necessidade de impressão local, uma faixa genérica de simultaneidade e a contingência offline ou manual antes de configurar o evento. O resultado aparece só nesta página, em português do Brasil, e some ao recarregar. Esta ferramenta é orientativa: não faz check-in, não valida QR, não imprime, não cria credencial e não registra presença."
+    >
+      <div className={styles.layout}>
+        <div className={styles.questions}>
+          <h2 id="planner-title">Comparar o modelo inicial de credenciamento</h2>
+          <p className={styles.plannerLead}>
+            As cinco dimensões usam opções fechadas, com decidir depois quando aplicável.
+            Não há campo livre. O resultado só aparece depois das cinco escolhas e
+            permanece só na memória desta página.
+            A EVA não decide; a autorização continua humana.
+            Esta página não afirma disponibilidade operacional, compatibilidade
+            de hardware nem certificação de acessibilidade.
+          </p>
 
-    {DIMENSIONS.map((dimension) => <fieldset key={dimension.id} className={styles.group} aria-describedby={dimension.hintId}>
-      <legend>{dimension.legend}</legend>
-      <p className={styles.fieldHint} id={dimension.hintId}>{dimension.hint}</p>
-      {dimension.options.map((option) => {
-        const selected = choices[dimension.id] === option.id;
-        return <div key={option.id} className={styles.option}>
-          <input
-            id={`${dimension.id}-${option.id}`}
-            type="radio"
-            name={dimension.name}
-            checked={selected}
-            onChange={() => select(dimension.id, option.id)}
-          />
-          <label htmlFor={`${dimension.id}-${option.id}`}>
-            <span className={styles.optionTitle}>
-              {option.label}
-              {selected ? <span className={styles.selectedMark}>Selecionado</span> : null}
-            </span>
-            <span className={styles.optionHelp}>{option.help}</span>
-          </label>
-        </div>;
-      })}
-    </fieldset>)}
+          {DIMENSIONS.map((dimension) => (
+            <LocalPlannerChoiceGroup
+              key={dimension.id}
+              legend={dimension.legend}
+              hint={dimension.hint}
+              name={dimension.name}
+              options={dimension.options.map((option) => ({
+                value: option.id,
+                label: option.label,
+                description: option.help,
+              }))}
+              value={choices[dimension.id]}
+              onChange={(value) => select(dimension.id, value)}
+            />
+          ))}
+        </div>
 
-    <div className={`${styles.result} ${plan ? styles.resultReady : styles.resultStart}`}>
-      <div className={styles.resultHead}>
-        <h3 id="summary-title">Resumo das escolhas</h3>
-        <button type="button" className={styles.resetButton} onClick={restart}>
-          Reiniciar escolhas
-        </button>
-      </div>
+        <aside className={`${styles.result} ${plan ? styles.resultReady : styles.resultStart}`} aria-label="Resumo do planejamento">
+          <div className={styles.resultHead}>
+            <button type="button" className={styles.resetButton} onClick={restart}>
+              Reiniciar escolhas
+            </button>
+          </div>
 
-      <div role="status" aria-live="polite" aria-atomic="true" aria-labelledby="summary-title">
-        <p className={styles.announcement}>{announcement}</p>
+          <LocalPlannerSummary state={summary.state} title={summary.title}>
+            <p className={styles.announcement}>{announcement}</p>
 
-        {plan ? <>
+            {plan ? <>
           <p
             className={`${styles.overall} ${STATUS_CLASS[plan.overall]}`}
             data-status={plan.overall}
@@ -451,7 +479,7 @@ export default function CredentialingPlanner() {
           </ul>
 
           {plan.stopRules.length > 0 ? <>
-            <h4 className={styles.stopTitle} id="stop-rules-title">Regras de parada</h4>
+            <h3 className={styles.stopTitle} id="stop-rules-title">Regras de parada</h3>
             <ol className={styles.checkpoints} aria-labelledby="stop-rules-title">
               {plan.stopRules.map((item) => <li
                 key={item.id}
@@ -472,12 +500,30 @@ export default function CredentialingPlanner() {
             pessoa responsável antes de configurar o evento. Nenhuma combinação
             autoriza operação real.
           </p>}
-        </> : <p className={styles.resultNote}>
-          {nextStep
-            ? `Combinação incompleta. Próximo passo: ${nextStep}`
-            : 'Escolha as cinco dimensões para ver o resumo determinístico.'}
-        </p>}
+          </LocalPlannerSummary>
+
+          <div className={styles.boundary} role="note">
+            <h2 id="limites-title">Limites desta página</h2>
+            <p>
+              O resumo não faz check-in, não valida QR, não imprime, não cria
+              credencial e não registra presença. Não configura dispositivo,
+              impressora, leitor, rede, capacidade real, equipe ou tempo de
+              atendimento. Não pede nome, e-mail, documento, QR, categoria,
+              necessidade individual, texto livre ou dado pessoal. Independente
+              da combinação, o resultado só descreve o que está definido para
+              planejar, o que ficou para decidir depois e o que exige pare e
+              confirme. Nenhuma combinação autoriza operação real.
+              Orientação local — sem persistência e sem decisão automática.
+            </p>
+            <ul className={styles.nextLinks}>
+              <li><Link href="/eventos">Explorar eventos</Link></li>
+              <li><Link href="/">Voltar ao início</Link></li>
+              <li><Link href="/privacidade">Ler a minuta de Privacidade</Link></li>
+              <li><Link href="/termos-de-uso">Ler a minuta de Termos de Uso</Link></li>
+            </ul>
+          </div>
+        </aside>
       </div>
-    </div>
-  </section>;
+    </LocalPlannerShell>
+  );
 }

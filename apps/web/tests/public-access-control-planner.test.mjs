@@ -10,12 +10,15 @@ async function source(path) {
 const PAGE = '../app/ajuda/planejar-controle-acesso/page.tsx';
 const PLANNER = '../app/ajuda/planejar-controle-acesso/access-control-planner.tsx';
 const CSS = '../app/ajuda/operational-planner.module.css';
+const FOUNDATION = '../components/local-planner-shell.tsx';
+const CHOICE_GROUP = '../components/local-planner-choice-group.tsx';
+const SHELL_CSS = '../components/local-planner-shell.module.css';
 const WIZARD = '../components/event-wizard.tsx';
 const CATALOG = '../lib/event-profile-catalog.ts';
 
 const ALLOWED_HREFS = Object.freeze([
-  '#main-content',
   '/',
+  '/ajuda',
   '/eventos',
   '/privacidade',
   '/termos-de-uso',
@@ -158,23 +161,17 @@ function planAccessControl(choices) {
   };
 }
 
-test('página server expõe skip-link, um main focável, um h1 e metadata conservadora', async () => {
+test('página server fica fina: metadata e render do planejador, sem layout público duplicado', async () => {
   const page = await source(PAGE);
-  const mains = [...page.matchAll(/<main\b/gu)];
-  const headings = [...page.matchAll(/<h1\b/gu)];
 
   assert.doesNotMatch(page, /['"]use client['"]/u);
-  assert.match(page, /className="skip-link" href="#main-content"/u);
-  assert.match(page, /<main className=\{styles\.main\} id="main-content" tabIndex=\{-1\}/u);
-  assert.equal(mains.length, 1);
-  assert.equal(headings.length, 1);
-  assert.match(page, /<h1>Planejar controle de acesso<\/h1>/u);
-  assert.match(page, /Pular para o conteúdo principal/u);
+  assert.doesNotMatch(page, /skip-link/u);
+  assert.doesNotMatch(page, /PublicSiteHeader/u);
+  assert.doesNotMatch(page, /<main\b/u);
+  assert.doesNotMatch(page, /<h1\b/u);
   assert.match(page, /title: 'Planejar controle de acesso — orientação local'/u);
   assert.doesNotMatch(page, /\| Evolvia/u);
   assert.match(page, /robots: \{ index: false, follow: false \}/u);
-  assert.match(page, /from ['"].*public-site-header['"]/u);
-  assert.match(page, /<PublicSiteHeader current="legal" \/>/u);
   assert.match(page, /<AccessControlPlanner \/>/u);
 });
 
@@ -182,18 +179,25 @@ test('componente cliente isola as cinco dimensões com fieldset, legend, hint, r
   const planner = await source(PLANNER);
 
   assert.match(planner, /['"]use client['"]/u);
-  assert.equal([...planner.matchAll(/<fieldset\b/gu)].length, 1);
-  assert.match(planner, /DIMENSIONS\.map\(\(dimension\) => <fieldset/u);
-  assert.match(planner, /<legend>\{dimension\.legend\}<\/legend>/u);
-  assert.match(planner, /aria-describedby=\{dimension\.hintId\}/u);
-  assert.match(planner, /htmlFor=\{`\$\{dimension\.id\}-\$\{option\.id\}`\}/u);
-  assert.match(planner, /type="radio"/u);
+  assert.match(planner, /LocalPlannerShell/u);
+  assert.match(planner, /LocalPlannerChoiceGroup/u);
+  assert.match(planner, /LocalPlannerSummary/u);
+  assert.equal([...planner.matchAll(/<fieldset\b/gu)].length, 0);
+  assert.match(planner, /DIMENSIONS\.map\(\(dimension\) => \(/u);
+  assert.match(planner, /legend=\{dimension\.legend\}/u);
+  assert.match(planner, /hint=\{dimension\.hint\}/u);
+  assert.match(planner, /value: option\.id/u);
+  assert.match(planner, /description: option\.help/u);
+  assert.doesNotMatch(planner, /type="radio"/u);
   assert.match(planner, /<button type="button"[^>]*onClick=\{restart\}/u);
   assert.match(planner, /Reiniciar escolhas/u);
-  assert.match(planner, /aria-live="polite"/u);
-  assert.match(planner, /role="status"/u);
-  assert.match(planner, /aria-atomic="true"/u);
+  assert.equal((planner.match(/aria-live=/g) ?? []).length, 0);
+  assert.doesNotMatch(planner, /role="status"/u);
   assert.doesNotMatch(planner, /aria-live="assertive"/u);
+  const foundation = await source(FOUNDATION);
+  assert.match(foundation, /role="status"/u);
+  assert.match(foundation, /aria-live="polite"/u);
+  assert.match(foundation, /aria-atomic="true"/u);
   assert.doesNotMatch(planner, /<textarea\b/u);
   assert.doesNotMatch(planner, /type="text"|type="email"|type="tel"|type="url"|type="number"|type="file"|type="search"/u);
   assert.doesNotMatch(planner, /<select\b/u);
@@ -510,7 +514,7 @@ test('stop rules surgem de forma previsível e nenhuma combinação autoriza ope
   );
 });
 
-test('orientação de entretenimento deriva da política canônica em leitura, sem segunda taxonomia', async () => {
+test('orientação de entretenimento espelha o catálogo canônico em constantes locais, sem import externo', async () => {
   const [page, planner, wizard, catalog] = await Promise.all([
     source(PAGE),
     source(PLANNER),
@@ -526,29 +530,35 @@ test('orientação de entretenimento deriva da política canônica em leitura, s
     ['Show ou entretenimento', 'Festival'],
   );
 
-  assert.match(page, /from ['"].*event-profile-catalog['"]/u);
-  assert.match(page, /EVENT_PROFILE_GROUPS\.find\(\(group\) => group\.id === 'entertainment'\)/u);
-  assert.match(page, /entertainmentGroup\.options\.map\(\(option\) =>/u);
-  assert.match(page, /\{option\.title\}/u);
-  assert.match(page, /\{option\.value\}/u);
-  assert.doesNotMatch(page, /Show ou entretenimento/u);
-  assert.doesNotMatch(page, /'Festival'/u);
+  assert.doesNotMatch(page, /event-profile-catalog/u);
+  assert.doesNotMatch(planner, /event-profile-catalog/u);
+  assert.doesNotMatch(planner, /EVENT_PROFILE_GROUPS/u);
+  assert.match(planner, /const entertainmentGroup = Object\.freeze\(/u);
+  assert.match(planner, /id: 'entertainment'/u);
+  assert.match(planner, /label: 'Entretenimento'/u);
+  assert.match(planner, /entertainmentGroup\.options\.map\(\(option\) =>/u);
+  assert.match(planner, /\{option\.title\}/u);
+  assert.match(planner, /\{option\.value\}/u);
+  assert.match(planner, /Show ou entretenimento/u);
+  assert.match(planner, /'Festival'/u);
 
   assert.match(wizard, /entertainment: \['access_control'\]/u);
   assert.match(wizard, /const WIZARD_REQUIRED_CAPABILITIES = \{[\s\S]*allProfiles: \['registration'\],[\s\S]*entertainment: \['access_control'\],[\s\S]*\} as const;/u);
   assert.match(catalog, /id: 'entertainment'/u);
+  assert.match(catalog, /label: 'Entretenimento'/u);
+  assert.match(catalog, /value: 'Show ou entretenimento'/u);
+  assert.match(catalog, /value: 'Festival'/u);
 
-  assert.match(page, /<code>access_control<\/code>/u);
-  assert.match(page, /estrutural/u);
-  assert.match(page, /família \{entertainmentGroup\.label\}/u);
-  assert.match(page, /não altera o\s+catálogo e não cria uma regra paralela/u);
+  assert.match(planner, /<code>access_control<\/code>/u);
+  assert.match(planner, /estrutural/u);
+  assert.match(planner, /família \{entertainmentGroup\.label\}/u);
+  assert.match(owned, /não altera o\s+catálogo e não cria uma regra paralela/u);
   assert.match(planner, /não altera o catálogo de tipos de evento nem cria regra paralela/u);
 
   assert.doesNotMatch(owned, /WIZARD_REQUIRED_CAPABILITIES/u);
   assert.doesNotMatch(owned, /getRequiredWizardCapabilities/u);
   assert.doesNotMatch(owned, /EventProfileCode/u);
   assert.doesNotMatch(owned, /wizard-policy/u);
-  assert.doesNotMatch(planner, /EVENT_PROFILE_GROUPS/u);
   assert.doesNotMatch(owned, /allProfiles:\s*\[/u);
 });
 
@@ -560,7 +570,8 @@ test('reinício restaura o estado inicial e o anuncia via aria-live', async () =
   assert.match(planner, /Reiniciar escolhas/u);
   assert.match(planner, /Escolhas reiniciadas\. Nenhum resumo está visível\./u);
   assert.match(planner, /Nenhuma escolha feita\. O resumo aparece quando as cinco dimensões estiverem definidas\./u);
-  assert.match(planner, /aria-live="polite"/u);
+  assert.equal((planner.match(/aria-live=/g) ?? []).length, 0);
+  assert.match(planner, /LocalPlannerSummary/u);
   assert.doesNotMatch(planner, /useEffect/u);
 });
 
@@ -585,13 +596,13 @@ test('texto anti-claims deixa claro que a ferramenta não valida QR, não conced
   const [page, planner] = await Promise.all([source(PAGE), source(PLANNER)]);
   const combined = `${page}\n${planner}`;
 
-  assert.match(page, /ferramenta é\s+orientativa/u);
-  assert.match(page, /não valida QR, não concede permissão, não abre catraca e\s+não registra presença/u);
-  assert.match(page, /sem persistência/u);
-  assert.match(page, /Não configura ponto,\s*leitor, câmera, rede/u);
-  assert.match(page, /Nenhuma combinação autoriza operação real/u);
-  assert.match(page, /A EVA não decide/u);
-  assert.match(page, /não afirma disponibilidade operacional, compatibilidade\s*de hardware, segurança de acesso nem certificação/u);
+  assert.match(planner, /ferramenta é\s+orientativa/u);
+  assert.match(combined, /não valida QR, não concede permissão, não abre catraca e\s+não registra presença/u);
+  assert.match(combined, /sem persistência/u);
+  assert.match(combined, /Não configura ponto,\s*leitor, câmera, rede/u);
+  assert.match(combined, /Nenhuma combinação autoriza operação real/u);
+  assert.match(combined, /A EVA não decide/u);
+  assert.match(combined, /não afirma disponibilidade operacional, compatibilidade\s*de hardware, segurança de acesso nem certificação/u);
   assert.match(planner, /não valida QR, não concede permissão, não abre catraca e não registra presença/u);
   assert.match(planner, /não lê, não valida e não pede QR/u);
   assert.match(planner, /não cria ACL, não concede permissão/u);
@@ -634,7 +645,6 @@ test('os três estados não dependem só de cor: texto, ícone e borda distinta'
   assert.match(planner, /\{item\.statusLabel\}/u);
   assert.match(planner, /Estados do planejamento/u);
   assert.match(planner, /nunca só por cor/u);
-  assert.match(planner, /Selecionado/u);
 
   for (const label of Object.values(STATUS_LABELS)) {
     assert.match(planner, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'u'), label);
@@ -654,8 +664,10 @@ test('CSS cobre WCAG local: 44 px, foco, reflow 320/768/1280/1440, text-spacing,
   assert.match(css, /min-width: var\(--space-44\)/u);
   assert.match(css, /\.option input \{[\s\S]*min-height: var\(--space-44\)/u);
   assert.match(css, /outline: 3px solid var\(--color-focus-on-light\)/u);
-  assert.match(css, /\.article \{[\s\S]*min-width: 0/u);
-  assert.match(css, /\.article h1 \{[\s\S]*overflow-wrap: anywhere/u);
+  const shellCss = await source(SHELL_CSS);
+  assert.match(css + '\n' + shellCss, /min-width:\s*0|overflow-wrap:\s*anywhere/u);
+  assert.match(shellCss, /overflow-wrap:\s*anywhere/u);
+  assert.match(shellCss, /min-height:\s*44px/u);
   assert.match(css, /@media \(max-width: 768px\)/u);
   assert.match(css, /@media \(max-width: 320px\)/u);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/u);
@@ -678,7 +690,9 @@ test('CSS cobre WCAG local: 44 px, foco, reflow 320/768/1280/1440, text-spacing,
 test('controles do planejador preservam teclado, reinício e aria-live', async () => {
   const planner = await source(PLANNER);
   assert.match(planner, /type="button"/u);
-  assert.match(planner, /type="radio"/u);
-  assert.match(planner, /aria-live="polite"/u);
+  assert.match(planner, /LocalPlannerChoiceGroup/u);
+  assert.equal((planner.match(/aria-live=/g) ?? []).length, 0);
   assert.match(planner, /setChoices\(emptyChoices\(\)\)/u);
+  const choiceGroup = await source(CHOICE_GROUP);
+  assert.match(choiceGroup, /type=\{isCheckbox \? "checkbox" : "radio"\}/u);
 });
