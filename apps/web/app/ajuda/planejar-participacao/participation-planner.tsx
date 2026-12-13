@@ -1,6 +1,14 @@
 'use client';
 
+import Link from 'next/link';
 import { useMemo, useState } from 'react';
+
+import { LocalPlannerChoiceGroup } from '../../../components/local-planner-choice-group';
+import {
+  LocalPlannerShell,
+  LocalPlannerSummary,
+  type LocalPlannerState,
+} from '../../../components/local-planner-shell';
 import styles from './planejar-participacao.module.css';
 
 export type AccessId = 'aberto' | 'aprovacao-humana' | 'somente-convite' | 'decidir-depois';
@@ -298,12 +306,29 @@ export function planParticipation(choices: PlannerChoices) {
   };
 }
 
+function summaryMeta(plan: ReturnType<typeof planParticipation>): {
+  state: LocalPlannerState;
+  title: string;
+} {
+  if (!plan) {
+    return { state: 'later', title: 'Continue o planejamento' };
+  }
+  if (plan.overall === 'planned') {
+    return { state: 'ready', title: 'Definido para planejar' };
+  }
+  if (plan.overall === 'later') {
+    return { state: 'later', title: 'Decisões registradas para depois' };
+  }
+  return { state: 'stop', title: 'Pare e confirme' };
+}
+
 export default function ParticipationPlanner() {
   const [choices, setChoices] = useState(emptyChoices);
   const [restarted, setRestarted] = useState(false);
 
   const plan = useMemo(() => planParticipation(choices), [choices]);
   const nextStep = useMemo(() => nextStepFor(choices), [choices]);
+  const summary = summaryMeta(plan);
 
   const announcement = useMemo(() => {
     if (!choices.access && !choices.companion && !choices.categories && !choices.proof) {
@@ -326,115 +351,137 @@ export default function ParticipationPlanner() {
     setRestarted(true);
   }
 
-  return <section className={styles.planner} aria-labelledby="planner-title">
-    <h2 id="planner-title">Comparar modelos iniciais de participação</h2>
-    <p className={styles.plannerLead}>
-      As quatro dimensões usam opções fechadas, com decidir depois quando aplicável.
-      Não há campo livre. O resultado só aparece depois das quatro escolhas e
-      permanece só na memória desta página.
-    </p>
-
-    {DIMENSIONS.map((dimension) => <fieldset key={dimension.id} className={styles.group} aria-describedby={dimension.hintId}>
-      <legend>{dimension.legend}</legend>
-      <p className={styles.fieldHint} id={dimension.hintId}>{dimension.hint}</p>
-      {dimension.options.map((option) => {
-        const selected = choices[dimension.id] === option.id;
-        return <div key={option.id} className={styles.option}>
-          <input
-            id={`${dimension.id}-${option.id}`}
-            type="radio"
-            name={dimension.name}
-            checked={selected}
-            onChange={() => select(dimension.id, option.id)}
-          />
-          <label htmlFor={`${dimension.id}-${option.id}`}>
-            <span className={styles.optionTitle}>
-              {option.label}
-              {selected ? <span className={styles.selectedMark}>Selecionado</span> : null}
-            </span>
-            <span className={styles.optionHelp}>{option.help}</span>
-          </label>
-        </div>;
-      })}
-    </fieldset>)}
-
-    <div className={`${styles.result} ${plan ? styles.resultReady : styles.resultStart}`}>
-      <div className={styles.resultHead}>
-        <h3 id="summary-title">Resumo das escolhas</h3>
-        <button type="button" className={styles.resetButton} onClick={restart}>
-          Reiniciar escolhas
-        </button>
-      </div>
-
-      <div role="status" aria-live="polite" aria-atomic="true" aria-labelledby="summary-title">
-        <p className={styles.announcement}>{announcement}</p>
-
-        {plan ? <>
-          <p
-            className={`${styles.overall} ${STATUS_CLASS[plan.overall]}`}
-            data-status={plan.overall}
-          >
-            <span className={styles.statusIcon} aria-hidden="true">{plan.overallIcon}</span>
-            <span className={styles.statusLabel}>{plan.overallLabel}</span>
+  return (
+    <LocalPlannerShell
+      eyebrow="AJUDA PÚBLICA · ORIENTAÇÃO LOCAL"
+      title="Planejar participação"
+      description="Compare um modelo genérico de acesso, a composição da participação, a existência de categorias distintas e a eventual necessidade de comprovante antes de configurar o evento. O resultado aparece só nesta página, em português do Brasil, e some ao recarregar. Esta ferramenta é orientativa: não cria inscrição, convite, aprovação, categoria, acompanhante ou publicação."
+    >
+      <div className={styles.layout}>
+        <div className={styles.questions}>
+          <h2 id="planner-title">Comparar modelos iniciais de participação</h2>
+          <p className={styles.plannerLead}>
+            As quatro dimensões usam opções fechadas, com decidir depois quando aplicável.
+            Não há campo livre. O resultado só aparece depois das quatro escolhas e
+            permanece só na memória desta página.
+            A EVA não decide; a autorização continua humana.
           </p>
 
-          <dl className={styles.summaryList}>
-            {plan.dimensions.map((item) => <div
-              key={item.id}
-              className={STATUS_CLASS[item.status]}
-              data-status={item.status}
-            >
-              <dt>{item.title}</dt>
-              <dd>
-                <span className={styles.statusIcon} aria-hidden="true">{item.icon}</span>
-                <span className={styles.statusLabel}>{item.statusLabel}</span>
-                <span>{item.value}</span>
-              </dd>
-            </div>)}
-          </dl>
+          {DIMENSIONS.map((dimension) => (
+            <LocalPlannerChoiceGroup
+              key={dimension.id}
+              legend={dimension.legend}
+              hint={dimension.hint}
+              name={dimension.name}
+              options={dimension.options.map((option) => ({
+                value: option.id,
+                label: option.label,
+                description: option.help,
+              }))}
+              value={choices[dimension.id]}
+              onChange={(value) => select(dimension.id, value)}
+            />
+          ))}
+        </div>
 
-          <p className={styles.resultNote}>
-            Os três estados aparecem por texto, ícone e estilo de borda, nunca só por cor.
-            Nada disso cria inscrição, convite, aprovação, categoria, acompanhante ou publicação.
-          </p>
+        <aside className={`${styles.result} ${plan ? styles.resultReady : styles.resultStart}`} aria-label="Resumo do planejamento">
+          <div className={styles.resultHead}>
+            <button type="button" className={styles.resetButton} onClick={restart}>
+              Reiniciar escolhas
+            </button>
+          </div>
 
-          <ul className={styles.levelLegend} aria-label="Estados do planejamento">
-            {Object.values(STATUS).map((level) => <li
-              key={level.id}
-              className={`${styles.levelItem} ${STATUS_CLASS[level.id]}`}
-            >
-              <span className={styles.statusIcon} aria-hidden="true">{level.icon}</span>
-              <span>{level.label}</span>
-            </li>)}
-          </ul>
+          <LocalPlannerSummary state={summary.state} title={summary.title}>
+            <p className={styles.announcement}>{announcement}</p>
 
-          {plan.stopRules.length > 0 ? <>
-            <h4 className={styles.stopTitle} id="stop-rules-title">Regras de parada</h4>
-            <ol className={styles.checkpoints} aria-labelledby="stop-rules-title">
-              {plan.stopRules.map((item) => <li
-                key={item.id}
-                className={`${styles.checkpoint} ${STATUS_CLASS[item.status]}`}
-                data-status={item.status}
-                data-stop={item.id}
+            {plan ? <>
+              <p
+                className={`${styles.overall} ${STATUS_CLASS[plan.overall]}`}
+                data-status={plan.overall}
               >
-                <p className={styles.checkpointHead}>
-                  <span className={styles.statusIcon} aria-hidden="true">{item.icon}</span>
-                  <span className={styles.statusLabel}>{item.statusLabel}</span>
-                  <span className={styles.checkpointTitle}>{item.title}</span>
-                </p>
-                <p className={styles.checkpointDetail}>{item.detail}</p>
-              </li>)}
-            </ol>
-          </> : <p className={styles.resultNote}>
-            Nenhuma regra de parada nesta combinação. Confirme as escolhas com a
-            pessoa responsável antes de configurar o evento.
-          </p>}
-        </> : <p className={styles.resultNote}>
-          {nextStep
-            ? `Combinação incompleta. Próximo passo: ${nextStep}`
-            : 'Escolha as quatro dimensões para ver o resumo determinístico.'}
-        </p>}
+                <span className={styles.statusIcon} aria-hidden="true">{plan.overallIcon}</span>
+                <span className={styles.statusLabel}>{plan.overallLabel}</span>
+              </p>
+
+              <dl className={styles.summaryList}>
+                {plan.dimensions.map((item) => <div
+                  key={item.id}
+                  className={STATUS_CLASS[item.status]}
+                  data-status={item.status}
+                >
+                  <dt>{item.title}</dt>
+                  <dd>
+                    <span className={styles.statusIcon} aria-hidden="true">{item.icon}</span>
+                    <span className={styles.statusLabel}>{item.statusLabel}</span>
+                    <span>{item.value}</span>
+                  </dd>
+                </div>)}
+              </dl>
+
+              <p className={styles.resultNote}>
+                Os três estados aparecem por texto, ícone e estilo de borda, nunca só por cor.
+                Nada disso cria inscrição, convite, aprovação, categoria, acompanhante ou publicação.
+              </p>
+
+              <ul className={styles.levelLegend} aria-label="Estados do planejamento">
+                {Object.values(STATUS).map((level) => <li
+                  key={level.id}
+                  className={`${styles.levelItem} ${STATUS_CLASS[level.id]}`}
+                >
+                  <span className={styles.statusIcon} aria-hidden="true">{level.icon}</span>
+                  <span>{level.label}</span>
+                </li>)}
+              </ul>
+
+              {plan.stopRules.length > 0 ? <>
+                <h3 className={styles.stopTitle} id="stop-rules-title">Regras de parada</h3>
+                <ol className={styles.checkpoints} aria-labelledby="stop-rules-title">
+                  {plan.stopRules.map((item) => <li
+                    key={item.id}
+                    className={`${styles.checkpoint} ${STATUS_CLASS[item.status]}`}
+                    data-status={item.status}
+                    data-stop={item.id}
+                  >
+                    <p className={styles.checkpointHead}>
+                      <span className={styles.statusIcon} aria-hidden="true">{item.icon}</span>
+                      <span className={styles.statusLabel}>{item.statusLabel}</span>
+                      <span className={styles.checkpointTitle}>{item.title}</span>
+                    </p>
+                    <p className={styles.checkpointDetail}>{item.detail}</p>
+                  </li>)}
+                </ol>
+              </> : <p className={styles.resultNote}>
+                Nenhuma regra de parada nesta combinação. Confirme as escolhas com a
+                pessoa responsável antes de configurar o evento.
+              </p>}
+            </> : <p className={styles.resultNote}>
+              {nextStep
+                ? `Combinação incompleta. Próximo passo: ${nextStep}`
+                : 'Escolha as quatro dimensões para ver o resumo determinístico.'}
+            </p>}
+          </LocalPlannerSummary>
+
+          <div className={styles.boundary} role="note">
+            <h2 id="limites-title">Limites desta página</h2>
+            <p>
+              Orientação local — sem persistência e sem decisão automática.
+              O resumo não cria ficha, convite, aprovação, QR, acompanhante, lote,
+              cupom, pagamento nem publicação. Não define permissão, autenticação,
+              unicidade, elegibilidade, capacidade, preço ou obrigação documental.
+              Não pede nome de categoria, contato, documento, comprovante, texto
+              livre ou dado pessoal. Independente da combinação, o resultado só
+              descreve o que está definido para planejar, o que ficou para
+              decidir depois e o que exige pare e confirme.
+            </p>
+            <ul className={styles.nextLinks}>
+              <li><Link href="/eventos">Explorar eventos</Link></li>
+              <li><Link href="/">Voltar ao início</Link></li>
+              <li><Link href="/privacidade">Ler a minuta de Privacidade</Link></li>
+              <li><Link href="/termos-de-uso">Ler a minuta de Termos de Uso</Link></li>
+            </ul>
+          </div>
+        </aside>
       </div>
-    </div>
-  </section>;
+    </LocalPlannerShell>
+  );
 }

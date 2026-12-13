@@ -10,27 +10,63 @@ export type LocalPlannerChoice = {
   description?: string;
 };
 
-type LocalPlannerChoiceGroupProps = {
+type LocalPlannerChoiceGroupBase = {
   legend: string;
   hint?: string;
   name: string;
   options: readonly LocalPlannerChoice[];
+};
+
+type LocalPlannerChoiceGroupRadioProps = LocalPlannerChoiceGroupBase & {
+  mode?: "radio";
   value: string;
+  values?: never;
   onChange: (value: string) => void;
 };
 
-export function LocalPlannerChoiceGroup({
-  legend,
-  hint,
-  name,
-  options,
-  value,
-  onChange,
-}: LocalPlannerChoiceGroupProps) {
-  const hintId = hint ? `${name}-hint` : undefined;
+type LocalPlannerChoiceGroupCheckboxProps = LocalPlannerChoiceGroupBase & {
+  mode: "checkbox";
+  values: readonly string[];
+  value?: never;
+  onChange: (values: string[]) => void;
+};
 
-  function handleChange(event: ChangeEvent<HTMLInputElement>) {
-    onChange(event.currentTarget.value);
+export type LocalPlannerChoiceGroupProps =
+  | LocalPlannerChoiceGroupRadioProps
+  | LocalPlannerChoiceGroupCheckboxProps;
+
+export function LocalPlannerChoiceGroup(props: LocalPlannerChoiceGroupProps) {
+  const { legend, hint, name, options } = props;
+  const hintId = hint ? `${name}-hint` : undefined;
+  const isCheckbox = props.mode === "checkbox";
+
+  function handleRadioChange(event: ChangeEvent<HTMLInputElement>) {
+    if (props.mode === "checkbox") {
+      return;
+    }
+    props.onChange(event.currentTarget.value);
+  }
+
+  function handleCheckboxChange(event: ChangeEvent<HTMLInputElement>) {
+    if (props.mode !== "checkbox") {
+      return;
+    }
+
+    const nextValue = event.currentTarget.value;
+    const checked = event.currentTarget.checked;
+    const current = new Set(props.values);
+
+    if (checked) {
+      current.add(nextValue);
+    } else {
+      current.delete(nextValue);
+    }
+
+    props.onChange(
+      options
+        .map((option) => option.value)
+        .filter((value) => current.has(value)),
+    );
   }
 
   return (
@@ -43,21 +79,27 @@ export function LocalPlannerChoiceGroup({
       ) : null}
 
       <div className={styles.choiceOptions}>
-        {options.map((option) => (
-          <label className={styles.choiceOption} key={option.value}>
-            <input
-              checked={value === option.value}
-              name={name}
-              onChange={handleChange}
-              type="radio"
-              value={option.value}
-            />
-            <span>
-              <strong>{option.label}</strong>
-              {option.description ? <small>{option.description}</small> : null}
-            </span>
-          </label>
-        ))}
+        {options.map((option) => {
+          const checked = isCheckbox
+            ? props.values.includes(option.value)
+            : props.value === option.value;
+
+          return (
+            <label className={styles.choiceOption} key={option.value}>
+              <input
+                checked={checked}
+                name={isCheckbox ? `${name}-${option.value}` : name}
+                onChange={isCheckbox ? handleCheckboxChange : handleRadioChange}
+                type={isCheckbox ? "checkbox" : "radio"}
+                value={option.value}
+              />
+              <span>
+                <strong>{option.label}</strong>
+                {option.description ? <small>{option.description}</small> : null}
+              </span>
+            </label>
+          );
+        })}
       </div>
     </fieldset>
   );

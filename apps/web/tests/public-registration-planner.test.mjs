@@ -8,10 +8,14 @@ async function source(path) {
 
 const PAGE = '../app/ajuda/planejar-ficha/page.tsx';
 const PLANNER = '../app/ajuda/planejar-ficha/registration-planner.tsx';
+
+const SHELL = '../components/local-planner-shell.tsx';
+const CHOICE = '../components/local-planner-choice-group.tsx';
+
 const CSS = '../app/ajuda/planejar-ficha/planejar-ficha.module.css';
 
 const ALLOWED_HREFS = Object.freeze([
-  '#main-content',
+  '/ajuda',
   '/',
   '/eventos',
   '/privacidade',
@@ -134,43 +138,44 @@ function buildPlan(selected, minimum, optionals) {
   };
 }
 
-test('página server expõe skip-link, um main focável, um h1 e metadata conservadora', async () => {
+test('página server é fina: metadata e planejador, sem header/skip-link/main/h1', async () => {
   const page = await source(PAGE);
-  const mains = [...page.matchAll(/<main\b/gu)];
-  const headings = [...page.matchAll(/<h1\b/gu)];
 
   assert.doesNotMatch(page, /['"]use client['"]/u);
-  assert.match(page, /className="skip-link" href="#main-content"/u);
-  assert.match(page, /<main className=\{styles\.main\} id="main-content" tabIndex=\{-1\}/u);
-  assert.equal(mains.length, 1);
-  assert.equal(headings.length, 1);
-  assert.match(page, /<h1>Planeje os campos mínimos da ficha de inscrição<\/h1>/u);
-  assert.match(page, /Pular para o conteúdo principal/u);
+  assert.doesNotMatch(page, /skip-link/u);
+  assert.doesNotMatch(page, /PublicSiteHeader/u);
+  assert.doesNotMatch(page, /<main/u);
+  assert.doesNotMatch(page, /<h1/u);
   assert.match(page, /title: 'Planejar ficha mínima — orientação local'/u);
   assert.doesNotMatch(page, /\| Evolvia/u);
   assert.match(page, /robots: \{ index: false, follow: false \}/u);
-  assert.match(page, /from ['"].*public-site-header['"]/u);
-  assert.match(page, /<PublicSiteHeader current="legal" \/>/u);
   assert.match(page, /<RegistrationPlanner \/>/u);
 });
 
-test('componente cliente isola o planejador efêmero com fieldset, legend e rótulos completos', async () => {
-  const planner = await source(PLANNER);
+test('componente cliente reutiliza shell, ChoiceGroup checkbox e lista fixa do mínimo', async () => {
+  const [planner, shell, choice] = await Promise.all([
+    source(PLANNER),
+    source(SHELL),
+    source(CHOICE),
+  ]);
 
   assert.match(planner, /['"]use client['"]/u);
-  assert.match(planner, /OPTIONAL_GROUPS\.map\(\(group\) => <fieldset/u);
-  assert.match(planner, /<legend>\{group\.legend\}<\/legend>/u);
-  assert.match(planner, /<legend>Campos mínimos recomendados<\/legend>/u);
-  assert.match(planner, /htmlFor=\{item\.id\}/u);
-  assert.match(planner, /id=\{item\.id\}/u);
-  assert.match(planner, /type="checkbox"/u);
+  assert.match(planner, /LocalPlannerShell/u);
+  assert.match(planner, /LocalPlannerChoiceGroup/u);
+  assert.match(planner, /LocalPlannerSummary/u);
+  assert.match(planner, /OPTIONAL_GROUPS\.map/u);
+  assert.match(planner, /mode="checkbox"/u);
+  assert.match(planner, /Campos mínimos recomendados/u);
+  assert.match(planner, /styles\.minimumGroup/u);
+  assert.match(planner, /MINIMUM_FIELDS\.map/u);
   assert.match(planner, /<button type="button"[^>]*onClick=\{resetPlan\}/u);
   assert.match(planner, /Reiniciar plano/u);
-  assert.match(planner, /aria-live="polite"/u);
-  assert.match(planner, /role="status"/u);
-  assert.match(planner, /aria-atomic="true"/u);
+  assert.doesNotMatch(planner, /role="status"/u);
+  assert.doesNotMatch(planner, /aria-live=/u);
+  assert.match(shell, /role="status"/u);
+  assert.match(choice, /mode === "checkbox"/u);
   assert.doesNotMatch(planner, /aria-live="assertive"/u);
-  assert.doesNotMatch(planner, /<textarea\b/u);
+  assert.doesNotMatch(planner, /<textarea/u);
   assert.doesNotMatch(planner, /type="text"|type="email"|type="tel"|type="url"|type="search"|type="password"/u);
   assert.doesNotMatch(planner, /contentEditable/u);
 });
@@ -187,10 +192,13 @@ test('três campos mínimos são fixos no resumo e não têm controle de remoç�
   assert.match(planner, /minimumCount: MINIMUM_FIELDS\.length/u);
   assert.match(planner, /Não pode ser removido/u);
   assert.match(planner, /Fixo no plano mínimo/u);
-  const beforeOptionals = planner.split('OPTIONAL_GROUPS.map')[0];
-  assert.match(beforeOptionals, /MINIMUM_FIELDS\.map/u);
-  assert.doesNotMatch(beforeOptionals, /type="checkbox"/u);
-  assert.doesNotMatch(beforeOptionals, /onChange/u);
+  const minimumSection = planner.slice(
+    planner.indexOf('minimumGroup'),
+    planner.indexOf('OPTIONAL_GROUPS.map'),
+  );
+  assert.match(minimumSection, /MINIMUM_FIELDS\.map/u);
+  assert.doesNotMatch(minimumSection, /mode="checkbox"/u);
+  assert.doesNotMatch(minimumSection, /LocalPlannerChoiceGroup/u);
 
   for (const field of minimum) {
     assert.ok(field.purpose.length > 20, field.id);
@@ -246,6 +254,8 @@ test('resumo determinístico distingue mínimo, opcional e itens que exigem just
   assert.match(planner, /justification\.length > 0/u);
   assert.match(planner, /optional\.length > 0/u);
   assert.match(planner, /não bloqueia o planejamento/u);
+  assert.match(planner, /status === 'justify'\) return 'stop'/u);
+  assert.match(planner, /status === 'optional'\) return 'ready'/u);
 
   const empty = buildPlan(emptyFrom(optionals), minimum, optionals);
   assert.equal(empty.status, 'minimum');
@@ -343,15 +353,17 @@ test('texto anti-claims deixa claro que a ferramenta não coleta, não configura
   const [page, planner] = await Promise.all([source(PAGE), source(PLANNER)]);
   const combined = `${page}\n${planner}`;
 
-  assert.match(page, /minimização e finalidade/u);
-  assert.match(page, /sem aconselhamento jurídico/u);
-  assert.match(page, /não configura a ficha real/u);
-  assert.match(page, /não afirma conformidade/u);
-  assert.match(page, /Não há conta, cookie, armazenamento local, telemetria/u);
+  assert.match(planner, /minimização e finalidade/u);
+  assert.match(planner, /sem aconselhamento jurídico/u);
+  assert.match(planner, /não configura a ficha real/u);
+  assert.match(planner, /não afirma conformidade/u);
+  assert.match(planner, /Não há conta, cookie, armazenamento local, telemetria/u);
   assert.match(planner, /Não há campo de texto nem envio/u);
   assert.match(planner, /não é aconselhamento jurídico/u);
   assert.match(planner, /não bloqueia o planejamento/u);
-  assert.match(page, /não bloqueiam o uso/u);
+  assert.match(planner, /status === 'justify'\) return 'stop'/u);
+  assert.match(planner, /status === 'optional'\) return 'ready'/u);
+  assert.match(planner, /não bloqueiam o uso/u);
 
   for (const pattern of ANTI_CLAIM_FORBIDDEN) {
     assert.doesNotMatch(combined, pattern);
@@ -382,7 +394,11 @@ test('links são públicos comprovados, sem rota privada, PII ou contato inventa
 });
 
 test('estados não dependem só de cor: ícone, texto e borda distinta', async () => {
-  const [planner, css] = await Promise.all([source(PLANNER), source(CSS)]);
+  const [planner, css, shell] = await Promise.all([
+    source(PLANNER),
+    source(CSS),
+    source(SHELL),
+  ]);
 
   assert.match(planner, /minimum: '○'/u);
   assert.match(planner, /optional: '✓'/u);
@@ -391,21 +407,19 @@ test('estados não dependem só de cor: ícone, texto e borda distinta', async (
   assert.match(planner, /data-plan=\{plan\.status\}/u);
   assert.match(planner, / — coleta sensível/u);
   assert.match(planner, / — potencialmente excessivo/u);
+  assert.match(planner, /LocalPlannerSummary/u);
+  assert.match(shell, /data-state=\{state\}/u);
 
-  assert.match(css, /\.planMinimum \{[\s\S]*border: 2px dashed/u);
-  assert.match(css, /\.planOptional \{[\s\S]*border: 2px solid/u);
-  assert.match(css, /\.planJustify \{[\s\S]*border: 4px double/u);
+  assert.match(css, /min-height: var\(--space-44\)/u);
+  assert.match(css, /forced-colors: active/u);
 });
 
-test('CSS cobre WCAG local: 44 px, foco, reflow 320/390/1366, forced-colors e reduced-motion', async () => {
+test('CSS cobre WCAG local: 44 px, foco, reflow, forced-colors e reduced-motion', async () => {
   const css = await source(CSS);
 
   assert.match(css, /min-height: var\(--space-44\)/u);
   assert.match(css, /min-width: var\(--space-44\)/u);
-  assert.match(css, /\.item input \{[\s\S]*min-height: var\(--space-44\)/u);
   assert.match(css, /outline: 3px solid var\(--color-focus-on-light\)/u);
-  assert.match(css, /\.article \{[\s\S]*min-width: 0/u);
-  assert.match(css, /\.article h1 \{[\s\S]*overflow-wrap: anywhere/u);
   assert.match(css, /@media \(max-width: 720px\)/u);
   assert.match(css, /@media \(max-width: 320px\)/u);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/u);
@@ -415,7 +429,6 @@ test('CSS cobre WCAG local: 44 px, foco, reflow 320/390/1366, forced-colors e re
   assert.match(css, /@media print/u);
 
   assert.deepEqual(VIEWPORTS, [320, 390, 1366]);
-  assert.match(css, /width: min\(920px, 100%\)/u);
 
   assert.doesNotMatch(css, /#[0-9a-f]{3,8}/iu);
   assert.doesNotMatch(css, /overflow-x:\s*hidden/u);
@@ -425,14 +438,14 @@ test('CSS cobre WCAG local: 44 px, foco, reflow 320/390/1366, forced-colors e re
   assert.doesNotMatch(css, /@keyframes/u);
 });
 
-test('Playwright direcionado não está configurado neste pacote; o contrato unitário cobre teclado, reset e aria-live', async () => {
+test('Playwright direcionado não está configurado; o contrato cobre reset, checkbox e Summary', async () => {
   const pkg = await source('../package.json');
   assert.doesNotMatch(pkg, /"@playwright\/test"/u);
   assert.doesNotMatch(pkg, /playwright/u);
 
   const planner = await source(PLANNER);
   assert.match(planner, /type="button"/u);
-  assert.match(planner, /type="checkbox"/u);
-  assert.match(planner, /aria-live="polite"/u);
+  assert.match(planner, /mode="checkbox"/u);
+  assert.match(planner, /LocalPlannerSummary/u);
   assert.match(planner, /setSelected\(emptySelection\(\)\)/u);
 });
