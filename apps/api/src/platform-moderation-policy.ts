@@ -236,6 +236,7 @@ export const OPERACOES = [
   'nova_inscricao',
   'novo_pagamento',
   'acesso_operacional',
+  'nova_matricula_em_atividade',
   'listagem_publica',
   'leitura_administrativa',
   'historico_e_auditoria',
@@ -249,13 +250,33 @@ export type Operacao = (typeof OPERACOES)[number];
  * pode apagar prova, inscrição paga nem trilha. Por isso leitura
  * administrativa e histórico nunca entram na lista de barrados — e há teste
  * que reprova se entrarem.
+ *
+ * `nova_matricula_em_atividade` entrou por decisão do fundador de 13/12/2026,
+ * que fechou a lacuna registrada na revisão: SUSPENSO e REMOVIDO barram
+ * matrícula nova e entrada nova em fila de atividade. O que segue preservado
+ * nos dois estados, e isso é a metade que importa: histórico de atividades,
+ * matrículas existentes, comprovantes, direitos adquiridos, cancelamento e
+ * desistência legítimos, reembolso e informação financeira. Nada é apagado.
+ *
+ * A outra metade da decisão — REMOVIDO barrar também "novas operações de
+ * participação" — já está coberta por `acesso_operacional`, que é barrada nos
+ * dois estados e fecha balcão, catraca, check-in por credencial, presença,
+ * entrega de material e acesso a atividade. Por isso não há operação nova
+ * para isso: operação declarada sem ponto de consumo é promessa, e o teste de
+ * fiação reprova.
  */
 export function barradasPor(estado: unknown): Operacao[] {
   if (estado === 'SUSPENSO') {
-    return ['divulgacao_publica', 'nova_inscricao', 'novo_pagamento', 'acesso_operacional'];
+    return [
+      'divulgacao_publica', 'nova_inscricao', 'novo_pagamento', 'acesso_operacional',
+      'nova_matricula_em_atividade',
+    ];
   }
   if (estado === 'REMOVIDO') {
-    return ['divulgacao_publica', 'nova_inscricao', 'novo_pagamento', 'acesso_operacional', 'listagem_publica'];
+    return [
+      'divulgacao_publica', 'nova_inscricao', 'novo_pagamento', 'acesso_operacional',
+      'nova_matricula_em_atividade', 'listagem_publica',
+    ];
   }
   // Estado desconhecido não barra nada aqui de propósito: este módulo descreve
   // efeito, não autoriza. Quem autoriza é `permite()`, que falha fechada.

@@ -111,6 +111,66 @@ test('operação nunca barrada não precisa de guarda, e isso é deliberado', ()
   }
 });
 
+// --- matrícula em atividade (decisão do fundador, 13/12/2026) ----------------
+//
+// SUSPENSO e REMOVIDO barram matrícula nova e entrada nova em fila. O que estes
+// casos protegem é a OUTRA metade da decisão: cancelar, desistir e recusar
+// continuam possíveis, porque prender alguém numa atividade de evento sob
+// apuração seria o contrário do que a moderação existe para fazer.
+//
+// Estático de propósito: os dois serviços importam `@nestjs/common` e
+// `@prisma/client`, então não rodam em suíte pura. Ler o texto detecta o que
+// importa — a guarda sumir de onde deve estar, ou aparecer onde não pode.
+test('matrícula nova e entrada na fila são barradas em SUSPENSO e em REMOVIDO', () => {
+  for (const estado of ['SUSPENSO', 'REMOVIDO']) {
+    assert.ok(barradasPor(estado).includes('nova_matricula_em_atividade'),
+      `${estado} deixou passar matrícula nova em atividade`);
+  }
+  assert.equal(barradasPor('ATIVO').includes('nova_matricula_em_atividade'), false,
+    'ATIVO barrou matrícula: a moderação passou a atrapalhar evento sem moderação');
+});
+
+test('cancelar, desistir e recusar continuam fora da guarda de moderação', () => {
+  const agenda = readFileSync(join(RAIZ_SRC, 'participant-agenda.service.ts'), 'utf8');
+  const fila = readFileSync(join(RAIZ_SRC, 'activity-waitlist.service.ts'), 'utf8');
+
+  // A guarda tem de estar nos caminhos que CRIAM participação.
+  for (const [fonte, nome, metodos] of [
+    [agenda, 'participant-agenda.service.ts', ['private async enrollOnce(', '  async confirmRequested(']],
+    [fila, 'activity-waitlist.service.ts', ['private async joinOnce(', 'private async promoteOnce(']],
+  ]) {
+    for (const metodo of metodos) {
+      // A DEFINIÇÃO, e não a chamada: procurar só o nome acharia o call site e
+      // o teste passaria por olhar o corpo errado.
+      const i = fonte.indexOf(metodo);
+      assert.ok(i >= 0, `${nome}: ${metodo.trim()} desapareceu`);
+      const corpo = fonte.slice(i, i + 2600);
+      assert.ok(corpo.includes('exigirModeracaoLiberada'),
+        `${nome}: ${metodo.trim()} deixou de consultar a moderação`);
+    }
+  }
+
+  // E NÃO pode estar nos caminhos que liberam vaga ou devolvem direito.
+  for (const [fonte, nome, metodos] of [
+    [agenda, 'participant-agenda.service.ts', ['async cancel(', 'async declineRequested(']],
+    [fila, 'activity-waitlist.service.ts', ['async leave(']],
+  ]) {
+    for (const metodo of metodos) {
+      const i = fonte.indexOf(metodo);
+      assert.ok(i >= 0, `${nome}: ${metodo} desapareceu`);
+      // O corpo termina no próximo método do mesmo nível, seja ele `async` ou
+      // `private` — parar só em `async` deixaria a janela invadir o método
+      // seguinte e o teste reprovaria por olhar código de outro lugar.
+      const seguintes = ['\n  async ', '\n  private '].map((marca) => fonte.indexOf(marca, i + metodo.length))
+        .filter((pos) => pos > 0);
+      const ate = seguintes.length > 0 ? Math.min(...seguintes) : -1;
+      const corpo = fonte.slice(i, ate > 0 ? ate : i + 1800);
+      assert.equal(corpo.includes('exigirModeracaoLiberada'), false,
+        `${nome}: ${metodo} passou a ser barrado pela moderação — a decisão preserva desistência e cancelamento`);
+    }
+  }
+});
+
 // --- o ponto único de escrita de presença -----------------------------------
 //
 // `check-in-record.ts` é o único caminho de escrita de presença do produto, e

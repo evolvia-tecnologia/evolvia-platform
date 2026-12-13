@@ -188,6 +188,15 @@ export const PONTOS_DE_CONSUMO: ReadonlyArray<{
     ],
   },
   {
+    operacao: 'nova_matricula_em_atividade',
+    onde: 'participant-agenda.service.ts (matrícula e confirmação de pedido) e '
+      + 'activity-waitlist.service.ts (entrar na fila e promover)',
+    efeitoEsperado: 'matrícula nova e entrada nova em fila recusadas; matrículas existentes, '
+      + 'cancelamento, desistência e histórico preservados',
+    ligado: true,
+    arquivos: ['participant-agenda.service.ts', 'activity-waitlist.service.ts'],
+  },
+  {
     operacao: 'listagem_publica',
     onde: 'event-publication/event-publication-public.service.ts (catálogo e sitemap)',
     efeitoEsperado: 'o evento removido não aparece em listagem, busca nem sitemap',
