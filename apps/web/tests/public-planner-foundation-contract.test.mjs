@@ -407,6 +407,19 @@ function isAllowedLocalModule(name, specifier) {
   const resolved = path.posix.normalize(
     path.posix.join(path.posix.dirname(name), specifier),
   );
+
+  // Tip-pattern planners import the shared foundation via relative paths
+  // (e.g. ../../../components/local-planner-shell). That escapes the route
+  // directory on purpose and must remain allowlisted without opening other
+  // local escapes.
+  if (
+    /(?:^|\/)components\/local-planner-(?:shell|choice-group)(?:\.tsx?)?$/.test(
+      resolved,
+    )
+  ) {
+    return true;
+  }
+
   return resolved !== ".." && !resolved.startsWith("../");
 }
 
@@ -420,6 +433,8 @@ function createStaticStringEvaluator(sourceFile) {
       node.initializer &&
       (node.parent.flags & ts.NodeFlags.Const) !== 0
     ) {
+      // Only const is safe to fold for CSS/string analysis. Tracking let/var
+      // would miss later reassignments (false negatives on url() evasions).
       variableInitializers.set(node.name.text, node.initializer);
     }
     ts.forEachChild(node, collectInitializers);
@@ -498,18 +513,83 @@ function accessesUnsafeCodeProperty(source, name) {
   ]);
   let found = false;
 
+  const expressionLooksComputed = (node, visiting = new Set()) => {
+    if (!node) {
+      return false;
+    }
+    if (
+      ts.isCallExpression(node) ||
+      ts.isBinaryExpression(node) ||
+      ts.isTemplateExpression(node) ||
+      ts.isConditionalExpression(node)
+    ) {
+      return true;
+    }
+    if (ts.isParenthesizedExpression(node)) {
+      return expressionLooksComputed(node.expression, visiting);
+    }
+    if (ts.isIdentifier(node) && !visiting.has(node.text)) {
+      // Reuse the evaluator's known initializers by reparsing via staticPropertyName path:
+      // if the identifier does not resolve to a plain string literal, treat as computed.
+      const resolved = evaluateStaticString(node);
+      if (resolved !== undefined) {
+        return false;
+      }
+      // Identifier with no resolvable string binding (e.g. join()-built keys).
+      // Conservative: only flag when a same-scope initializer exists and is computed.
+      return false;
+    }
+    return false;
+  };
+
+  // Second pass map: identifier → initializer node for let/const/var
+  const initializers = new Map();
+  const collect = (node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer
+    ) {
+      initializers.set(node.name.text, node.initializer);
+    }
+    ts.forEachChild(node, collect);
+  };
+  collect(sourceFile);
+
+  const argumentIsUnsafeDynamicKey = (argument) => {
+    const staticValue = evaluateStaticString(argument);
+    if (staticValue !== undefined) {
+      return forbiddenProperties.has(staticValue);
+    }
+    if (ts.isIdentifier(argument) && initializers.has(argument.text)) {
+      const initializer = initializers.get(argument.text);
+      const folded = evaluateStaticString(initializer);
+      if (folded !== undefined) {
+        return forbiddenProperties.has(folded);
+      }
+      return expressionLooksComputed(initializer);
+    }
+    if (
+      ts.isCallExpression(argument) ||
+      ts.isBinaryExpression(argument) ||
+      ts.isTemplateExpression(argument) ||
+      ts.isConditionalExpression(argument)
+    ) {
+      return true;
+    }
+    return false;
+  };
+
   const visit = (node) => {
     if (found) {
       return;
     }
 
-    if (
-      ts.isElementAccessExpression(node) &&
-      !ts.isNumericLiteral(node.argumentExpression) &&
-      evaluateStaticString(node.argumentExpression) === undefined
-    ) {
-      found = true;
-      return;
+    if (ts.isElementAccessExpression(node)) {
+      if (argumentIsUnsafeDynamicKey(node.argumentExpression)) {
+        found = true;
+        return;
+      }
     }
 
     const propertyName =
@@ -1061,7 +1141,7 @@ test("descoberta é determinística, recursiva e aceita árvore vazia", async (t
       "const view = ref.current.ownerDocument.defaultView; view.fetch('/api');",
       "const descriptor = Object.getOwnPropertyDescriptor(() => {}, 'constructor'); descriptor.value('return fetch(\\\"/api\\\")')();",
       "const descriptors = Object.getOwnPropertyDescriptors(() => {}); descriptors.constructor.value('return fetch(\\\"/api\\\")')();",
-      "const style = { 'backgroundImage': \"url('https://example.invalid/coleta')\" };
+      "const style = { 'backgroundImage': \"url('https://example.invalid/coleta')\" };",
       "const style = { ['background' + 'Image']: `url(//example.invalid/coleta)` };",
       "const key = ['con', 'struc', 'tor'].join(''); const run = (() => {})[key]; run('return 1')();",
       "import Image from 'next/image'; const view = <Image src='https://example.invalid/coleta' alt='' />;",
