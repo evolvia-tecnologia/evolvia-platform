@@ -369,7 +369,9 @@ test('sem evento moderado o recorte não entra no where, e é por isso que os ca
   // afirmam o `where` inteiro. Montar `notIn: []` sempre os quebraria todos.
   assert.equal(calls.count[0].where.id, undefined,
     'um recorte vazio entrou no where: os casos que afirmam o where inteiro quebram com isso');
-  assert.deepEqual(calls.count[0].where, { status: 'PUBLISHED' });
+  // `catalogListed: true` vem de `visibleInPublicCatalog`, da develop, e é
+  // preservado de propósito: são duas regras diferentes sobre a mesma vitrine.
+  assert.deepEqual(calls.count[0].where, { status: 'PUBLISHED', catalogListed: true });
   assert.equal(calls.moderacao.length, 1, 'a consulta de moderação tem de acontecer mesmo sem resultado');
 });
 
@@ -385,6 +387,7 @@ test('o sitemap também corta: evento removido não volta pelos buscadores', asy
   assert.equal(calls.moderacao.length, 1, 'o sitemap não consultou a moderação');
   assert.deepEqual(calls.findMany[0].where, {
     status: 'PUBLISHED',
+    catalogListed: true,
     id: { notIn: ['evt-removido-1'] },
   }, 'o sitemap entregaria aos buscadores um evento que a vitrine esconde');
   assert.deepEqual(result, [{ slug: 'visivel', updatedAt: atualizado }]);

@@ -23,6 +23,9 @@ function service(logoAsset = {
   const queries = [];
   const prisma = {
     event: { findFirst: async () => ({ id: 'event-1', name: 'Congresso', slug: 'congresso', organizationId: 'org-1', eventPublication: { logoAsset } }) },
+    // #691: busca, detalhe e e-pôster passam por `publishedEvent`, que consulta
+    // a moderação. Ausência de linha é ATIVO.
+    platformEventModeration: { findUnique: async () => null },
     scientificSubmission: {
       count: async (query) => { queries.push(['count', query.where]); return 25; },
       findMany: async (query) => { queries.push(['list', query]); return query.skip === 0 ? [work] : []; },

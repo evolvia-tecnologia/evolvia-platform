@@ -185,6 +185,8 @@ function stationHarness({ eposterFileKey = null, secondEposterFileKey = null, pr
   };
   const prisma = {
     event: { findFirst: async () => event, findUnique: async () => event }, scientificSubmission: submissions,
+    // #691: a estação pública consulta a moderação antes de responder.
+    platformEventModeration: { findUnique: async () => null },
     $transaction: async (callback) => callback({ scientificSubmission: submissions, auditLog: { create: async (input) => { calls.push(['audit', input]); } } }),
   };
   const authorization = { requireRole: async (user, organizationId, roles) => {
