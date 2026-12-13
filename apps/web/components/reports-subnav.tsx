@@ -50,13 +50,11 @@ export default function ReportsSubnav({
   return (
     <nav className={styles.nav} aria-label="Relatórios do evento">
       <div className={styles.group}>
-        <p className={styles.groupLabel}>Recortes e módulos</p>
+        <p className={styles.groupLabel}>Relatórios dedicados</p>
         <ul className={styles.list}>
           {items.map((item) => {
-            const href = item.kind === 'module'
-              ? `/eventos/${encodeURIComponent(eventId)}${item.modulePath}`
-              : reportHref(eventId, item.slug);
-            const active = item.kind !== 'module' && pathname.includes(`/painel/relatorios/${item.slug}`);
+            const href = reportHref(eventId, item.slug);
+            const active = pathname.includes(`/painel/relatorios/${item.slug}`);
             return (
               <li key={item.slug}>
                 <Link
