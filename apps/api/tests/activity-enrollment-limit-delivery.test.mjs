@@ -37,6 +37,9 @@ test('gravar o teto audita só o número e a agenda passa a recusar a reserva', 
       findFirst: async () => ({ emailHash: null, registrationData: {}, event: { timeZone: 'UTC' } }),
       findUnique: async () => ({ id: 'res_1', status: 'CONFIRMED' }),
     },
+    // #691: a moderação é lida nesta transação desde a decisão de 13/12/2026.
+    // Linha ausente é ATIVO, que é o estado que este caso sempre assumiu.
+    platformEventModeration: { findUnique: async () => null },
     scientificProgramActivity: { findFirst: async () => activity, findMany: async () => [] },
     eventActivityEnrollment: {
       findUnique: async () => null,
