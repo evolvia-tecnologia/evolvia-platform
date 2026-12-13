@@ -7,6 +7,7 @@ import { ApiError, api, getToken } from '../lib/api';
 import {
   acceptWorkspacePayload,
   eventDateReviewHref,
+  eventFormatReviewHref,
   eventLocationReviewHref,
   initialWorkspaceView,
   rejectWorkspaceLoad,
@@ -18,7 +19,6 @@ import {
 } from '../lib/event-flow';
 import { eventDateImpactNote, eventScheduleSummary } from '../lib/event-schedule';
 import { eventStatusLabel } from '../lib/event-status-labels';
-import EvaScreenSupport from './eva-screen-support';
 import EventSubjectAreas from './event-subject-areas';
 import PublicationEditor from './publication-editor';
 import IntegrationsHub from './integrations-hub';
@@ -242,21 +242,35 @@ export default function EventAdminDashboard({ eventId, section }: { eventId: str
 
           <section className={styles.schedule} aria-labelledby="event-dates-title">
             <div>
-              <p className={styles.eyebrow}>DADOS E PRAZOS DO EVENTO</p>
-              <h2 id="event-dates-title">Alterar datas / Prorrogar evento</h2>
+              <p className={styles.eyebrow}>GESTÃO DO EVENTO</p>
+              <h2 id="event-dates-title">Datas e prazos</h2>
+              <p>Altere início, término e fuso ou prorrogue o evento sem sair da visão geral.</p>
             </div>
             <dl className={styles.scheduleFacts}>
               <div><dt>Início</dt><dd>{schedule.start}</dd></div>
               <div><dt>Término</dt><dd>{schedule.end}</dd></div>
               <div><dt>Fuso</dt><dd>{schedule.timeZone}</dd></div>
-              <div><dt>Local</dt><dd>{schedule.venue}</dd></div>
             </dl>
             <p>{eventDateImpactNote(payload.event.profileCode, payload.answers.eventType)}</p>
             <div className={styles.actionLinks}>
               <Link className={styles.primaryButton} href={eventDateReviewHref(eventId)}>Alterar datas / Prorrogar evento</Link>
-              <Link className={styles.secondaryButton} href={eventLocationReviewHref(eventId)}>Local e endereço</Link>
               <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel/divulgacao`}>Página e imagens</Link>
               <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel/inscricoes/categorias-lotes`}>Categorias e lotes</Link>
+            </div>
+          </section>
+
+          <section className={styles.schedule} aria-labelledby="event-location-format-title">
+            <div>
+              <p className={styles.eyebrow}>LOCALIZAÇÃO E FORMATO</p>
+              <h2 id="event-location-format-title">Local, endereço e formato</h2>
+              <p>Defina se o evento é presencial, online ou híbrido e onde as pessoas encontram o espaço.</p>
+            </div>
+            <dl className={styles.scheduleFacts}>
+              <div><dt>Local</dt><dd>{schedule.venue}</dd></div>
+            </dl>
+            <div className={styles.actionLinks}>
+              <Link className={styles.primaryButton} href={eventLocationReviewHref(eventId)}>Local e endereço</Link>
+              <Link className={styles.secondaryButton} href={eventFormatReviewHref(eventId)}>Formato do evento</Link>
             </div>
           </section>
 
@@ -288,12 +302,12 @@ export default function EventAdminDashboard({ eventId, section }: { eventId: str
                 <p>Crie outro rascunho com novas datas, sem copiar participantes, cobranças ou arquivos.</p>
                 <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel/reutilizar`}>Reutilizar com segurança</Link>
               </article>
-              <article className={styles.card}>
-                <p className={styles.eyebrow}>OPERAÇÃO</p>
+              {hasPayment && <article className={styles.card}>
+                <p className={styles.eyebrow}>FINANCEIRO</p>
                 <h3>Contas do evento</h3>
-                <p>Quinze somas deste evento: presença, fila, parecer e certificado. Sem pessoas e sem estorno.</p>
+                <p>Somas deste evento: presença, fila, parecer e certificado. Sem pessoas e sem estorno.</p>
                 <Link className={styles.primaryButton} href={`/eventos/${eventId}/painel/leituras`}>Abrir contas</Link>
-              </article>
+              </article>}
               <article className={styles.card}>
                 <p className={styles.eyebrow}>OPERAÇÃO</p>
                 <h3>Credenciamento</h3>
@@ -391,7 +405,6 @@ export default function EventAdminDashboard({ eventId, section }: { eventId: str
 
             <p className={styles.journeyNote}>A disponibilidade de cada recurso depende da configuração do evento. A publicação e a abertura de inscrições exigem etapas próprias de validação.</p>
           </details>
-          <EvaScreenSupport guide="overview" />
         </> : section === 'publication'
           ? <>
             <EventSubjectAreas eventId={eventId} initial={payload.answers.subjectAreas ?? []} />

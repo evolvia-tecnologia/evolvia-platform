@@ -166,3 +166,27 @@ export const EVA_SUPPORT_GUIDES: Record<EvaSupportGuideId, EvaSupportGuide> = {
     ],
   },
 };
+
+/** Guia EVA do shell autenticado do evento (sem inventar capacidade nova). */
+export function evaGuideForWorkspaceSection(section: string): EvaSupportGuideId {
+  switch (section) {
+    case 'overview':
+      return 'overview';
+    case 'communication':
+      return 'communication';
+    case 'registrations':
+      return 'registrations';
+    case 'check-in':
+      return 'desk';
+    case 'financial':
+      return 'financial';
+    case 'exhibitors':
+      return 'exhibitorCentral';
+    case 'caex':
+      return 'caex';
+    case 'reports':
+      return 'reports';
+    default:
+      return 'overview';
+  }
+}

@@ -19,6 +19,7 @@ const eventPayload = (profileCode = 'CORPORATE_TRAINING', eventType = 'Congresso
 const text = (node) => node.children.map((child) => typeof child === 'string' ? child : text(child)).join('');
 const datesHref = '/eventos/evento-qa/configuracao?review=foundation&step=identity';
 const locationHref = '/eventos/evento-qa/configuracao?review=foundation&step=location';
+const formatHref = '/eventos/evento-qa/configuracao?review=foundation&step=format';
 const profiles = [
   ['CORPORATE_TRAINING', 'Convenção', /inscrições, o local nem o credenciamento/],
   ['SCIENTIFIC_EVENT', 'Congresso', /janelas de submissão, avaliação nem a programação/],
@@ -73,7 +74,7 @@ async function withTree(api, mobile, render, run, pathname) {
   }
 }
 
-test('Geral oferece Alterar datas / Prorrogar evento nos cinco perfis, sem atalho digitado', async () => {
+test('Gestão do evento concentra visão geral e usuários; datas e local ficam fora do menu', async () => {
   for (const [profile, eventType] of profiles) {
     await withTree(async (path) => {
       assert.equal(path, '/events/evento-qa/operators/me/capabilities');
@@ -83,24 +84,19 @@ test('Geral oferece Alterar datas / Prorrogar evento nos cinco perfis, sem atalh
       async (tree) => {
         const nav = tree.root.findByProps({ 'aria-label': 'Navegação do evento' });
         const links = nav.findAllByType('a');
-        const dates = links.find((link) => link.props.href === datesHref);
-        const location = links.find((link) => link.props.href === locationHref);
-        assert.ok(dates, profile);
-        assert.ok(location, profile);
-        assert.equal(text(dates), '✎Alterar datas / Prorrogar eventoInício, término e fuso');
-        assert.equal(text(location), '⌂Local e endereçoPresencial, online ou híbrido');
-        assert.equal(text(nav.findAllByType('span')[0]), 'Geral');
-        assert.equal(links[1], dates);
-        assert.equal(links[2], location);
-        assert.equal(dates.props.tabIndex, undefined);
-        assert.equal(location.props.tabIndex, undefined);
-        assert.equal(dates.props['aria-current'], undefined);
+        assert.equal(links.some((link) => link.props.href === datesHref), false, profile);
+        assert.equal(links.some((link) => link.props.href === locationHref), false, profile);
+        assert.equal(text(nav.findAllByType('span')[0]), 'Gestão do evento');
+        assert.equal(links[0].props.href, '/eventos/evento-qa/painel');
+        assert.match(text(links[0]), /Visão geral/);
+        assert.equal(links[1].props.href, '/eventos/evento-qa/painel/permissoes');
+        assert.match(text(links[1]), /Usuários e permissões/);
         assert.equal(links.filter((link) => link.props['aria-current'] === 'page').length, 1);
       });
   }
 });
 
-test('menu móvel fecha após escolher a prorrogação e links ocultos saem da ordem de tabulação', async () => {
+test('menu móvel fecha após escolher Usuários e permissões e links ocultos saem da ordem de tabulação', async () => {
   await withTree(async (path) => {
     assert.equal(path, '/events/evento-qa/operators/me/capabilities');
     return { papel: 'OWNER', escopado: false, acoes: [] };
@@ -108,15 +104,15 @@ test('menu móvel fecha após escolher a prorrogação e links ocultos saem da o
     ({ Workspace }) => React.createElement(Workspace, { eventId: 'evento-qa', section: 'overview', payload: eventPayload() }, 'Conteúdo'),
     async (tree) => {
       const toggle = () => tree.root.findByProps({ 'aria-controls': 'event-admin-navigation' });
-      const dates = () => tree.root.findByProps({ 'aria-label': 'Navegação do evento' }).findAllByType('a').find((link) => link.props.href === datesHref);
+      const permissions = () => tree.root.findByProps({ 'aria-label': 'Navegação do evento' }).findAllByType('a').find((link) => link.props.href === '/eventos/evento-qa/painel/permissoes');
       assert.equal(toggle().props['aria-expanded'], false);
-      assert.equal(dates().props.tabIndex, -1);
+      assert.equal(permissions().props.tabIndex, -1);
       await act(async () => { toggle().props.onClick(); });
       assert.equal(toggle().props['aria-expanded'], true);
-      assert.equal(dates().props.tabIndex, undefined);
-      await act(async () => { dates().props.onClick(); });
+      assert.equal(permissions().props.tabIndex, undefined);
+      await act(async () => { permissions().props.onClick(); });
       assert.equal(toggle().props['aria-expanded'], false);
-      assert.equal(dates().props.tabIndex, -1);
+      assert.equal(permissions().props.tabIndex, -1);
     });
 });
 
@@ -130,17 +126,22 @@ test('visão geral carregada mostra prorrogação, local, imagens e lotes sem gr
     }, false,
       ({ Dashboard }) => React.createElement(Dashboard, { eventId: 'evento-qa', section: 'overview' }),
       async (tree) => {
-        const section = tree.root.findByProps({ 'aria-labelledby': 'event-dates-title' });
-        assert.equal(text(section.findByType('h2')), 'Alterar datas / Prorrogar evento');
-        assert.match(text(section), /Data de início não definida/);
-        assert.match(text(section), /Fuso não confirmado/);
-        assert.match(text(section), /Local não definido/);
-        assert.match(text(section), impact);
-        assert.deepEqual(section.findAllByType('a').map((link) => [text(link), link.props.href]), [
+        const dates = tree.root.findByProps({ 'aria-labelledby': 'event-dates-title' });
+        const location = tree.root.findByProps({ 'aria-labelledby': 'event-location-format-title' });
+        assert.equal(text(dates.findByType('h2')), 'Datas e prazos');
+        assert.equal(text(location.findByType('h2')), 'Local, endereço e formato');
+        assert.match(text(dates), /Data de início não definida/);
+        assert.match(text(dates), /Fuso não confirmado/);
+        assert.match(text(location), /Local não definido/);
+        assert.match(text(dates), impact);
+        assert.deepEqual(dates.findAllByType('a').map((link) => [text(link), link.props.href]), [
           ['Alterar datas / Prorrogar evento', datesHref],
-          ['Local e endereço', locationHref],
           ['Página e imagens', '/eventos/evento-qa/painel/divulgacao'],
           ['Categorias e lotes', '/eventos/evento-qa/painel/inscricoes/categorias-lotes'],
+        ]);
+        assert.deepEqual(location.findAllByType('a').map((link) => [text(link), link.props.href]), [
+          ['Local e endereço', locationHref],
+          ['Formato do evento', formatHref],
         ]);
         assert.equal(tree.root.findAllByType('h3').some((heading) => text(heading) === 'Informações do evento'), false);
         const headings = tree.root.findAllByType('h2').map((heading) => text(heading));
@@ -183,14 +184,15 @@ test('visão geral mostra a data já salva e a pendência sem nova gravação', 
     }, false,
       ({ Dashboard }) => React.createElement(Dashboard, { eventId: 'evento-qa', section: 'overview' }),
       async (tree) => {
-        const section = tree.root.findByProps({ 'aria-labelledby': 'event-dates-title' });
-        assert.match(text(section), expected);
+        const dates = tree.root.findByProps({ 'aria-labelledby': 'event-dates-title' });
+        const location = tree.root.findByProps({ 'aria-labelledby': 'event-location-format-title' });
+        assert.match(text(dates), expected);
         if (payload === saved) {
-          assert.match(text(section), /Centro de Convenções/);
-          assert.match(text(section), /Brasília/);
-          assert.match(text(section), /kits nem camisetas/);
+          assert.match(text(location), /Centro de Convenções/);
+          assert.match(text(dates), /Brasília/);
+          assert.match(text(dates), /kits nem camisetas/);
         } else {
-          assert.match(text(section), /CAEX/);
+          assert.match(text(dates), /CAEX/);
         }
         assert.deepEqual(calls, [
           { path: '/event-wizard/evento-qa', method: undefined },

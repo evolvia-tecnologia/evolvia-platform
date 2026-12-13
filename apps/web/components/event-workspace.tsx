@@ -7,9 +7,7 @@ import { ApiError, api, getToken } from '../lib/api';
 import {
   acceptWorkspacePayload,
   buildEventFlow,
-  eventDateReviewHref,
   eventFormatReviewHref,
-  eventLocationReviewHref,
   initialWorkspaceView,
   rejectWorkspaceLoad,
   replaceWorkspaceEvent,
@@ -33,8 +31,10 @@ import {
   linksDoOperadorRestrito,
   secaoPermitidaAoOperador,
 } from '../lib/operator-workspace-nav';
+import { evaGuideForWorkspaceSection } from '../lib/eva-support-guides';
 import styles from './event-admin-dashboard.module.css';
 import AccessibilityPanel from './accessibility-panel';
+import EvaScreenSupport from './eva-screen-support';
 
 export type EventCapabilityValue = {
   capabilities: readonly string[];
@@ -514,20 +514,17 @@ export default function EventWorkspace({
           <small>{payload.answers.eventType ?? 'Evento'}</small>
         </div>
         <nav className={styles.navigation} aria-label="Navegação do evento">
-          <span className={styles.navGroupLabel}>Geral</span>
+          <span className={styles.navGroupLabel}>Gestão do evento</span>
           <Link className={navClass(section === 'overview')} aria-current={section === 'overview' ? 'page' : undefined} href={`/eventos/${eventId}/painel`} tabIndex={navigationTabIndex} onClick={closeMenu}>
             <span aria-hidden="true">⌂</span>
-            <span><strong>Visão geral</strong><small>Caminho e pendências</small></span>
+            <span><strong>Visão geral</strong><small>Datas, local, caminho e pendências</small></span>
           </Link>
-          <Link className={navClass(false)} href={eventDateReviewHref(eventId)} tabIndex={navigationTabIndex} onClick={closeMenu}>
-            <span aria-hidden="true">✎</span>
-            <span><strong>Alterar datas / Prorrogar evento</strong><small>Início, término e fuso</small></span>
+          <Link className={navClass(permissionsPath(pathname))} aria-current={permissionsPath(pathname) ? 'page' : undefined} href={`/eventos/${eventId}/painel/permissoes`} tabIndex={navigationTabIndex} onClick={closeMenu}>
+            <span aria-hidden="true">⚿</span>
+            <span><strong>Usuários e permissões</strong><small>Equipe, operadores e acesso ao balcão</small></span>
           </Link>
-          <Link className={navClass(false)} href={eventLocationReviewHref(eventId)} tabIndex={navigationTabIndex} onClick={closeMenu}>
-            <span aria-hidden="true">⌂</span>
-            <span><strong>Local e endereço</strong><small>Presencial, online ou híbrido</small></span>
-          </Link>
-          <span className={styles.navGroupLabel}>Divulgação</span>
+
+          <span className={styles.navGroupLabel}>Divulgação e relacionamento</span>
           <Link className={navClass(section === 'publication')} aria-current={section === 'publication' ? 'page' : undefined} href={`/eventos/${eventId}/painel/divulgacao`} tabIndex={navigationTabIndex} onClick={closeMenu}>
             <span aria-hidden="true">◫</span>
             <span><strong>Divulgação</strong><small>Página pública e publicação</small></span>
@@ -536,6 +533,7 @@ export default function EventWorkspace({
             <span aria-hidden="true">✉</span>
             <span><strong>Comunicação</strong><small>Mensagens e rascunhos</small></span>
           </Link>}
+
           <span className={styles.navGroupLabel}>{isShow ? 'Ingressos e vendas' : 'Inscrições e vendas'}</span>
           <Link className={navClass(section === 'commercial')} aria-current={section === 'commercial' ? 'page' : undefined} href={`/eventos/${eventId}/painel/inscricoes/categorias-lotes`} tabIndex={navigationTabIndex} onClick={closeMenu}>
             <span aria-hidden="true">▦</span>
@@ -549,53 +547,48 @@ export default function EventWorkspace({
             <span aria-hidden="true">%</span>
             <span><strong>Cupons e convites</strong><small>Benefícios comerciais</small></span>
           </Link>
-          {hasPayment && <Link className={navClass(financialHomePath(pathname) || (section === 'financial' && !refundsPath(pathname) && !nfseSandboxPath(pathname)))} aria-current={financialHomePath(pathname) || (section === 'financial' && !refundsPath(pathname) && !nfseSandboxPath(pathname)) ? 'page' : undefined} href={`/eventos/${eventId}/painel/financeiro`} tabIndex={navigationTabIndex} onClick={closeMenu}>
-            <span aria-hidden="true">R$</span>
-            <span><strong>Responsável financeiro</strong><small>Quem responde pela venda</small></span>
-          </Link>}
-          <Link className={navClass(refundsPath(pathname))} aria-current={refundsPath(pathname) ? 'page' : undefined} href={`/eventos/${eventId}/painel/reembolsos`} tabIndex={navigationTabIndex} onClick={closeMenu}>
-            <span aria-hidden="true">↺</span>
-            <span><strong>Reembolsos</strong><small>Regra e pedidos Pix Sandbox</small></span>
-          </Link>
-          <Link className={navClass(nfseSandboxPath(pathname))} aria-current={nfseSandboxPath(pathname) ? 'page' : undefined} href={`/eventos/${eventId}/painel/nfse-sandbox`} tabIndex={navigationTabIndex} onClick={closeMenu}>
-            <span aria-hidden="true">NF</span>
-            <span><strong>NFS-e Sandbox</strong><small>Homologação fiscal do recibo</small></span>
-          </Link>
-          {(hasWorks || hasProgram) && <>
-            {hasWorks && <div className={styles.navigationGroup} role="group" aria-label="Trabalhos científicos">
-            <span className={styles.navGroupLabel}>Trabalhos científicos</span>
-            <Link className={navClass(worksPath(pathname))} aria-current={worksPath(pathname) ? 'page' : undefined} href={`/eventos/${eventId}/cientifico/trabalhos`} tabIndex={navigationTabIndex} onClick={closeMenu}>
-              <span aria-hidden="true">◇</span>
-              <span><strong>Trabalhos científicos</strong><small>Hub, configuração, avaliação, estação e decisões</small></span>
-            </Link>
-            </div>}
-            {hasProgram && <div className={styles.navigationGroup} role="group" aria-label="Programação científica">
-            <span className={styles.navGroupLabel}>Programação científica</span>
-            <Link className={navClass(programPath(pathname))} aria-current={programPath(pathname) ? 'page' : undefined} href={`/eventos/${eventId}/cientifico/grade`} tabIndex={navigationTabIndex} onClick={closeMenu}>
-              <span aria-hidden="true">▦</span>
-              <span><strong>Programação científica</strong><small>Palestrantes, atividades, locais, dias e horários</small></span>
-            </Link>
-            </div>}
-          </>}
-          <span className={styles.navGroupLabel}>Operação</span>
           <Link className={navClass(section === 'registrations')} aria-current={section === 'registrations' ? 'page' : undefined} href={`/eventos/${eventId}/painel/inscricoes`} tabIndex={navigationTabIndex} onClick={closeMenu}>
             <span aria-hidden="true">☷</span>
-            <span><strong>{isShow ? 'Ingressos vendidos' : 'Inscrições recebidas'}</strong><small>Situação e presença</small></span>
+            <span><strong>{isShow ? 'Ingressos vendidos' : 'Inscrições recebidas'}</strong><small>Participantes, situação e presença</small></span>
           </Link>
-          <Link className={navClass(pathname.endsWith('/painel/leituras'))} aria-current={pathname.endsWith('/painel/leituras') ? 'page' : undefined} href={`/eventos/${eventId}/painel/leituras`} tabIndex={navigationTabIndex} onClick={closeMenu}>
-            <span aria-hidden="true">☰</span>
-            <span><strong>Contas do evento</strong><small>Quinze somas, sem pessoas</small></span>
-          </Link>
-          <div className={styles.navigationGroup} role="group" aria-label="Secretaria e credenciamento">
+
+          {(hasWorks || hasProgram) && <>
+            <span className={styles.navGroupLabel}>Planejamento</span>
+            {hasWorks && <div className={styles.navigationGroup} role="group" aria-label="Trabalhos científicos">
+              <Link className={navClass(worksPath(pathname))} aria-current={worksPath(pathname) ? 'page' : undefined} href={`/eventos/${eventId}/cientifico/trabalhos`} tabIndex={navigationTabIndex} onClick={closeMenu}>
+                <span aria-hidden="true">◇</span>
+                <span><strong>Trabalhos científicos</strong><small>Hub, configuração, avaliação, estação e decisões</small></span>
+              </Link>
+            </div>}
+            {hasProgram && <div className={styles.navigationGroup} role="group" aria-label="Programação científica">
+              <Link className={navClass(programPath(pathname))} aria-current={programPath(pathname) ? 'page' : undefined} href={`/eventos/${eventId}/cientifico/grade`} tabIndex={navigationTabIndex} onClick={closeMenu}>
+                <span aria-hidden="true">▦</span>
+                <span><strong>Programação científica</strong><small>Palestrantes, atividades, locais, dias e horários</small></span>
+              </Link>
+            </div>}
+          </>}
+
+          {hasPayment && <>
+            <span className={styles.navGroupLabel}>Financeiro</span>
+            <Link className={navClass(financialHomePath(pathname) || (section === 'financial' && !refundsPath(pathname) && !nfseSandboxPath(pathname)))} aria-current={financialHomePath(pathname) || (section === 'financial' && !refundsPath(pathname) && !nfseSandboxPath(pathname)) ? 'page' : undefined} href={`/eventos/${eventId}/painel/financeiro`} tabIndex={navigationTabIndex} onClick={closeMenu}>
+              <span aria-hidden="true">R$</span>
+              <span><strong>Responsável financeiro</strong><small>Quem responde pela venda</small></span>
+            </Link>
+            <Link className={navClass(pathname.endsWith('/painel/leituras'))} aria-current={pathname.endsWith('/painel/leituras') ? 'page' : undefined} href={`/eventos/${eventId}/painel/leituras`} tabIndex={navigationTabIndex} onClick={closeMenu}>
+              <span aria-hidden="true">☰</span>
+              <span><strong>Contas do evento</strong><small>Somas do evento, sem pessoas</small></span>
+            </Link>
+            <Link className={navClass(refundsPath(pathname))} aria-current={refundsPath(pathname) ? 'page' : undefined} href={`/eventos/${eventId}/painel/reembolsos`} tabIndex={navigationTabIndex} onClick={closeMenu}>
+              <span aria-hidden="true">↺</span>
+              <span><strong>Reembolsos</strong><small>Regra e pedidos no ambiente de testes</small></span>
+            </Link>
+          </>}
+
+          <span className={styles.navGroupLabel}>Operação do evento</span>
           <Link className={navClass(section === 'check-in' && !permissionsPath(pathname))} aria-current={section === 'check-in' && !permissionsPath(pathname) ? 'page' : undefined} href={`/eventos/${eventId}/painel/check-in`} tabIndex={navigationTabIndex} onClick={closeMenu}>
             <span aria-hidden="true">▣</span>
-            <span><strong>Credenciamento</strong><small>Secretaria: consulta, ficha, etiqueta e check-in</small></span>
+            <span><strong>Credenciamento</strong><small>Consulta, ficha, etiqueta e check-in</small></span>
           </Link>
-          <Link className={navClass(permissionsPath(pathname))} aria-current={permissionsPath(pathname) ? 'page' : undefined} href={`/eventos/${eventId}/painel/permissoes`} tabIndex={navigationTabIndex} onClick={closeMenu}>
-            <span aria-hidden="true">⚿</span>
-            <span><strong>Permissões do balcão</strong><small>Quem pode o quê neste evento</small></span>
-          </Link>
-          </div>
           {isShow && <Link className={navClass(section === 'show')} aria-current={section === 'show' ? 'page' : undefined} href={`/eventos/${eventId}/painel/show`} tabIndex={navigationTabIndex} onClick={closeMenu}>
             <span aria-hidden="true">▣</span>
             <span><strong>Acessos e catracas</strong><small>Relatórios e token da portaria</small></span>
@@ -619,16 +612,22 @@ export default function EventWorkspace({
               <span><strong>CAEX</strong><small>Credenciamento de expositor e prestador</small></span>
             </Link>
           </div>}
-          <span className={styles.navGroupLabel}>Resultados</span>
+
+          <span className={styles.navGroupLabel}>Pós-evento</span>
           <Link className={navClass(section === 'reports')} aria-current={section === 'reports' ? 'page' : undefined} href={`/eventos/${eventId}/painel/relatorios`} tabIndex={navigationTabIndex} onClick={closeMenu}>
             <span aria-hidden="true">▥</span>
             <span><strong>Relatórios</strong><small>Inscrições, operação, financeiro e resultados</small></span>
           </Link>
-          <span className={styles.navGroupLabel}>Conexões</span>
-          <Link className={navClass(section === 'integrations')} aria-current={section === 'integrations' ? 'page' : undefined} href={`/eventos/${eventId}/painel/integracoes`} tabIndex={navigationTabIndex} onClick={closeMenu}>
+
+          <span className={styles.navGroupLabel}>Configurações e integrações</span>
+          <Link className={navClass(section === 'integrations' && !nfseSandboxPath(pathname))} aria-current={section === 'integrations' && !nfseSandboxPath(pathname) ? 'page' : undefined} href={`/eventos/${eventId}/painel/integracoes`} tabIndex={navigationTabIndex} onClick={closeMenu}>
             <span aria-hidden="true">⬡</span>
-            <span><strong>Integrações</strong><small>Catálogo explicativo</small></span>
+            <span><strong>Integrações</strong><small>Catálogo por objetivo, inclusive fiscal</small></span>
           </Link>
+          {hasPayment && <Link className={navClass(nfseSandboxPath(pathname))} aria-current={nfseSandboxPath(pathname) ? 'page' : undefined} href={`/eventos/${eventId}/painel/nfse-sandbox`} tabIndex={navigationTabIndex} onClick={closeMenu}>
+            <span aria-hidden="true">NF</span>
+            <span><strong>Homologação fiscal</strong><small>Ambiente de testes do recibo</small></span>
+          </Link>}
 
         </nav>
         <div className={styles.sidebarFooter}>
@@ -670,7 +669,15 @@ export default function EventWorkspace({
             <p>Este atalho não está entre os recursos ativos. A visão geral mostra só o que foi escolhido para o evento.</p>
             <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel`}>Voltar à visão geral</Link>
           </section>
-        ) : <EventCapabilityContext.Provider value={{ capabilities: capabilities ?? [], profileCode: payload.event.profileCode }}>{children}</EventCapabilityContext.Provider>}</div>
+        ) : <EventCapabilityContext.Provider value={{ capabilities: capabilities ?? [], profileCode: payload.event.profileCode }}>{children}</EventCapabilityContext.Provider>}
+          {/* EVA no shell: reutiliza guias existentes. Fora: check-in/financeiro (ajuda local), científico/certificados (ScientificEvaHelp), CAEX (fora do shell). */}
+          {section !== 'check-in'
+            && section !== 'financial'
+            && section !== 'scientific'
+            && section !== 'certificates' ? (
+            <EvaScreenSupport guide={evaGuideForWorkspaceSection(section)} />
+          ) : null}
+        </div>
       </Content>
     </div>
   </div>;
