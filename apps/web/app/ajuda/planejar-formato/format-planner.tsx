@@ -1,6 +1,14 @@
 'use client';
 
+import Link from 'next/link';
 import { useMemo, useState } from 'react';
+
+import { LocalPlannerChoiceGroup } from '../../../components/local-planner-choice-group';
+import {
+  LocalPlannerShell,
+  LocalPlannerSummary,
+  type LocalPlannerState,
+} from '../../../components/local-planner-shell';
 import styles from './planejar-formato.module.css';
 
 export type ProfileId = 'entretenimento' | 'corporativo' | 'cientifico' | 'feira';
@@ -286,11 +294,22 @@ export function planFormat(choices: PlannerChoices) {
   };
 }
 
+function summaryMeta(plan: ReturnType<typeof planFormat>): {
+  state: LocalPlannerState;
+  title: string;
+} {
+  if (!plan) {
+    return { state: 'later', title: 'Continue o planejamento' };
+  }
+  return { state: 'ready', title: 'Definido para planejar' };
+}
+
 export default function FormatPlanner() {
   const [choices, setChoices] = useState(emptyChoices);
   const [restarted, setRestarted] = useState(false);
 
   const plan = useMemo(() => planFormat(choices), [choices]);
+  const summary = summaryMeta(plan);
 
   const announcement = useMemo(() => {
     if (!choices.profile && !choices.format && !choices.audience) {
@@ -313,90 +332,109 @@ export default function FormatPlanner() {
     setRestarted(true);
   }
 
-  return <section className={styles.planner} aria-labelledby="planner-title">
-    <h2 id="planner-title">Comparar formato e faixa de público</h2>
-    <p className={styles.plannerLead}>
-      As três dimensões usam opções fechadas. Não há campo livre.
-      O resultado só aparece depois das três escolhas e permanece só na memória desta página.
-    </p>
-
-    {DIMENSIONS.map((dimension) => <fieldset key={dimension.id} className={styles.group} aria-describedby={dimension.hintId}>
-      <legend>{dimension.legend}</legend>
-      <p className={styles.fieldHint} id={dimension.hintId}>{dimension.hint}</p>
-      {dimension.options.map((option) => {
-        const selected = choices[dimension.id] === option.id;
-        return <div key={option.id} className={styles.option}>
-          <input
-            id={`${dimension.id}-${option.id}`}
-            type="radio"
-            name={dimension.name}
-            checked={selected}
-            onChange={() => select(dimension.id, option.id)}
-          />
-          <label htmlFor={`${dimension.id}-${option.id}`}>
-            <span className={styles.optionTitle}>
-              {option.label}
-              {selected ? <span className={styles.selectedMark}>Selecionado</span> : null}
-            </span>
-            <span className={styles.optionHelp}>{option.help}</span>
-          </label>
-        </div>;
-      })}
-    </fieldset>)}
-
-    <div className={`${styles.result} ${plan ? styles.resultReady : styles.resultStart}`}>
-      <div className={styles.resultHead}>
-        <h3 id="summary-title">Resumo das escolhas</h3>
-        <button type="button" className={styles.resetButton} onClick={restart}>
-          Reiniciar escolhas
-        </button>
-      </div>
-
-      <div role="status" aria-live="polite" aria-atomic="true" aria-labelledby="summary-title">
-        <p className={styles.announcement}>{announcement}</p>
-
-        {plan ? <>
-          <dl className={styles.summaryList}>
-            {plan.summary.map((item) => <div key={item.key}>
-              <dt>{item.key}</dt>
-              <dd>{item.value}</dd>
-            </div>)}
-          </dl>
-
-          <p className={styles.resultNote}>
-            Lista contextual de pontos a confirmar. Os três níveis de atenção
-            aparecem por texto, ícone e estilo de borda, nunca só por cor.
-            Nada disso configura, homologa ou publica evento.
+  return (
+    <LocalPlannerShell
+      eyebrow="AJUDA PÚBLICA · ORIENTAÇÃO LOCAL"
+      title="Planejar formato e capacidade"
+      description="Compare um perfil amplo, o formato de participação e uma faixa genérica de público antes de entrar no Wizard. O resultado aparece só nesta página, em português do Brasil, e some ao recarregar. Esta ferramenta é orientativa: não configura, não homologa e não publica evento."
+    >
+      <div className={styles.layout}>
+        <div className={styles.questions}>
+          <h2 id="planner-title">Comparar formato e faixa de público</h2>
+          <p className={styles.plannerLead}>
+            As três dimensões usam opções fechadas. Não há campo livre.
+            O resultado só aparece depois das três escolhas e permanece só na memória desta página.
+            A EVA não decide; a autorização continua humana.
           </p>
 
-          <ul className={styles.levelLegend} aria-label="Níveis de atenção">
-            {Object.values(ATTENTION).map((level) => <li
-              key={level.id}
-              className={`${styles.levelItem} ${ATTENTION_CLASS[level.id]}`}
-            >
-              <span className={styles.attentionIcon} aria-hidden="true">{level.icon}</span>
-              <span>{level.label}</span>
-            </li>)}
-          </ul>
+          {DIMENSIONS.map((dimension) => (
+            <LocalPlannerChoiceGroup
+              key={dimension.id}
+              legend={dimension.legend}
+              hint={dimension.hint}
+              name={dimension.name}
+              options={dimension.options.map((option) => ({
+                value: option.id,
+                label: option.label,
+                description: option.help,
+              }))}
+              value={choices[dimension.id]}
+              onChange={(value) => select(dimension.id, value)}
+            />
+          ))}
+        </div>
 
-          <ol className={styles.checkpoints}>
-            {plan.checkpoints.map((item) => <li
-              key={item.id}
-              className={`${styles.checkpoint} ${ATTENTION_CLASS[item.attention]}`}
-              data-attention={item.attention}
-            >
-              <p className={styles.checkpointHead}>
-                <span className={styles.attentionIcon} aria-hidden="true">{item.icon}</span>
-                <span className={styles.attentionLabel}>{item.attentionLabel}</span>
-                <span className={styles.checkpointTitle}>{item.title}</span>
+        <aside className={`${styles.result} ${plan ? styles.resultReady : styles.resultStart}`} aria-label="Resumo do planejamento">
+          <div className={styles.resultHead}>
+            <button type="button" className={styles.resetButton} onClick={restart}>
+              Reiniciar escolhas
+            </button>
+          </div>
+
+          <LocalPlannerSummary state={summary.state} title={summary.title}>
+            <p className={styles.announcement}>{announcement}</p>
+
+            {plan ? <>
+              <dl className={styles.summaryList}>
+                {plan.summary.map((item) => <div key={item.key}>
+                  <dt>{item.key}</dt>
+                  <dd>{item.value}</dd>
+                </div>)}
+              </dl>
+
+              <p className={styles.resultNote}>
+                Lista contextual de pontos a confirmar. Os três níveis de atenção
+                aparecem por texto, ícone e estilo de borda, nunca só por cor.
+                Nada disso configura, homologa ou publica evento.
               </p>
-              <p className={styles.checkpointDetail}>{item.detail}</p>
-            </li>)}
-          </ol>
-        </> : <p className={styles.resultNote}>
-          Escolha as três dimensões para ver o resumo determinístico e a lista de preparações essenciais.
-        </p>}
+
+              <ul className={styles.levelLegend} aria-label="Níveis de atenção">
+                {Object.values(ATTENTION).map((level) => <li
+                  key={level.id}
+                  className={`${styles.levelItem} ${ATTENTION_CLASS[level.id]}`}
+                >
+                  <span className={styles.attentionIcon} aria-hidden="true">{level.icon}</span>
+                  <span>{level.label}</span>
+                </li>)}
+              </ul>
+
+              <ol className={styles.checkpoints}>
+                {plan.checkpoints.map((item) => <li
+                  key={item.id}
+                  className={`${styles.checkpoint} ${ATTENTION_CLASS[item.attention]}`}
+                  data-attention={item.attention}
+                >
+                  <p className={styles.checkpointHead}>
+                    <span className={styles.attentionIcon} aria-hidden="true">{item.icon}</span>
+                    <span className={styles.attentionLabel}>{item.attentionLabel}</span>
+                    <span className={styles.checkpointTitle}>{item.title}</span>
+                  </p>
+                  <p className={styles.checkpointDetail}>{item.detail}</p>
+                </li>)}
+              </ol>
+            </> : <p className={styles.resultNote}>
+              Escolha as três dimensões para ver o resumo determinístico e a lista de preparações essenciais.
+            </p>}
+          </LocalPlannerSummary>
+
+          <div className={styles.boundary} role="note">
+            <h2 id="limites-title">Limites desta página</h2>
+            <p>
+              O resumo não escolhe tipo canônico, não estima custo, prazo, equipe,
+              capacidade física, disponibilidade contínua nem obrigação jurídica.
+              Independente da combinação, o resultado só descreve pontos a confirmar
+              antes de avançar: nunca configura, homologa ou publica um evento.
+              Orientação local — sem persistência e sem decisão automática.
+            </p>
+            <ul className={styles.nextLinks}>
+              <li><Link href="/eventos">Explorar eventos</Link></li>
+              <li><Link href="/">Voltar ao início</Link></li>
+              <li><Link href="/privacidade">Ler a minuta de Privacidade</Link></li>
+              <li><Link href="/termos-de-uso">Ler a minuta de Termos de Uso</Link></li>
+            </ul>
+          </div>
+        </aside>
       </div>
-    </div>
-  </section>;
+    </LocalPlannerShell>
+  );
 }
