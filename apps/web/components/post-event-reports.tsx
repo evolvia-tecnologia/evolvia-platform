@@ -28,26 +28,44 @@ function CountTable({ caption, rows }: { caption: string; rows: Array<{ label: s
   return <div className={styles.scroll}><table className={styles.table}><caption>{caption}</caption><thead><tr><th scope="col">Grupo</th><th scope="col">Quantidade</th><th scope="col">Percentual</th></tr></thead><tbody>{rows.length ? rows.map((row) => <tr key={row.label}><th scope="row">{row.label}</th><td>{count(row.count)}</td><td>{reportPercent(row.count, total)}</td></tr>) : <tr><td colSpan={3}>Nenhum registro disponível.</td></tr>}</tbody><tfoot><tr><th scope="row">Total</th><td>{count(total)}</td><td>{total ? '100%' : '—'}</td></tr></tfoot></table></div>;
 }
 
-export default function PostEventReports({ eventId }: { eventId: string }) {
+export default function PostEventReports({
+  eventId,
+  initialSection = 'all',
+  pageTitle,
+  exportsFocus = false,
+}: {
+  eventId: string;
+  /** Recorte agregado já existente (postEventReportOptions). */
+  initialSection?: string;
+  pageTitle?: string;
+  /** Destaca as ações de exportação (página Exportações). */
+  exportsFocus?: boolean;
+}) {
   const router = useRouter();
   const [view, setView] = useState<{ eventId: string; data: PostEventReport | null; loading: boolean; error: string }>({ eventId, data: null, loading: true, error: '' });
   const [reload, setReload] = useState(0);
-  const [section, setSection] = useState('all');
+  const [section, setSection] = useState(initialSection);
   const [day, setDay] = useState('all');
   const [notice, setNotice] = useState('');
   const data = view.eventId === eventId ? view.data : null;
   const reportBody = useRef<HTMLDivElement>(null);
   useEffect(() => { reportBody.current?.focus(); }, [section]);
+  useEffect(() => { setSection(initialSection); }, [initialSection]);
 
   useEffect(() => {
     let active = true;
     setView({ eventId, data: null, loading: true, error: '' });
-    setSection('all'); setDay('all'); setNotice('');
+    setDay('all'); setNotice('');
     if (!getToken()) { router.replace('/login'); return () => { active = false; }; }
     api<PostEventReport>(`/events/${encodeURIComponent(eventId)}/registration-form/post-event-report`)
       .then((result) => {
         if (!active) return;
         if (result.event.id !== eventId) throw new Error('Não foi possível carregar o relatório deste evento.');
+        const options = postEventReportOptions(result);
+        if (!options.some((option) => option.id === initialSection)) {
+          setSection('all');
+          setNotice('Este recorte não está disponível neste evento. Exibindo a visão consolidada.');
+        }
         setView({ eventId, data: result, loading: false, error: '' });
       })
       .catch((reason) => {
@@ -56,7 +74,7 @@ export default function PostEventReports({ eventId }: { eventId: string }) {
         setView({ eventId, data: null, loading: false, error: reason instanceof ApiError && reason.status === 400 ? reason.message : 'Não foi possível carregar os relatórios. Confira seu acesso ao evento e tente novamente.' });
       });
     return () => { active = false; };
-  }, [eventId, router, reload]);
+  }, [eventId, router, reload, initialSection]);
 
   function exportCsv(selected = false) {
     if (!data) return;
@@ -82,14 +100,29 @@ export default function PostEventReports({ eventId }: { eventId: string }) {
   const options = postEventReportOptions(data);
   const selectedOption = options.find((option) => option.id === section);
   const registrationRows = [{ label: 'Confirmadas', count: r.confirmed }, { label: 'Reservas pendentes', count: r.pending }, { label: 'Reservas expiradas', count: r.expired }, { label: 'Canceladas', count: r.cancelled }];
-  const show = (name: string) => section === 'all' || section === name;
+  const show = (name: string) => {
+    if (section === 'all') return true;
+    if (section === 'registration' && (name === 'registration' || name === 'registration-status')) return true;
+    return section === name;
+  };
+  const heading = pageTitle || selectedOption?.title || 'Relatórios do evento';
 
   return <section className={styles.panel} aria-labelledby="post-event-title">
-    <header className={styles.header}><div><span className={styles.eyebrow}>RELATÓRIOS DO EVENTO</span><h1 id="post-event-title">Relatórios do evento</h1><p>{data.event.name} · {data.event.profileLabel}</p><p>Consulta em {formatEventDate(data.generatedAt, data.event.timeZone, { dateStyle: 'short', timeStyle: 'short' })}. Fuso: {data.event.timeZone}{!data.event.timeZoneConfirmed && ' (fuso do evento não confirmado)'}. Ficha: revisão {data.formRevision}.</p></div><div className={styles.actions}><button className={styles.secondary} onClick={() => setReload((value) => value + 1)}>Atualizar consulta</button><button className={styles.secondary} onClick={() => window.print()}>Imprimir / salvar PDF</button><button className={styles.button} onClick={() => exportCsv(true)}>Exportar relatório selecionado</button><button className={styles.secondary} onClick={() => exportCsv()}>Exportar todos os relatórios</button></div></header>
+    <header className={styles.header}><div><span className={styles.eyebrow}>RELATÓRIOS DO EVENTO</span><h1 id="post-event-title">{heading}</h1><p>{data.event.name} · {data.event.profileLabel}</p><p>Consulta em {formatEventDate(data.generatedAt, data.event.timeZone, { dateStyle: 'short', timeStyle: 'short' })}. Fuso: {data.event.timeZone}{!data.event.timeZoneConfirmed && ' (fuso do evento não confirmado)'}. Ficha: revisão {data.formRevision}.</p></div><div className={styles.actions}><button className={styles.secondary} onClick={() => setReload((value) => value + 1)}>Atualizar consulta</button><button className={styles.secondary} onClick={() => window.print()}>Imprimir / salvar PDF</button><button className={styles.button} onClick={() => exportCsv(true)}>Exportar relatório selecionado</button><button className={styles.secondary} onClick={() => exportCsv()}>Exportar todos os relatórios</button></div></header>
     <div role="status" aria-live="polite">{notice}</div>
     {data.event.status !== 'FINISHED' && <p className={styles.notice}>Este é um acompanhamento dos registros atuais. O evento ainda não foi marcado como finalizado.</p>}
+    {exportsFocus && <p className={styles.notice}>Use os botões de exportação para baixar o CSV deste recorte ou de todos os agregados disponíveis. Não há dados fictícios nesta página.</p>}
     <div className={styles.metrics}><article className={styles.metric}><span>Inscrições confirmadas</span><strong>{count(r.confirmed)}</strong><small>Inscrições consideradas nos relatórios</small></article>{data.attendanceEnabled && <><article className={styles.metric}><span>Presentes</span><strong>{count(r.present)}</strong><small>Com primeiro credenciamento</small></article><article className={styles.metric}><span>Sem credenciamento</span><strong>{count(r.absent)}</strong><small>Inscrição confirmada sem check-in</small></article><article className={styles.metric}><span>Taxa de credenciamento</span><strong>{reportPercent(r.present, r.confirmed)}</strong><small>Presentes ÷ confirmados</small></article></>}</div>
-    <ReportCatalog key={eventId} options={options} selected={section} onSelect={setSection} links={eventReportLinks(data)} />
+    {!exportsFocus && <ReportCatalog key={eventId} options={options} selected={section} onSelect={(next) => {
+      setSection(next);
+      const slug = next === 'all' ? 'visao-geral'
+        : next === 'registration' || next === 'registration-status' ? 'inscricoes'
+        : next === 'scientific' ? 'cientifico'
+        : next === 'payment' || next === 'payment-category' ? 'financeiro'
+        : next.startsWith('attendance') ? 'credenciamento'
+        : null;
+      if (slug) router.push(`/eventos/${encodeURIComponent(eventId)}/painel/relatorios/${slug}`);
+    }} links={eventReportLinks(data)} />}
     <div className={styles.toolbar}><label>Relatório selecionado<select value={section} onChange={(e) => setSection(e.target.value)}>{options.map((option) => <option key={option.id} value={option.id}>{option.title}</option>)}</select></label><p className={styles.help}>A impressão segue o relatório selecionado. Escolha exportar este relatório ou todos os dados agregados disponíveis.</p></div>
     <div ref={reportBody} tabIndex={-1} className={styles.reportBody} role="region" aria-label={`Relatório selecionado: ${selectedOption?.title ?? 'Relatório não disponível'}`}>
     {show('registration-status') && <section className={styles.card}><h2>Situação das inscrições e reservas</h2><p className={styles.help}>Inclui todas as situações listadas. Os demais relatórios da ficha usam somente inscrições confirmadas.</p><CountTable caption="Registros por situação" rows={registrationRows} /></section>}

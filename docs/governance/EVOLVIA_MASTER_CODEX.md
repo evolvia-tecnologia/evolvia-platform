@@ -1,3 +1,14 @@
+## EVO-UX-REVITALIZATION-02 — arquitetura hierárquica de navegação
+
+Direção Founder (pós-#789): menu principal → submenu funcional → página dedicada, com identidade Evolvia (tokens navy/blue oficiais; sem paleta verde conceitual).
+
+Entrega Cursor consolidada na branch `cursor/evo-ux-revitalization-02-d05d`:
+
+- Árvore em `apps/web/lib/organizer-nav.ts` + sidebar expansível `organizer-side-nav.tsx` (preferências em `localStorage`, WCAG 2.2 AA, breadcrumbs).
+- Relatórios: rotas dedicadas `/painel/relatorios/[slug]` (`report-routes.ts`), reuso de `PostEventReports` / opções / links existentes; `/painel/relatorios` e `/painel/pos-evento` redirecionam para a visão consolidada.
+- Submenus nos demais módulos só com rotas/hash já existentes (credenciamento, científico, financeiro, expositor, etc.). Menu ≠ autorização; gates por capacidade preservados.
+- Coordenação e evidências na #571. Não editar paths das PRs remanescentes #788/#757/#740/#691/#625/#186.
+
 ## MEGA-FINAL-09 — reconciliação de G6.8 em 9 de dezembro
 
 Implementação **96,9%**; conclusão comprovada **73,0%**; **89/93** unidades integradas; **0/11 Gates encerrados**.

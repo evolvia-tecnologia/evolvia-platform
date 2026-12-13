@@ -1,7 +1,12 @@
-import EventWorkspace from '../../../../../components/event-workspace';
-import PostEventReports from '../../../../../components/post-event-reports';
+import { redirect } from 'next/navigation';
+import { reportsHubHref } from '../../../../../lib/report-routes';
 
-export default async function EventReportsPage({ params }: { params: Promise<{ id: string }> }) {
+/** Compatibilidade: /painel/relatorios → visão consolidada dedicada. */
+export default async function RelatoriosRedirectPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
   const { id } = await params;
-  return <EventWorkspace eventId={id} section="reports"><PostEventReports key={id} eventId={id} /></EventWorkspace>;
+  redirect(reportsHubHref(id));
 }

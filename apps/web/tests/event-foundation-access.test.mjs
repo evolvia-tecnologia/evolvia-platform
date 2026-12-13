@@ -43,7 +43,16 @@ function loadComponents(api, pathname = '/eventos/evento-qa/painel') {
       if (['./accessibility-panel', './event-subject-areas', './publication-editor', './integrations-hub', './eva-screen-support'].includes(name)) return () => null;
       if (name.startsWith('.')) {
         const base = resolve(dirname(path), name);
-        return load(base + (name === './event-workspace' ? '.tsx' : '.ts'));
+        for (const ext of ['.tsx', '.ts', '']) {
+          try {
+            readFileSync(base + ext);
+            return load(base + ext);
+          } catch (error) {
+            if (error && error.code === 'ENOENT') continue;
+            throw error;
+          }
+        }
+        throw new Error(`Módulo relativo não encontrado: ${name}`);
       }
       return require(name);
     }, module, module.exports);

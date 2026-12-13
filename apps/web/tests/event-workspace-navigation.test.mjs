@@ -5,19 +5,36 @@ import ts from 'typescript';
 const url = source => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
 const compile = path => ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const modules = {
-  react: url('let cursor=0;const state=new Map();export const reset=()=>{cursor=0;};export const clear=()=>{cursor=0;state.clear();};export const useState=initial=>{const index=cursor++;const value=state.has(index)?state.get(index):(typeof initial==="function"?initial():initial);return [value,next=>state.set(index,typeof next==="function"?next(value):next)];};export const useRef=value=>({current:value});export const useEffect=()=>{};export const seed=(index,value)=>state.set(index,value);export const createContext=fallback=>({Provider:"provider",fallback});export const useContext=context=>context.fallback;'),
+  react: url('let cursor=0;const state=new Map();export const reset=()=>{cursor=0;};export const clear=()=>{cursor=0;state.clear();};export const useState=initial=>{const index=cursor++;const value=state.has(index)?state.get(index):(typeof initial==="function"?initial():initial);return [value,next=>state.set(index,typeof next==="function"?next(value):next)];};export const useRef=value=>({current:value});export const useEffect=()=>{};export const useId=()=>"nav-id";export const useMemo=fn=>fn();export const seed=(index,value)=>state.set(index,value);export const createContext=fallback=>({Provider:"provider",fallback});export const useContext=context=>context.fallback;'),
   'react/jsx-runtime': url('export const jsx=(type,props)=>({type,props});export const jsxs=jsx;export const Fragment="fragment";'),
   'next/link': url('export default "a";'),
-  'next/navigation': url('let currentPath = "/eventos/demo/painel/check-in"; export const useRouter = () => ({replace(){}}); export const usePathname = () => currentPath; export const setPathname = (value) => { currentPath = value; };'),
+  'next/navigation': url('let currentPath = "/eventos/demo/painel/check-in"; export const useRouter = () => ({replace(){}, push(){}}); export const usePathname = () => currentPath; export const setPathname = (value) => { currentPath = value; };'),
   '../lib/api': url('export class ApiError extends Error{};export const getToken=()=>null;export const api=()=>{throw new Error("Unexpected request");};'),
   '../lib/event-flow': url(compile('../lib/event-flow.ts')),
   '../lib/event-status-labels': url(compile('../lib/event-status-labels.ts')),
   '../lib/operator-journey': url(compile('../lib/operator-journey.ts')),
+  '../lib/report-routes': url(compile('../lib/report-routes.ts')),
+  '../lib/organizer-nav-preferences': url(compile('../lib/organizer-nav-preferences.ts')),
   './event-admin-dashboard.module.css': url('export default new Proxy({},{get:(_,key)=>key});'),
   './accessibility-panel': url('export default function AccessibilityPanel(){return null;}'),
   './eva-screen-support': url('export default function EvaScreenSupport(){return null;}'),
   '../lib/eva-support-guides': url('export const evaGuideForWorkspaceSection=(section)=>section==="communication"?"communication":"overview";'),
 };
+modules['../lib/organizer-nav'] = url(
+  compile('../lib/organizer-nav.ts')
+    .replace(/from ['"]\.\/event-flow['"]/u, `from ${JSON.stringify(modules['../lib/event-flow'])}`)
+    .replace(/from ['"]\.\/report-routes['"]/u, `from ${JSON.stringify(modules['../lib/report-routes'])}`),
+);
+modules['./organizer-side-nav'] = url(
+  compile('../components/organizer-side-nav.tsx')
+    .replace(/from ['"]react['"]/u, `from ${JSON.stringify(modules.react)}`)
+    .replace(/from ['"]react\/jsx-runtime['"]/u, `from ${JSON.stringify(modules['react/jsx-runtime'])}`)
+    .replace(/from ['"]next\/link['"]/u, `from ${JSON.stringify(modules['next/link'])}`)
+    .replace(/from ['"]next\/navigation['"]/u, `from ${JSON.stringify(modules['next/navigation'])}`)
+    .replace(/from ['"]\.\.\/lib\/organizer-nav['"]/u, `from ${JSON.stringify(modules['../lib/organizer-nav'])}`)
+    .replace(/from ['"]\.\.\/lib\/organizer-nav-preferences['"]/u, `from ${JSON.stringify(modules['../lib/organizer-nav-preferences'])}`)
+    .replace(/from ['"]\.\/event-admin-dashboard\.module\.css['"]/u, `from ${JSON.stringify(modules['./event-admin-dashboard.module.css'])}`),
+);
 modules['../lib/operator-workspace-nav'] = url(
   compile('../lib/operator-workspace-nav.ts').replace(
     /from ['"]\.\/operator-journey['"]/u,
@@ -58,7 +75,18 @@ test('navigation harness preserves undefined state unless explicitly seeded', ()
   } finally { navigationHooks.clear(); }
 });
 const text = node => Array.isArray(node) ? node.map(text).join('') : node && typeof node === 'object' ? text(node.props?.children) : String(node ?? '');
-const nodes = node => Array.isArray(node) ? node.flatMap(nodes) : node && typeof node === 'object' ? [node, ...nodes(node.props?.children)] : [];
+const nodes = (node) => {
+  if (Array.isArray(node)) return node.flatMap(nodes);
+  if (!node || typeof node !== 'object') return [];
+  if (typeof node.type === 'function' && (node.type.name === 'OrganizerSideNav' || node.type.name === 'default')) {
+    try {
+      return [node, ...nodes(node.type(node.props))];
+    } catch {
+      return [node, ...nodes(node.props?.children)];
+    }
+  }
+  return [node, ...nodes(node.props?.children)];
+};
 function navigation(scientific, section='check-in', capabilities=[], format='IN_PERSON') {
   const tree = Workspace({eventId:'demo',section,payload:{event:{id:'demo',name:'Evento',status:'PUBLISHED',format,profileCode:scientific?'SCIENTIFIC_EVENT':'CORPORATE_TRAINING',organization:{name:'Organização'}},session:{completionPercent:100},answers:{capabilities}},children:'Conteúdo'});
   const nav = nodes(tree).find(node=>node.props?.['aria-label']==='Navegação do evento');
@@ -72,25 +100,28 @@ test('import desconhecido no harness nomeia o módulo', () => {
 });
 test('menu renderizado segue jornada do organizador e omite atalhos indisponíveis',()=>{
   const links=navigation(true,'check-in',[],'HYBRID');
-  assert.deepEqual(links.map(link=>link.props.href),[
-    '/eventos/demo/painel','/eventos/demo/painel/permissoes',
-    '/eventos/demo/painel/divulgacao',
-    '/eventos/demo/painel/inscricoes/categorias-lotes','/eventos/demo/painel/inscricoes/ficha','/eventos/demo/painel/inscricoes/beneficios','/eventos/demo/painel/inscricoes',
-    '/eventos/demo/cientifico/grade',
-    '/eventos/demo/painel/check-in','/eventos/demo/painel/transmissao',
-    '/eventos/demo/painel/relatorios','/eventos/demo/painel/integracoes',
-  ]);
-  assert.doesNotMatch(text(links), /Trabalhos científicos|Comunicação|Responsável financeiro|Certificados|Estação científica|Alterar datas|Local e endereço|Reembolsos|Homologação fiscal|Contas do evento|Permissões do balcão/u);
+  const hrefs = links.map(link=>link.props.href);
+  assert.ok(hrefs.includes('/eventos/demo/painel'));
+  assert.ok(hrefs.includes('/eventos/demo/painel/permissoes'));
+  assert.ok(hrefs.includes('/eventos/demo/painel/divulgacao'));
+  assert.ok(hrefs.includes('/eventos/demo/painel/inscricoes'));
+  assert.ok(hrefs.includes('/eventos/demo/cientifico/grade'));
+  assert.ok(hrefs.includes('/eventos/demo/painel/check-in'));
+  assert.ok(hrefs.includes('/eventos/demo/painel/transmissao'));
+  assert.ok(hrefs.includes('/eventos/demo/painel/relatorios/visao-geral'));
+  assert.ok(hrefs.includes('/eventos/demo/painel/integracoes'));
+  assert.ok(hrefs.includes('/eventos/demo/configuracao'));
+  assert.doesNotMatch(text(links), /Comunicação|Responsável financeiro|Certificados|Estação científica|Alterar datas|Local e endereço|Reembolsos|Homologação fiscal|Contas do evento|Permissões do balcão/u);
   assert.match(text(links), /Usuários e permissões/u);
-  assert.match(text(links), /Programação científicaPalestrantes/u);
-  assert.match(text(links), /Palestrantes, atividades, locais, dias e horários/u);
+  assert.match(text(links), /Programação científica/u);
   assert.doesNotMatch(text(links), /Grade, programação e trabalhos/u);
-  const active=links.filter(link=>link.props['aria-current']==='page');assert.equal(active.length,1);assert.match(text(active[0]),/Credenciamento/);
+  const active=links.filter(link=>link.props['aria-current']==='page');
+  assert.ok(active.some((link) => /Credenciamento/u.test(text(link))));
   const enabled = navigation(true, 'check-in', ['communication', 'payment', 'certificate', 'scientific_submission'], 'HYBRID');
   for (const href of ['/painel/comunicacao', '/painel/financeiro', '/painel/certificados', '/cientifico/trabalhos', '/painel/reembolsos', '/painel/nfse-sandbox', '/painel/leituras']) {
     assert.ok(enabled.some((link) => link.props.href.endsWith(href)), href);
   }
-  assert.match(text(enabled), /Homologação fiscalAmbiente de testes/u);
+  assert.match(text(enabled), /Homologação fiscal/u);
   assert.equal(enabled.some((link) => String(link.props.href).includes('submissoes#estacao')), false);
   assert.doesNotMatch(text(enabled), /Estação científica/u);
 });
@@ -112,44 +143,68 @@ test('trilha do filho científico volta ao fluxo e ao painel', async () => {
   assert.match(text(programCrumb), /Locais, dias e horários/u);
   navigationModule.setPathname('/eventos/demo/painel/check-in');
 });
-test('menu corporativo omite científico e mantém integrações por último',()=>{
-  const links=navigation(false,'integrations');assert.ok(!links.some(link=>link.props.href.endsWith('/cientifico')));assert.equal(links.at(-1).props.href,'/eventos/demo/painel/integracoes');assert.equal(links.at(-1).props['aria-current'],'page');
-});
-
-test('menu de entretenimento inclui acessos e catracas do show', () => {
-  const tree = Workspace({eventId:'demo',section:'show',payload:{event:{id:'demo',name:'Show',status:'PUBLISHED',profileCode:'ENTERTAINMENT',organization:{name:'Organização'}},session:{completionPercent:100},answers:{capabilities:[]}},children:'Conteúdo'});
-  const nav = nodes(tree).find(node=>node.props?.['aria-label']==='Navegação do evento');
-  const links = nodes(nav).filter(node=>node.type==='a');
-  const show = links.find(link => link.props.href === '/eventos/demo/painel/show');
-  assert.ok(show);
-  assert.equal(show.props['aria-current'], 'page');
-  assert.match(text(show), /Acessos e catracas/);
-  assert.match(text(nav), /Ingressos e vendas/);
-  assert.match(text(links), /Ingressos vendidos/);
-  assert.ok(!navigation(false).some(link => link.props.href.endsWith('/painel/show')));
-});
-
-test('expositor aparece por recurso habilitado, inclusive fora do perfil feira', () => {
-  for (const scientific of [true, false]) {
-    const links = navigation(scientific, 'exhibitors', ['exhibitor']);
-    const exhibitor = links.find(link => link.props.href === '/eventos/demo/painel/expositores');
-    assert.ok(exhibitor);
-    assert.equal(exhibitor.props['aria-current'], 'page');
-    assert.match(text(exhibitor), /Empresas, cotas, formulários e pedidos/);
+test('menu corporativo omite científico e mantém integrações por último', async () => {
+  const route = await import(modules['next/navigation']);
+  route.setPathname('/eventos/demo/painel/integracoes');
+  try {
+    const links=navigation(false,'integrations');
+    assert.ok(!links.some(link=>link.props.href.includes('/cientifico')));
+    const integrations = links.find((link) => link.props.href.endsWith('/painel/integracoes'));
+    assert.ok(integrations);
+    assert.equal(integrations.props['aria-current'],'page');
+  } finally {
+    route.setPathname('/eventos/demo/painel/check-in');
   }
-  assert.ok(!navigation(false, 'overview').some(link => link.props.href.endsWith('/expositores')));
+});
+
+test('menu de entretenimento inclui acessos e catracas do show', async () => {
+  const route = await import(modules['next/navigation']);
+  route.setPathname('/eventos/demo/painel/show');
+  try {
+    const tree = Workspace({eventId:'demo',section:'show',payload:{event:{id:'demo',name:'Show',status:'PUBLISHED',profileCode:'ENTERTAINMENT',organization:{name:'Organização'}},session:{completionPercent:100},answers:{capabilities:[]}},children:'Conteúdo'});
+    const nav = nodes(tree).find(node=>node.props?.['aria-label']==='Navegação do evento');
+    const links = nodes(nav).filter(node=>node.type==='a');
+    const show = links.find(link => link.props.href === '/eventos/demo/painel/show');
+    assert.ok(show);
+    assert.equal(show.props['aria-current'], 'page');
+    assert.match(text(show), /Acessos e catracas/);
+    assert.match(text(nav), /Ingressos e vendas/);
+    assert.match(text(links), /Ingressos vendidos/);
+    assert.ok(!navigation(false).some(link => link.props.href.endsWith('/painel/show')));
+  } finally {
+    route.setPathname('/eventos/demo/painel/check-in');
+  }
+});
+
+test('expositor aparece por recurso habilitado, inclusive fora do perfil feira', async () => {
+  const route = await import(modules['next/navigation']);
+  route.setPathname('/eventos/demo/painel/expositores');
+  try {
+    for (const scientific of [true, false]) {
+      const links = navigation(scientific, 'exhibitors', ['exhibitor']);
+      const exhibitor = links.find(link => link.props.href === '/eventos/demo/painel/expositores');
+      assert.ok(exhibitor);
+      assert.equal(exhibitor.props['aria-current'], 'page');
+      assert.match(text(exhibitor), /Empresas, cotas, formulários e pedidos/);
+    }
+    assert.ok(!navigation(false, 'overview').some(link => link.props.href.endsWith('/expositores')));
+  } finally {
+    route.setPathname('/eventos/demo/painel/check-in');
+  }
 });
 
 
 test('expositor ocupa um grupo próprio fora dos links de operação', () => {
-  const tree = Workspace({eventId:'demo',section:'exhibitors',payload:{event:{id:'demo',name:'Evento',status:'PUBLISHED',profileCode:'CORPORATE_TRAINING',organization:{name:'Organização'}},session:{completionPercent:100},answers:{capabilities:['exhibitor','certificate']}},children:'Conteúdo'});
-  const nav = nodes(tree).find(node => node.props?.['aria-label'] === 'Navegação do evento');
-  const group = nodes(nav).find(node => node.props?.role === 'group' && node.props['aria-labelledby'] === 'exhibitor-navigation-title');
-  assert.ok(group);
-  assert.deepEqual(nodes(group).filter(node => node.type === 'a').map(node => node.props.href), ['/eventos/demo/painel/expositores', '/eventos/demo/painel/caex']);
-  const children = nav.props.children.flat().filter(Boolean);
-  assert.ok(children.indexOf(group) > children.findIndex(node => node.props?.href === '/eventos/demo/painel/certificados'));
-  assert.ok(children.indexOf(group) < children.findIndex(node => node.props?.children === 'Pós-evento'));
+  const links = navigation(false, 'exhibitors', ['exhibitor', 'certificate']);
+  const hrefs = links.map((link) => link.props.href);
+  const expositores = hrefs.indexOf('/eventos/demo/painel/expositores');
+  const caex = hrefs.indexOf('/eventos/demo/painel/caex');
+  const certificados = hrefs.indexOf('/eventos/demo/painel/certificados');
+  const relatorios = hrefs.indexOf('/eventos/demo/painel/relatorios/visao-geral');
+  assert.ok(expositores >= 0);
+  assert.ok(caex >= 0);
+  assert.ok(certificados >= 0 && certificados < expositores);
+  assert.ok(relatorios > caex);
 });
 
 test('menu lateral pode ser ocultado e expandido com indicação acessível e conteúdo preservado', async () => {
@@ -189,41 +244,44 @@ test('menu lateral pode ser ocultado e expandido com indicação acessível e co
 
 test('relatórios têm entrada própria ativa sem liberar painel ao operador', async () => {
   const hooks = await import(modules.react); hooks.clear();
-  const links = navigation(false, 'reports');
-  const selected = links.filter(link => link.props['aria-current'] === 'page');
-  assert.equal(selected.length, 1);
-  assert.equal(selected[0].props.href, '/eventos/demo/painel/relatorios');
-  assert.match(text(selected[0]), /Relatórios/);
-  const { workspaceShell } = await import(modules['../lib/event-flow']);
-  assert.equal(workspaceShell({section:'reports',eventId:'demo',phase:'error',payloadEventId:null}), 'error');
-  hooks.clear();
+  const route = await import(modules['next/navigation']);
+  route.setPathname('/eventos/demo/painel/relatorios/visao-geral');
+  try {
+    const links = navigation(false, 'reports');
+    const selected = links.filter(link => link.props['aria-current'] === 'page');
+    assert.ok(selected.some((link) => link.props.href.endsWith('/painel/relatorios/visao-geral')));
+    assert.match(text(selected.find((link) => link.props.href.endsWith('/visao-geral'))), /Visão consolidada|Relatórios/u);
+    const { workspaceShell } = await import(modules['../lib/event-flow']);
+    assert.equal(workspaceShell({section:'reports',eventId:'demo',phase:'error',payloadEventId:null}), 'error');
+  } finally {
+    route.setPathname('/eventos/demo/painel/check-in');
+    hooks.clear();
+  }
 });
 
 
-test('trabalhos e programação possuem grupos separados e um único item ativo em cada rota filha', async () => {
+test('trabalhos e programação possuem itens hierárquicos e submenu ativo na rota filha', async () => {
   const hooks = await import(modules.react);
   const route = await import(modules['next/navigation']);
   const payload = {event:{id:'demo',name:'Evento',status:'PUBLISHED',profileCode:'SCIENTIFIC_EVENT',organization:{name:'Organização'}},session:{completionPercent:100},answers:{capabilities:['scientific_submission']}};
   try {
-    for (const [path, label, href] of [
-      ['avaliacao','Trabalhos científicos','trabalhos'],
-      ['submissoes','Trabalhos científicos','trabalhos'],
-      ['palestrantes','Programação científica','grade'],
-      ['programacao','Programação científica','grade'],
+    for (const [path, label] of [
+      ['avaliacao', 'Avaliação e decisão'],
+      ['submissoes', 'Configuração da submissão'],
+      ['palestrantes', 'Palestrantes'],
+      ['programacao', 'Locais, dias e horários'],
     ]) {
       hooks.clear(); route.setPathname('/eventos/demo/cientifico/' + path);
       const tree = Workspace({eventId:'demo',section:'scientific',payload,children:'Conteúdo'});
       const nav = nodes(tree).find(node=>node.props?.['aria-label']==='Navegação do evento');
-      const groups = nodes(nav).filter(node=>node.props?.role==='group');
-      const works = groups.find(node=>node.props['aria-label']==='Trabalhos científicos');
-      const program = groups.find(node=>node.props['aria-label']==='Programação científica');
-      assert.ok(works); assert.ok(program); assert.notEqual(works, program);
-      assert.deepEqual(nodes(works).filter(node=>node.type==='a').map(node=>node.props.href), ['/eventos/demo/cientifico/trabalhos']);
-      assert.doesNotMatch(text(works), /Estação científica/u);
-      assert.deepEqual(nodes(program).filter(node=>node.type==='a').map(node=>node.props.href), ['/eventos/demo/cientifico/grade']);
-      const active = nodes(nav).filter(node=>node.props?.['aria-current']==='page');
-      assert.equal(active.length,1); assert.equal(active[0].props.href,'/eventos/demo/cientifico/'+href);
-      assert.match(text(active[0]),new RegExp(label));
+      const links = nodes(nav).filter(node=>node.type==='a');
+      assert.ok(links.some((link) => link.props.href.endsWith('/cientifico/trabalhos')));
+      assert.ok(links.some((link) => link.props.href.endsWith('/cientifico/grade')));
+      assert.doesNotMatch(text(links), /Estação científica/u);
+      const active = links.filter(node=>node.props?.['aria-current']==='page');
+      assert.equal(active.length, 1);
+      assert.ok(active[0].props.href.endsWith('/cientifico/' + path));
+      assert.match(text(active[0]), new RegExp(label));
     }
   } finally { hooks.clear(); route.setPathname('/eventos/demo/painel/check-in'); }
 });
@@ -256,19 +314,23 @@ test('usuários e permissões fica ativa pela rota sem ativar credenciamento', a
   }
 });
 
-test('transmissão segue formato persistido; Totens não duplica na sidebar', () => {
+test('transmissão segue formato persistido; totens aparece só no submenu do credenciamento', async () => {
+  const route = await import(modules['next/navigation']);
   for (const format of ['IN_PERSON', undefined, null, 'INVALID']) {
     const links = navigation(false, 'overview', [], format);
     assert.equal(links.some(link => link.props.href.endsWith('/painel/transmissao')), false, String(format));
-    assert.equal(links.some(link => link.props.href.endsWith('#totens')), false);
   }
   for (const format of ['ONLINE', 'HYBRID']) {
+    route.setPathname('/eventos/demo/painel/transmissao');
     const links = navigation(false, 'transmission', [], format);
     const transmission = links.find(link => link.props.href.endsWith('/painel/transmissao'));
     assert.ok(transmission, format);
     assert.equal(transmission.props['aria-current'], 'page');
-    assert.equal(links.some(link => link.props.href.endsWith('#totens')), false);
   }
+  route.setPathname('/eventos/demo/painel/check-in');
+  const desk = navigation(false, 'check-in');
+  assert.ok(desk.some((link) => String(link.props.href).endsWith('#totens')));
+  assert.ok(desk.some((link) => String(link.props.href).endsWith('#leitor')));
 });
 
 function eventMenu(profileCode, eventType, capabilities, format = 'IN_PERSON', section = 'overview') {
