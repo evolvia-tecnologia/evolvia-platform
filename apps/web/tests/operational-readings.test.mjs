@@ -29,6 +29,6 @@ test('a tela mostra as quinze contas e não decide o trabalho', async () => {
   assert.doesNotMatch(css, /tabular-nums/u);
   assert.doesNotMatch(readings, /organizationId|registrationData|emailHash|protocol:/u);
   assert.match(workspace, /painel\/leituras/u);
-  assert.match(workspace, /Quinze somas, sem pessoas/u);
+  assert.match(workspace, /Somas do evento, sem pessoas/u);
   assert.match(dashboard, /Abrir contas/u);
 });
