@@ -1,7 +1,33 @@
 'use client';
 
+import Link from 'next/link';
 import { useMemo, useState } from 'react';
-import styles from '../operational-planner.module.css';
+
+import { LocalPlannerChoiceGroup } from '../../../components/local-planner-choice-group';
+import {
+  LocalPlannerShell,
+  LocalPlannerSummary,
+  type LocalPlannerState,
+} from '../../../components/local-planner-shell';
+import styles from './operational-planner.module.css';
+
+const entertainmentGroup = Object.freeze({
+  id: 'entertainment',
+  label: 'Entretenimento',
+  description: 'Para eventos orientados a ingressos, entrada e experiência do público.',
+  options: Object.freeze([
+    Object.freeze({
+      value: 'Show ou entretenimento',
+      title: 'Show',
+      description: 'Ingressos, operação de entrada e experiência ao vivo.',
+    }),
+    Object.freeze({
+      value: 'Festival',
+      title: 'Festival',
+      description: 'Programação múltipla, público amplo e operação de acesso.',
+    }),
+  ]),
+});
 
 export type ScenarioId = 'entrada-unica' | 'multiplos-pontos' | 'entrada-e-reentrada';
 export type ValidationId = 'lista-nominal' | 'qr-emitido' | 'decidir-depois';
@@ -334,12 +360,29 @@ export function planAccessControl(choices: PlannerChoices) {
   };
 }
 
+function summaryMeta(plan: ReturnType<typeof planAccessControl>): {
+  state: LocalPlannerState;
+  title: string;
+} {
+  if (!plan) {
+    return { state: 'later', title: 'Continue o planejamento' };
+  }
+  if (plan.overall === 'planned') {
+    return { state: 'ready', title: 'Definido para planejar' };
+  }
+  if (plan.overall === 'later') {
+    return { state: 'later', title: 'Decisões registradas para depois' };
+  }
+  return { state: 'stop', title: 'Pare e confirme' };
+}
+
 export default function AccessControlPlanner() {
   const [choices, setChoices] = useState(emptyChoices);
   const [restarted, setRestarted] = useState(false);
 
   const plan = useMemo(() => planAccessControl(choices), [choices]);
   const nextStep = useMemo(() => nextStepFor(choices), [choices]);
+  const summary = summaryMeta(plan);
 
   const announcement = useMemo(() => {
     if (
@@ -368,50 +411,73 @@ export default function AccessControlPlanner() {
     setRestarted(true);
   }
 
-  return <section className={styles.planner} aria-labelledby="planner-title">
-    <h2 id="planner-title">Comparar o modelo inicial de controle de acesso</h2>
-    <p className={styles.plannerLead}>
-      As cinco dimensões usam opções fechadas, com decidir depois quando aplicável.
-      Não há campo livre. O resultado só aparece depois das cinco escolhas e
-      permanece só na memória desta página. Esta página não altera o catálogo de tipos de evento nem cria regra paralela de acesso.
-    </p>
+  return (
+    <LocalPlannerShell
+      eyebrow="AJUDA PÚBLICA · ORIENTAÇÃO LOCAL"
+      title="Planejar controle de acesso"
+      description="Antecipe o cenário preliminar de entrada, a forma conceitual de validação, a existência de áreas ou atividades com acesso distinto, uma faixa genérica de fluxo e a contingência manual ou offline antes de configurar o evento. O resultado aparece só nesta página, em português do Brasil, e some ao recarregar. Esta ferramenta é orientativa: não valida QR, não concede permissão, não abre catraca e não registra presença."
+    >
+      <div className={styles.layout}>
+        <div className={styles.questions}>
+          <h2 id="planner-title">Comparar o modelo inicial de controle de acesso</h2>
+          <p className={styles.plannerLead}>
+            As cinco dimensões usam opções fechadas, com decidir depois quando aplicável.
+            Não há campo livre. O resultado só aparece depois das cinco escolhas e
+            permanece só na memória desta página. Esta página não altera o catálogo de tipos de evento nem cria regra paralela de acesso.
+            A EVA não decide; a autorização continua humana.
+            Esta página não afirma disponibilidade operacional, compatibilidade
+            de hardware, segurança de acesso nem certificação.
+          </p>
 
-    {DIMENSIONS.map((dimension) => <fieldset key={dimension.id} className={styles.group} aria-describedby={dimension.hintId}>
-      <legend>{dimension.legend}</legend>
-      <p className={styles.fieldHint} id={dimension.hintId}>{dimension.hint}</p>
-      {dimension.options.map((option) => {
-        const selected = choices[dimension.id] === option.id;
-        return <div key={option.id} className={styles.option}>
-          <input
-            id={`${dimension.id}-${option.id}`}
-            type="radio"
-            name={dimension.name}
-            checked={selected}
-            onChange={() => select(dimension.id, option.id)}
-          />
-          <label htmlFor={`${dimension.id}-${option.id}`}>
-            <span className={styles.optionTitle}>
-              {option.label}
-              {selected ? <span className={styles.selectedMark}>Selecionado</span> : null}
-            </span>
-            <span className={styles.optionHelp}>{option.help}</span>
-          </label>
-        </div>;
-      })}
-    </fieldset>)}
+          {entertainmentGroup ? (
+            <section className={styles.policy} aria-labelledby="entertainment-policy-title">
+              <h2 id="entertainment-policy-title">Controle de acesso em entretenimento</h2>
+              <p>
+                A política canônica do Wizard trata a capability{' '}
+                <code>access_control</code> (Controle de acesso) como estrutural
+                para a família {entertainmentGroup.label}. Os tipos abaixo vêm do
+                catálogo de tipos de evento, em leitura. Esta página não altera o
+                catálogo e não cria uma regra paralela de obrigatoriedade.
+              </p>
+              <ul className={styles.policyList}>
+                {entertainmentGroup.options.map((option) => (
+                  <li key={option.value}>
+                    <span className={styles.policyType}>{option.title}</span>
+                    <span>{option.value}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
 
-    <div className={`${styles.result} ${plan ? styles.resultReady : styles.resultStart}`}>
-      <div className={styles.resultHead}>
-        <h3 id="summary-title">Resumo das escolhas</h3>
-        <button type="button" className={styles.resetButton} onClick={restart}>
-          Reiniciar escolhas
-        </button>
-      </div>
+          {DIMENSIONS.map((dimension) => (
+            <LocalPlannerChoiceGroup
+              key={dimension.id}
+              legend={dimension.legend}
+              hint={dimension.hint}
+              name={dimension.name}
+              options={dimension.options.map((option) => ({
+                value: option.id,
+                label: option.label,
+                description: option.help,
+              }))}
+              value={choices[dimension.id]}
+              onChange={(value) => select(dimension.id, value)}
+            />
+          ))}
+        </div>
 
-      <div role="status" aria-live="polite" aria-atomic="true" aria-labelledby="summary-title">
-        <p className={styles.announcement}>{announcement}</p>
+        <aside className={`${styles.result} ${plan ? styles.resultReady : styles.resultStart}`} aria-label="Resumo do planejamento">
+          <div className={styles.resultHead}>
+            <button type="button" className={styles.resetButton} onClick={restart}>
+              Reiniciar escolhas
+            </button>
+          </div>
 
-        {plan ? <>
+          <LocalPlannerSummary state={summary.state} title={summary.title}>
+            <p className={styles.announcement}>{announcement}</p>
+
+            {plan ? <>
           <p
             className={`${styles.overall} ${STATUS_CLASS[plan.overall]}`}
             data-status={plan.overall}
@@ -451,7 +517,7 @@ export default function AccessControlPlanner() {
           </ul>
 
           {plan.stopRules.length > 0 ? <>
-            <h4 className={styles.stopTitle} id="stop-rules-title">Regras de parada</h4>
+            <h3 className={styles.stopTitle} id="stop-rules-title">Regras de parada</h3>
             <ol className={styles.checkpoints} aria-labelledby="stop-rules-title">
               {plan.stopRules.map((item) => <li
                 key={item.id}
@@ -472,12 +538,30 @@ export default function AccessControlPlanner() {
             pessoa responsável antes de configurar o evento. Nenhuma combinação
             autoriza operação real.
           </p>}
-        </> : <p className={styles.resultNote}>
-          {nextStep
-            ? `Combinação incompleta. Próximo passo: ${nextStep}`
-            : 'Escolha as cinco dimensões para ver o resumo determinístico.'}
-        </p>}
+            </> : null}
+          </LocalPlannerSummary>
+
+          <div className={styles.boundary} role="note">
+            <h2 id="limites-title">Limites desta página</h2>
+            <p>
+              O resumo não valida QR, não concede permissão, não abre catraca e
+              não registra presença. Não configura ponto, leitor, câmera, rede,
+              capacidade real, política de reentrada, ACL ou autorização de área.
+              Não pede nome, e-mail, documento, ingresso, QR, área, pessoa, texto
+              livre ou dado pessoal. Independente da combinação, o resultado só
+              descreve o que está definido para planejar, o que ficou para
+              decidir depois e o que exige pare e confirme. Nenhuma combinação autoriza operação real.
+              Orientação local — sem persistência e sem decisão automática.
+            </p>
+            <ul className={styles.nextLinks}>
+              <li><Link href="/eventos">Explorar eventos</Link></li>
+              <li><Link href="/">Voltar ao início</Link></li>
+              <li><Link href="/privacidade">Ler a minuta de Privacidade</Link></li>
+              <li><Link href="/termos-de-uso">Ler a minuta de Termos de Uso</Link></li>
+            </ul>
+          </div>
+        </aside>
       </div>
-    </div>
-  </section>;
+    </LocalPlannerShell>
+  );
 }
