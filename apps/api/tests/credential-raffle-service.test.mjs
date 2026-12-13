@@ -11,6 +11,8 @@ test('sorteios concorrentes usam todo o grupo e todo o histórico dentro do lock
       let release;
       try {
         return await callback({
+          // #691: o sorteio revalida a moderação depois do SELECT ... FOR UPDATE.
+          platformEventModeration: { findUnique: async () => null },
           async $queryRaw(query) {
             queries.push(query);
             if (query.sql.includes('FROM "Event"')) {

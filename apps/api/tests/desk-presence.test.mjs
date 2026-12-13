@@ -16,6 +16,10 @@ function memory() {
   const days = new Map();
   const audits = [];
   const tx = {
+    // #691: `recordCheckIn`, `recordMaterial` e `recordDayPresence` passaram a
+    // reler a moderação como primeira instrução, com o próprio `tx`. Linha
+    // ausente é ATIVO, que é o estado que este arquivo sempre assumiu.
+    platformEventModeration: { findUnique: async () => null },
     eventRegistrationCheckIn: {
       async findUnique({ where }) { return checkIns.get(where.reservationId) ?? null; },
       async create({ data }) {
