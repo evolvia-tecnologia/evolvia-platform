@@ -268,8 +268,8 @@
           "ci": false,
           "deployed": false,
           "accepted": false,
-          "evidence": "A #747 foi integrada em 913483d2 com processamento Pix restrito ao Sandbox e verificador de conciliação. A suíte PostgreSQL confirmou estorno integral/parcial, replay e recuperação com transporte local.",
-          "next": "Executar no Asaas Sandbox autorizado e conferir operações integral/parcial, replay e extrato do provedor.",
+          "evidence": "A #747 foi integrada em 913483d2 com processamento Pix restrito ao Sandbox e verificador de conciliação. A suíte PostgreSQL confirmou estorno integral/parcial, replay e recuperação com transporte local. A #769 integrou o acionamento pelo painel do organizador.",
+          "next": "Executar estorno integral e parcial na organização autorizada no Asaas Sandbox. Registrar replay, recuperação, conciliação com extrato e hashes sanitizados.",
           "implementationState": "Entrega parcial publicada",
           "ciSourceSha": null
         },
@@ -294,7 +294,7 @@
           "deployed": false,
           "accepted": false,
           "evidence": "A #747 foi integrada em 913483d2 com o verificador JMAP na imagem da API. O teste PostgreSQL comprovou correlação da inscrição e persistência idempotente com transporte simulado.",
-          "next": "Ler a mensagem na caixa de teste autorizada e correlacionar com a inscrição.",
+          "next": "Comprovar em caixa JMAP autorizada o recebimento da confirmação e credencial, correlacionando a mensagem com a inscrição de teste.",
           "implementationState": "Entrega parcial publicada",
           "ciSourceSha": null
         },
@@ -305,8 +305,8 @@
           "ci": false,
           "deployed": false,
           "accepted": false,
-          "evidence": "A #613 foi integrada em ec8d7fb4. Testes HTTP/PostgreSQL comprovaram prévia idempotente, escopo, autorização e reconciliação interna. Emissão fiscal real desabilitada.",
-          "next": "Confirmar emissor, provedor e município de homologação autorizados e obter prova fiscal externa nesse ambiente.",
+          "evidence": "A #613 foi integrada em ec8d7fb4. Testes HTTP/PostgreSQL comprovaram prévia idempotente, escopo, autorização e reconciliação interna. Emissão fiscal real desabilitada. As #773–#778 integraram verificador, painel Sandbox, recibo por inscrição em pedidos agrupados e controles de configuração e autorização do transporte.",
+          "next": "Validar eNotas, empresa e município de homologação na organização autorizada, mantendo emissão real desabilitada. Registrar estado ISSUED no Sandbox e hash da evidência.",
           "implementationState": "Orquestração interna publicada",
           "ciSourceSha": null
         }
@@ -760,8 +760,8 @@
           "ci": false,
           "deployed": false,
           "accepted": false,
-          "evidence": "#551: distribuição assistida integrada em 8bea955c; #754: lote de inscrições confirmadas integrado em 3218a395 e publicado. #764 integrou consentimento e despacho controlado de autores em 5700e77e2669206384d56f62cd7c835a15121510. CI 48309621406 validou 349 testes PostgreSQL, incluindo revogação, isolamento e cotitular sem consentimento. Deploy 48311869550/job 148336770483 confirmou o SHA auditado, readiness e HTTPS. #770 integrou a preparação de lotes de autores pelo painel em 71f68312a08f8299349917f78532c975de26793c; CI 48324868124 e publicação 48326883790/job 148391367297 SUCCESS, com readiness API/PostgreSQL e HTTPS 200. Sem aceite externo de recebimento.",
-          "next": "Executar a jornada científica publicada com caixa de teste autorizada e registrar comprovante de recebimento do lote; reconciliar os marcos integrais segundo a EVO-018.",
+          "evidence": "#551: distribuição assistida integrada em 8bea955c; #754: lote de inscrições confirmadas integrado em 3218a395 e publicado. #764 integrou consentimento e despacho controlado de autores em 5700e77e2669206384d56f62cd7c835a15121510. CI 48309621406 validou 349 testes PostgreSQL, incluindo revogação, isolamento e cotitular sem consentimento. Deploy 48311869550/job 148336770483 confirmou o SHA auditado, readiness e HTTPS. #770 integrou a preparação de lotes de autores pelo painel em 71f68312a08f8299349917f78532c975de26793c; CI 48324868124 e publicação 48326883790/job 148391367297 SUCCESS, com readiness API/PostgreSQL e HTTPS 200. Sem aceite externo de recebimento. O CI 49294931377 reafirmou os testes PostgreSQL de consentimento, isolamento e revalidação no despacho.",
+          "next": "Usar evento e caixa de teste autorizados para comprovar segmentação, consentimento, despacho, trilha e recebimento do lote.",
           "implementationState": "Entrega parcial publicada"
         }
       ],
@@ -2030,13 +2030,13 @@
     }
   ],
   "lastConfirmedDeployment": {
-    "sourceSha": "71f68312a08f8299349917f78532c975de26793c",
-    "run": 48326883790,
-    "job": 148391367297,
-    "commitAtUtc": "2026-12-09T14:53:19.792Z",
-    "readinessAtUtc": "2026-12-09T14:53:21.287Z",
+    "sourceSha": "e932f4b7fe901ccef1f41d79b9c4492bbc9bb4c3",
+    "run": 49294931377,
+    "job": 151679054400,
+    "commitAtUtc": "2026-12-14T13:30:44.101Z",
+    "readinessAtUtc": "2026-12-14T13:30:45.184Z",
     "httpsStatus": 200,
     "publicGatePassed": true,
-    "note": "Publicação confirmada pelo workflow e evidência pós-merge (job 148393340287). Aceite do lote científico em caixa autorizada pendente."
+    "note": "Publicação confirmada pelo workflow e pelo registro pós-merge (job 151681640839). O ensaio E2E autenticado aguarda fixtures."
   }
 }
