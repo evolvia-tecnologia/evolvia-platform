@@ -98,11 +98,11 @@ export class CredentialPrintConfirmationService {
       // `Event.status = PUBLISHED` — logo não é regressão de 12/12/2026, é
       // lacuna anterior que aparece quando a rede de segurança sai.
       //
-      // DEPOIS do `FOR UPDATE` acima: com a inscrição travada, a releitura do
-      // estado não tem janela. Resposta igual à do guard, porque a confirmação
-      // no balcão não é lugar de anunciar apuração.
+      // A trava da inscrição NÃO serializa com `aplicarPlano`: pedimos
+      // `travarEvento` (mesmo FOR UPDATE em Event) e só então relêmos.
+      // Resposta igual à do guard — confirmação no balcão não anuncia apuração.
       try {
-        await revalidarModeracao(tx, eventId, 'acesso_operacional');
+        await revalidarModeracao(tx, eventId, 'acesso_operacional', { travarEvento: true });
       } catch (error) {
         if (error instanceof ModeracaoBloqueouError) throw new NotFoundException('Evento não encontrado.');
         throw error;

@@ -62,6 +62,10 @@ function clienteFalso() {
   return {
     chamadas,
     tx: {
+      async $queryRaw(strings, ...values) {
+        chamadas.push({ nome: 'trava', args: { sql: strings.join('?'), values } });
+        return [{ id: values[0] }];
+      },
       platformEventModeration: {
         create: registrar('moderacao'),
         updateMany: registrar('moderacao', { count: 1 }),
@@ -97,7 +101,7 @@ test('moderar evento terminal registra o encerramento na trilha e não escreve e
 
     const { tx, chamadas } = clienteFalso();
     await aplicarPlano(tx, plano);
-    assert.deepEqual(chamadas.map((c) => c.nome), ['moderacao', 'trilha'],
+    assert.deepEqual(chamadas.map((c) => c.nome), ['trava', 'moderacao', 'trilha'],
       `${statusDoEvento}: o número ou a ordem das escritas mudou`);
     assert.equal(chamadas.some((c) => c.nome === 'ESCREVEU_EM_EVENT'), false,
       `${statusDoEvento}: um evento encerrado foi reescrito por moderação`);

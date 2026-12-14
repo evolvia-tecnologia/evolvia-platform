@@ -20,6 +20,7 @@ test('reserva relê inscrição na transação antes de vaga, preferência ou re
         // #691: a moderação é lida nesta transação desde a decisão de 13/12/2026.
         // Linha ausente é ATIVO, que é o estado que este caso sempre assumiu.
         platformEventModeration: { findUnique: async () => null },
+        async $queryRaw() { return [{ id: 'event-locked' }]; },
         scientificProgramActivity: { findFirst: async () => { throw new Error('Não deve ler vaga antes da inscrição'); } },
         eventActivityEnrollment: {
           findUnique: async () => existing,
@@ -57,6 +58,7 @@ test('inscrição confirmada mantém reserva imediata e preferência sem escrita
       // #691: a moderação é lida nesta transação desde a decisão de 13/12/2026.
       // Linha ausente é ATIVO, que é o estado que este caso sempre assumiu.
       platformEventModeration: { findUnique: async () => null },
+      async $queryRaw() { return [{ id: 'event-locked' }]; },
       scientificProgramActivity: { findFirst: async () => ({
         id: 'activity-1', status: 'PUBLISHED', space: { capacity: 10 }, _count: { participants: 0 },
         startAt: new Date('2026-11-01T12:00:00Z'), endAt: new Date('2026-11-01T13:00:00Z'),
@@ -98,6 +100,7 @@ test('atividade em rascunho não consome o limite nem bloqueia o horário', asyn
     // #691: a moderação é lida nesta transação desde a decisão de 13/12/2026.
     // Linha ausente é ATIVO, que é o estado que este caso sempre assumiu.
     platformEventModeration: { findUnique: async () => null },
+    async $queryRaw() { return [{ id: 'event-locked' }]; },
     scientificProgramActivity: { findFirst: async () => ({
       id: 'activity-1', status: 'PUBLISHED', space: { capacity: 10 }, _count: { participants: 0 },
       startAt: new Date('2026-11-01T12:00:00Z'), endAt: new Date('2026-11-01T13:00:00Z'),
@@ -216,6 +219,7 @@ test('um conflito transitório grava uma reserva e uma auditoria', async () => {
     // #691: a moderação é lida nesta transação desde a decisão de 13/12/2026.
     // Linha ausente é ATIVO, que é o estado que este caso sempre assumiu.
     platformEventModeration: { findUnique: async () => null },
+    async $queryRaw() { return [{ id: 'event-locked' }]; },
     scientificProgramActivity: { findFirst: async () => ({
       id: 'activity-1', status: 'PUBLISHED', space: { capacity: 10 }, _count: { participants: 0 },
       startAt: new Date('2026-11-01T12:00:00Z'), endAt: new Date('2026-11-01T13:00:00Z'),
@@ -281,6 +285,7 @@ test('a consulta da agenda fica no evento da inscrição e não devolve e-mail',
     // #691: a moderação é lida nesta transação desde a decisão de 13/12/2026.
     // Linha ausente é ATIVO, que é o estado que este caso sempre assumiu.
     platformEventModeration: { findUnique: async () => null },
+    async $queryRaw() { return [{ id: 'event-locked' }]; },
     eventActivityEnrollment: { findMany: async () => [], groupBy: async () => [] },
     eventCapability: { findUnique: async () => null },
     scientificProgramActivity: { findMany: async ({ where }) => {

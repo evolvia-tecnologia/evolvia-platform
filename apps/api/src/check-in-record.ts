@@ -89,7 +89,10 @@ async function activeDeliveries(
  */
 async function exigirModeracaoLiberada(tx: Prisma.TransactionClient, scope: Scope): Promise<void> {
   try {
-    await revalidarModeracao(tx, scope.eventId, 'acesso_operacional');
+    // Read Committed do check-in: trava Event (mesmo lock de aplicarPlano) e
+    // só então relê — fecha o TOCTOU. Não omitir a trava aqui: turnstile e
+    // check-in por credencial passam só por este ponto, sem revalidarBalcao.
+    await revalidarModeracao(tx, scope.eventId, 'acesso_operacional', { travarEvento: true });
   } catch (error) {
     if (error instanceof ModeracaoBloqueouError) throw new CheckInRecordError('MODERATION');
     throw error;

@@ -1,11 +1,12 @@
-'use client';
+import { redirect } from 'next/navigation';
+import { reportsHubHref } from '../../../../../lib/report-routes';
 
-import { useParams } from 'next/navigation';
-import EventWorkspace from '../../../../../components/event-workspace';
-import PostEventReports from '../../../../../components/post-event-reports';
-
-export default function PostEventPage() {
-  const params = useParams<{ id: string }>();
-  const id = params?.id ?? '';
-  return <EventWorkspace key={id} eventId={id} section="reports"><PostEventReports key={id} eventId={id} /></EventWorkspace>;
+/** Compatibilidade segura: /painel/pos-evento → hub de relatórios. */
+export default async function PosEventoRedirectPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+  redirect(reportsHubHref(id));
 }

@@ -153,6 +153,8 @@ export class ActivityWaitlistService {
    */
   private async exigirModeracaoLiberada(tx: Prisma.TransactionClient, eventId: string): Promise<void> {
     try {
+      // Serializable já fecha o TOCTOU com aplicarPlano. Sem travarEvento:
+      // FOR UPDATE em Event serializaria toda a disputa de vaga do evento.
       await revalidarModeracao(tx, eventId, 'nova_matricula_em_atividade');
     } catch (error) {
       if (error instanceof ModeracaoBloqueouError) {

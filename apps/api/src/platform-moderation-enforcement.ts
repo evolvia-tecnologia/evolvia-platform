@@ -79,15 +79,43 @@ export function estadosQuePermitem(operacao: Operacao | string): EstadoDeModerac
 }
 
 /**
+ * Tagged template mínimo do `$queryRaw` do Prisma. Aceita o cliente real e o
+ * fake das suítes puras sem importar `@prisma/client` neste módulo.
+ */
+export type QueryRawFn = (
+  strings: TemplateStringsArray,
+  ...values: unknown[]
+) => Promise<unknown>;
+
+/**
  * O mínimo que a revalidação precisa do cliente transacional.
  *
  * `tx`, e nunca um cliente global: ler fora da transação reabriria exatamente a
- * janela que esta função existe para estreitar.
+ * janela que esta função existe para fechar. `$queryRaw` só é exigido quando o
+ * chamador pede `travarEvento` — a trava compartilhada com `aplicarPlano`.
  */
 export interface LeitorTransacionalDeModeracao {
+  $queryRaw?: QueryRawFn;
   platformEventModeration: {
     findUnique(args: unknown): Promise<{ state?: unknown } | null>;
   };
+}
+
+/**
+ * Opções da revalidação dentro da tx operacional.
+ *
+ * `travarEvento` é o fechamento do TOCTOU sob Read Committed (balcão, check-in,
+ * confirmação de impressão): o mesmo `SELECT … FOR UPDATE` em `Event` que
+ * `aplicarPlano` adquire. Sem essa trava comum, a releitura sozinha não
+ * serializa com a escrita de moderação.
+ *
+ * Quem já serializa por outro meio — tipicamente
+ * `TransactionIsolationLevel.Serializable` na fila de atividades e na agenda —
+ * NÃO deve pedir a trava: `FOR UPDATE` em `Event` serializa toda a concorrência
+ * legítima do evento e provoca timeout sob disputa de vaga.
+ */
+export interface OpcoesDeRevalidacao {
+  readonly travarEvento?: boolean;
 }
 
 /** A moderação barrou a operação DENTRO da transação. */
@@ -104,20 +132,40 @@ export class ModeracaoBloqueouError extends Error {
 }
 
 /**
+ * Trava a linha de `Event` antes de ler ou escrever moderação.
+ *
+ * Por que `Event` e não `PlatformEventModeration`: a ausência de linha de
+ * moderação significa `ATIVO`, e não há tupla para `FOR UPDATE`. `Event`
+ * sempre existe no caminho autorizado, e é o mesmo alvo que o sorteio do
+ * balcão já trava. O escritor (`aplicarPlano`) e o consumidor operacional sob
+ * Read Committed (`revalidarModeracao` com `travarEvento: true`) usam ESTE SQL
+ * — trava comum, inclusive na primeira moderação.
+ *
+ * Não escreve `Event.status`. A trava é só serialização.
+ */
+export async function travarEventoParaModeracao(
+  tx: { $queryRaw: QueryRawFn },
+  eventId: string,
+): Promise<void> {
+  await tx.$queryRaw`
+    SELECT "id" FROM "Event" WHERE "id" = ${eventId} FOR UPDATE
+  `;
+}
+
+/**
  * Revalida a moderação DENTRO da transação operacional.
  *
  * O problema que ela resolve, apontado na revisão da #691: os comandos leem a
  * moderação no início do pedido, decidem, e escrevem depois. Entre a leitura e
  * a escrita cabe uma suspensão confirmada — e o comando já aprovado grava de
- * todo modo. A janela não foi aberta pela moderação: o `status` do evento
- * sempre foi lido do mesmo jeito. Mas ela é real.
+ * todo modo.
  *
- * O que esta função faz, e o que NÃO faz, dito sem eufemismo: ela **estreita**
- * a janela da duração do pedido para a duração da transação, relendo o estado
- * com o próprio `tx`. Ela **não fecha** a janela. Fechar exige lock por evento
- * compartilhado com o escritor da moderação, adquirido antes da leitura —
- * decisão de arquitetura do caminho mais quente do produto, o check-in na
- * porta do evento, onde serializar por `eventId` troca concorrência por fila.
+ * A releitura pelo próprio `tx` é obrigatória em todo chamador. A trava
+ * `FOR UPDATE` em `Event` é OPCIONAL e só fecha o TOCTOU sob Read Committed
+ * (balcão/check-in/impressão), compartilhada com `aplicarPlano`. Caminhos
+ * Serializable (fila de atividades, agenda) revalidam SEM a trava: o isolamento
+ * já serializa com a escrita de moderação, e o lock global em `Event` derruba
+ * a concorrência legítima da disputa de vaga.
  *
  * Falha FECHADA por construção: quem decide é `podeOperar`, que nega estado
  * desconhecido e operação desconhecida.
@@ -126,7 +174,18 @@ export async function revalidarModeracao(
   tx: LeitorTransacionalDeModeracao,
   eventId: string,
   operacao: Operacao | string,
+  opcoes: OpcoesDeRevalidacao = {},
 ): Promise<void> {
+  if (opcoes.travarEvento) {
+    if (typeof tx.$queryRaw !== 'function') {
+      throw new Error('revalidarModeracao com travarEvento exige tx.$queryRaw');
+    }
+    // Passar o tx inteiro (não `{ $queryRaw: tx.$queryRaw }`): o tagged
+    // template do Prisma exige o `this` do TransactionClient. Extrair o
+    // método e reembrulhar em objeto literal quebra o bind e vira TypeError
+    // no check-in/balcão sob Migration (smoke POST /check-in → 500).
+    await travarEventoParaModeracao({ $queryRaw: tx.$queryRaw.bind(tx) }, eventId);
+  }
   const linha = await tx.platformEventModeration.findUnique({
     where: { eventId },
     select: { state: true },

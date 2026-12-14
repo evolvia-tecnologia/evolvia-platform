@@ -46,6 +46,7 @@ export default function PublicProfilePicker({
           >
             <strong>{profile.title}</strong>
             <span>{profile.description}</span>
+            {selected ? <span aria-hidden="true">Selecionado</span> : null}
           </button>;
         })}
       </div>

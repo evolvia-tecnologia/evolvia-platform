@@ -95,6 +95,7 @@ function fakePrisma() {
     // `$transaction` devolve `db`. Linha ausente é ATIVO, o estado que este
     // caso sempre assumiu.
     platformEventModeration: { findUnique: async () => null },
+    async $queryRaw() { return [{ id: 'event-locked' }]; },
     auditLog: { create: async ({ data }) => { audits.push(data); } },
   };
   db.$transaction = async (callback) => callback(db);

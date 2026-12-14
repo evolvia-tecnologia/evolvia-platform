@@ -56,6 +56,12 @@ function clienteFalso(falharEm = '', contagens = {}) {
   return {
     chamadas,
     tx: {
+      // Mesma trava de `revalidarModeracao`: fecha o TOCTOU com o balcão.
+      async $queryRaw(strings, ...values) {
+        if (falharEm === 'trava') throw new Error('falha injetada em trava');
+        chamadas.push({ nome: 'trava', args: { sql: strings.join('?'), values } });
+        return [{ id: values[0] }];
+      },
       platformEventModeration: { create: registrar('moderacao'), updateMany: conta('moderacao') },
       platformEventModerationEvent: { create: registrar('trilha') },
       // ARMADILHA, e não omissão: `ClienteTransacional` não declara `event`,
@@ -162,7 +168,7 @@ test('NENHUMA ação escreve em Event, em nenhum estado, vindo de nenhum status'
         const { tx, chamadas } = clienteFalso();
         await aplicarPlano(tx, plano);
         semEscritaEmEvent(chamadas, onde);
-        assert.deepEqual(chamadas.map((c) => c.nome), ['moderacao', 'trilha'], `${onde}: ordem ou número de escritas mudou`);
+        assert.deepEqual(chamadas.map((c) => c.nome), ['trava', 'moderacao', 'trilha'], `${onde}: ordem ou número de escritas mudou`);
         aplicados += 1;
       }
     }
@@ -328,17 +334,19 @@ test('correlação, evento, organização e status observado são obrigatórios'
 
 // --- ordem e atomicidade ----------------------------------------------------
 
-test('aplicarPlano escreve estado e depois trilha, e nada mais', async () => {
+test('aplicarPlano trava o evento, escreve estado e depois trilha', async () => {
   const veredito = decidirModeracao(pedido());
   const plano = planejarGravacao(entrada({ veredito }));
   const { tx, chamadas } = clienteFalso();
   await aplicarPlano(tx, plano);
-  assert.deepEqual(chamadas.map((c) => c.nome), ['moderacao', 'trilha'],
-    'a trilha descreve o que a escrita de estado fez: antes dela registraria fato não ocorrido');
+  assert.deepEqual(chamadas.map((c) => c.nome), ['trava', 'moderacao', 'trilha'],
+    'sem a trava o TOCTOU com o balcão reabre; a trilha tem de vir depois do estado');
+  assert.match(chamadas[0].args.sql, /SELECT "id" FROM "Event" WHERE "id" = \? FOR UPDATE/u);
+  assert.deepEqual(chamadas[0].args.values, ['evt-1']);
   semEscritaEmEvent(chamadas, 'suspender um evento publicado');
-  assert.equal(chamadas[0].args.data.eventId, 'evt-1');
-  assert.equal(chamadas[1].args.data.correlationId, 'corr-1');
-  assert.equal(chamadas[1].args.data.eventStatusObserved, 'PUBLISHED');
+  assert.equal(chamadas[1].args.data.eventId, 'evt-1');
+  assert.equal(chamadas[2].args.data.correlationId, 'corr-1');
+  assert.equal(chamadas[2].args.data.eventStatusObserved, 'PUBLISHED');
 });
 
 test('falha ao gravar o estado impede a trilha de registrar o que não houve', async () => {
@@ -346,7 +354,7 @@ test('falha ao gravar o estado impede a trilha de registrar o que não houve', a
   const plano = planejarGravacao(entrada({ veredito }));
   const { tx, chamadas } = clienteFalso('moderacao');
   await assert.rejects(() => aplicarPlano(tx, plano), /falha injetada/);
-  assert.deepEqual(chamadas.map((c) => c.nome), [],
+  assert.deepEqual(chamadas.map((c) => c.nome), ['trava'],
     'a trilha foi escrita apesar de a gravação do estado ter falhado');
 });
 
@@ -355,7 +363,7 @@ test('a criação da linha carrega evento e organização, e nenhuma coluna de s
   const plano = planejarGravacao(entrada({ veredito, statusDoEvento: 'DRAFT' }));
   const { tx, chamadas } = clienteFalso();
   await aplicarPlano(tx, plano);
-  const criacao = chamadas[0].args;
+  const criacao = chamadas.find((c) => c.nome === 'moderacao').args;
   assert.equal(criacao.data.eventId, 'evt-1');
   assert.equal(criacao.data.organizationId, 'org-1');
   assert.equal('originalEventStatus' in criacao.data, false,
@@ -386,9 +394,9 @@ test('linha existente é atualizada, nada é criado, e o where fixa o estado de 
   }));
   const { tx, chamadas } = clienteFalso();
   await aplicarPlano(tx, plano);
-  const escrita = chamadas[0].args;
+  const escrita = chamadas.find((c) => c.nome === 'moderacao').args;
 
-  assert.deepEqual(chamadas.map((c) => c.nome), ['moderacao', 'trilha']);
+  assert.deepEqual(chamadas.map((c) => c.nome), ['trava', 'moderacao', 'trilha']);
   assert.equal(escrita.where.eventId, 'evt-1');
   assert.equal(escrita.where.state, 'SUSPENSO',
     'sem o estado no `where`, o plano velho se aplica sobre estado novo');
@@ -408,8 +416,8 @@ test('linha existente só é escrita se ainda estiver no estado de partida', asy
   const { tx, chamadas } = clienteFalso();
   await aplicarPlano(tx, plano);
 
-  assert.deepEqual(chamadas.map((c) => c.nome), ['moderacao', 'trilha']);
-  assert.deepEqual(chamadas[0].args.where, { eventId: 'evt-1', state: 'SUSPENSO' },
+  assert.deepEqual(chamadas.map((c) => c.nome), ['trava', 'moderacao', 'trilha']);
+  assert.deepEqual(chamadas.find((c) => c.nome === 'moderacao').args.where, { eventId: 'evt-1', state: 'SUSPENSO' },
     'sem o estado no `where`, duas moderações concorrentes gravam uma sobre a outra');
   semEscritaEmEvent(chamadas, 'liberar uma linha existente');
 });
@@ -428,7 +436,7 @@ test('plano desatualizado é recusado e a trilha não registra o que não houve'
   const { tx, chamadas } = clienteFalso('', { moderacao: 0 });
   await assert.rejects(() => aplicarPlano(tx, plano), ModeracaoDesatualizadaError);
 
-  assert.deepEqual(chamadas.map((c) => c.nome), ['moderacao'],
+  assert.deepEqual(chamadas.map((c) => c.nome), ['trava', 'moderacao'],
     'houve escrita depois da recusa: o estado do evento ou a trilha registraria um fato que não ocorreu');
 });
 

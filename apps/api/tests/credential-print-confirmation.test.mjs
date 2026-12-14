@@ -17,12 +17,17 @@ function montar({ papel = 'OPERATOR', concessoes = [], capacidades = ['credentia
   });
   let leituras = 0;
   const tx = {
-    // #691: a confirmação de impressão revalida a moderação depois do
-    // `FOR UPDATE`. Ausência de linha é ATIVO.
+    // #691: a confirmação revalida com travarEvento (FOR UPDATE em Event) —
+    // a trava da inscrição sozinha não serializa com aplicarPlano.
     platformEventModeration: { findUnique: async () => null },
-    async $queryRaw(query) {
+    async $queryRaw(queryOrStrings, ...values) {
+      // Prisma.sql (objeto) ou tagged template de revalidarModeracao (trava Event).
+      const query = queryOrStrings?.sql != null
+        ? queryOrStrings
+        : { sql: queryOrStrings.join('?'), values };
       locks.push(query);
       if (/EventRegistrationReservation/u.test(query.sql)) return reservaExiste ? [{ id: 'reserva' }] : [];
+      if (/FROM "Event"/u.test(query.sql)) return [{ id: 'evento' }];
       return [];
     },
     eventCredentialPrint: {

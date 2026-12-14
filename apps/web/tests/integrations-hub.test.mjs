@@ -21,10 +21,14 @@ test('rota autenticada do painel consome o catálogo da API', () => {
 });
 
 test('navegação do painel aponta para a rota real sem CTA de conexão', async () => {
-  const workspace = await readFile(new URL('../components/event-workspace.tsx', import.meta.url), 'utf8');
-  assert.match(workspace, /href=\{`\/eventos\/\$\{eventId\}\/painel\/integracoes`\}/u);
-  assert.match(workspace, /<strong>Integrações<\/strong>/u);
-  assert.match(workspace, /section === 'integrations'/u);
+  const [workspace, organizerNav] = await Promise.all([
+    readFile(new URL('../components/event-workspace.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/organizer-nav.ts', import.meta.url), 'utf8'),
+  ]);
+  assert.match(organizerNav, /\/painel\/integracoes/u);
+  assert.match(organizerNav, /label: 'Integrações'/u);
+  assert.match(workspace, /OrganizerSideNav/u);
+  assert.match(workspace, /section === 'integrations'|sectionLabels/u);
   assert.match(dashboard, /Ver catálogo de integrações/u);
   assert.doesNotMatch(hub, /Conectar/u);
   assert.doesNotMatch(dashboard, /Conectar/u);

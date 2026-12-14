@@ -80,8 +80,17 @@ test('CSV completo e selecionado preservam os valores exibidos e os dados indisp
       assert.ok(csv.includes('"'+label+' em centavos";"'+value+'"'), label);
     }
   }
-  for (const csv of [selectedReportCsv(data, 'all'), selectedReportCsv(data, 'attendance')]) {
-    assert.ok(csv.includes('"Credenciais emitidas";"7"'));
-    assert.ok(csv.includes('"Impressões confirmadas";"6"'));
-  }
+  assert.ok(selectedReportCsv(data, 'all').includes('"Credenciais emitidas";"7"'));
+  assert.ok(selectedReportCsv(data, 'all').includes('"Impressões confirmadas";"6"'));
+  const attendance = selectedReportCsv(data, 'attendance');
+  assert.doesNotMatch(attendance, /Credenciais emitidas|Impressões confirmadas/);
+  assert.match(attendance, /Credenciados por dia/);
+  const credentials = selectedReportCsv(data, 'credentials');
+  assert.match(credentials, /Credenciais emitidas/);
+  assert.match(credentials, /Impressões confirmadas/);
+  assert.match(credentials, /Somente emissões e impressões confirmadas/);
+  assert.doesNotMatch(credentials, /Credenciados por dia|Credenciados por horário/);
+  const emptyPrints = selectedReportCsv({ ...report, credentialPrints: null }, 'credentials');
+  assert.match(emptyPrints, /Não há contagens de credenciais/);
+  assert.ok(postEventReportOptions({ ...report, credentialPrints: null }).some((row) => row.id === 'credentials'));
 });
