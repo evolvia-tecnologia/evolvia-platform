@@ -224,27 +224,30 @@ test('as seis funções de escrita de presença chamam a guarda antes de qualque
 /** Cliente transacional de mentira que registra COMO foi consultado. */
 function leitorFalso(state, { falhar = false, falharTrava = false } = {}) {
   const consultas = [];
-  return {
-    consultas,
-    tx: {
-      async $queryRaw(strings, ...values) {
-        consultas.push({
-          tipo: 'trava',
-          sql: strings.join('?'),
-          values,
-        });
-        if (falharTrava) throw new Error('falha injetada na trava');
-        return [{ id: values[0] }];
-      },
-      platformEventModeration: {
-        async findUnique(args) {
-          consultas.push({ tipo: 'leitura', args });
-          if (falhar) throw new Error('falha injetada na leitura');
-          return state === undefined ? null : { state };
-        },
+  const tx = {
+    // Método (não arrow): espelha o Prisma — extrair `$queryRaw` e reembrulhar
+    // em `{ $queryRaw }` perde o `this` e explode no check-in real.
+    async $queryRaw(strings, ...values) {
+      if (this !== tx || typeof this.platformEventModeration?.findUnique !== 'function') {
+        throw new TypeError('$queryRaw chamado sem this do TransactionClient');
+      }
+      consultas.push({
+        tipo: 'trava',
+        sql: strings.join('?'),
+        values,
+      });
+      if (falharTrava) throw new Error('falha injetada na trava');
+      return [{ id: values[0] }];
+    },
+    platformEventModeration: {
+      async findUnique(args) {
+        consultas.push({ tipo: 'leitura', args });
+        if (falhar) throw new Error('falha injetada na leitura');
+        return state === undefined ? null : { state };
       },
     },
   };
+  return { consultas, tx };
 }
 
 test('a trava por evento usa FOR UPDATE em Event, inclusive sem linha de moderação', async () => {
@@ -350,6 +353,14 @@ test('travarEvento sem $queryRaw falha FECHADO antes de decidir', async () => {
     () => revalidarModeracao(tx, 'evt-1', 'acesso_operacional', { travarEvento: true }),
     /travarEvento exige tx\.\$queryRaw/u,
   );
+});
+
+test('revalidar COM travarEvento preserva this do $queryRaw (regressão smoke check-in)', async () => {
+  const { tx, consultas } = leitorFalso('ATIVO');
+  await revalidarModeracao(tx, 'evt-1', 'acesso_operacional', { travarEvento: true });
+  assert.equal(consultas[0]?.tipo, 'trava');
+  // Se o código voltar a `{ $queryRaw: tx.$queryRaw }` sem bind, o fake acima
+  // (e o Prisma no CI) lança TypeError — o smoke POST /check-in virava 500.
 });
 
 test('toda operação barrada passa pela revalidação sem exceção de forma', async () => {

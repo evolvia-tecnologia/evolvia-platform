@@ -180,7 +180,11 @@ export async function revalidarModeracao(
     if (typeof tx.$queryRaw !== 'function') {
       throw new Error('revalidarModeracao com travarEvento exige tx.$queryRaw');
     }
-    await travarEventoParaModeracao({ $queryRaw: tx.$queryRaw }, eventId);
+    // Passar o tx inteiro (não `{ $queryRaw: tx.$queryRaw }`): o tagged
+    // template do Prisma exige o `this` do TransactionClient. Extrair o
+    // método e reembrulhar em objeto literal quebra o bind e vira TypeError
+    // no check-in/balcão sob Migration (smoke POST /check-in → 500).
+    await travarEventoParaModeracao({ $queryRaw: tx.$queryRaw.bind(tx) }, eventId);
   }
   const linha = await tx.platformEventModeration.findUnique({
     where: { eventId },
