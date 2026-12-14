@@ -62,6 +62,10 @@ test('CSV da página Financeiro inclui o resumo, as categorias e as vendas dispo
  assert.match(csv,/"Categoria de teste";"3";"2";"1"/);
  assert.match(csv,/"2026-10-06";"2";"3000"/);
  assert.equal([...csv].filter(char=>char==='\uFEFF').length,1);
+ assert.equal((csv.match(/"Evento";/g) || []).length, 1);
+ assert.equal((csv.match(/"Consulta em UTC";/g) || []).length, 1);
+ assert.match(csv,/"Bloco";"Resumo de pagamentos"/);
+ assert.match(csv,/"Bloco";"Vendas no período"/);
  const withoutCategories=reportSectionsCsv({...report,payment:{...payment,categories:undefined},salesByDay},['payment','payment-category','sales']);
  assert.match(withoutCategories,/"2026-10-06";"2";"3000"/);
  assert.doesNotMatch(withoutCategories,/Categoria de teste/);
@@ -72,4 +76,6 @@ test('CSV da página Inscrições inclui a distribuição e os estados das reser
  const csv=reportSectionsCsv(report,['registration','registration-status']);
  assert.match(csv,/Inscrições por categoria/);
  assert.match(csv,/"Reservas pendentes";"0"/);
+ assert.equal((csv.match(/"Evento";/g) || []).length, 1);
+ assert.match(csv,/"Bloco";"Situação das inscrições e reservas"/);
 });

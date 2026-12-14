@@ -28,12 +28,12 @@ function CountTable({ caption, rows }: { caption: string; rows: Array<{ label: s
   return <div className={styles.scroll}><table className={styles.table}><caption>{caption}</caption><thead><tr><th scope="col">Grupo</th><th scope="col">Quantidade</th><th scope="col">Percentual</th></tr></thead><tbody>{rows.length ? rows.map((row) => <tr key={row.label}><th scope="row">{row.label}</th><td>{count(row.count)}</td><td>{reportPercent(row.count, total)}</td></tr>) : <tr><td colSpan={3}>Nenhum registro disponível.</td></tr>}</tbody><tfoot><tr><th scope="row">Total</th><td>{count(total)}</td><td>{total ? '100%' : '—'}</td></tr></tfoot></table></div>;
 }
 
-const SHORTCUTS: Array<{ slug: string; label: string }> = [
+const SHORTCUTS: Array<{ slug: string; label: string; when?: (report: PostEventReport) => boolean }> = [
   { slug: 'inscricoes', label: 'Inscrições' },
-  { slug: 'perfil', label: 'Perfil' },
-  { slug: 'financeiro', label: 'Financeiro' },
-  { slug: 'credenciamento', label: 'Credenciamento' },
-  { slug: 'credenciais', label: 'Credenciais' },
+  { slug: 'perfil', label: 'Perfil', when: (report) => report.fields.length > 0 },
+  { slug: 'financeiro', label: 'Financeiro', when: (report) => Boolean(report.payment) },
+  { slug: 'credenciamento', label: 'Credenciamento', when: (report) => report.attendanceEnabled },
+  { slug: 'credenciais', label: 'Credenciais', when: (report) => report.attendanceEnabled },
   { slug: 'visitas', label: 'Visitas' },
   { slug: 'exportacoes', label: 'Exportações' },
 ];
@@ -102,7 +102,10 @@ export default function PostEventReports({
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a'); link.href = url;
-      link.download = `evolvia-relatorio-${selected ? exportSection.replace(/[^a-z0-9-]/gi, '-') : 'todos'}-${eventId}.csv`;
+      const selectedSlug = csvSectionIds?.length
+        ? csvSectionIds.join('-')
+        : exportSection;
+      link.download = `evolvia-relatorio-${selected ? selectedSlug.replace(/[^a-z0-9-]/gi, '-') : 'todos'}-${eventId}.csv`;
       document.body.appendChild(link);
       try { link.click(); } finally {
         link.remove();
@@ -161,7 +164,7 @@ export default function PostEventReports({
       <nav className={styles.toolbar} aria-label="Atalhos de relatórios">
         <p className={styles.help}>Atalhos para páginas dedicadas (menu lateral permanece a navegação principal):</p>
         <div className={styles.actions}>
-          {SHORTCUTS.map((item) => (
+          {SHORTCUTS.filter((item) => !item.when || item.when(data)).map((item) => (
             <Link key={item.slug} className={styles.secondary} href={reportHref(eventId, item.slug)}>{item.label}</Link>
           ))}
         </div>
