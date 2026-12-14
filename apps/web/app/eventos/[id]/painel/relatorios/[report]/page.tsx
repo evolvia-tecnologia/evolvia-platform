@@ -39,39 +39,25 @@ export default async function DedicatedReportPage({
     );
   } else if (route.kind === 'bridge' && route.sectionIds?.includes('scientific')) {
     body = (
-      <>
-        <ReportBridgePanel
-          title={route.title}
-          description={route.description}
-          managementHref={managementHref}
-          managementLabel="Abrir avaliações científicas"
-        />
-        <PostEventReports
-          key={`${id}-${slug}`}
-          eventId={id}
-          focus="scientific"
-          pageTitle="Indicadores científicos disponíveis"
-          csvSectionId="scientific"
-        />
-      </>
+      <PostEventReports
+        key={`${id}-${slug}`}
+        eventId={id}
+        focus="scientific"
+        pageTitle={route.title}
+        managementPath={route.managementPath}
+        csvSectionId="scientific"
+      />
     );
   } else if (route.kind === 'bridge' && route.sectionIds?.includes('attendance')) {
     body = (
-      <>
-        <ReportBridgePanel
-          title={route.title}
-          description={route.description}
-          managementHref={managementHref}
-          managementLabel="Abrir controle de acesso"
-        />
-        <PostEventReports
-          key={`${id}-${slug}`}
-          eventId={id}
-          focus="attendance"
-          pageTitle="Indicadores de presença disponíveis"
-          csvSectionId="attendance"
-        />
-      </>
+      <PostEventReports
+        key={`${id}-${slug}`}
+        eventId={id}
+        focus="attendance"
+        pageTitle={route.title}
+        managementPath={route.managementPath}
+        csvSectionId="attendance"
+      />
     );
   } else {
     body = (
@@ -82,6 +68,7 @@ export default async function DedicatedReportPage({
         pageTitle={route.title}
         managementPath={route.managementPath}
         csvSectionId={route.sectionIds?.[0]}
+        csvSectionIds={route.focus === 'registration' || route.focus === 'payment' ? route.sectionIds : undefined}
       />
     );
   }

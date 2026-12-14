@@ -50,3 +50,32 @@ test('exportação indisponível mostra aviso recuperável sem exception ou down
   assert.match(text(h.render()),/Não foi possível exportar o relatório. Atualize a consulta e tente novamente./);
  }finally{h.dispose();}
 });
+
+test('CSV da página Financeiro inclui o resumo, as categorias e as vendas disponíveis', async () => {
+ const {reportSectionsCsv}=await import(options);
+ const payment={paid:2,exempt:1,review:0,unverified:0,categories:[
+  {label:'Categoria de teste',confirmed:3,paid:2,exempt:1,review:0,unverified:0,receivedCents:3000,confirmedPriceCents:3000}
+ ]};
+ const salesByDay=[{label:'2026-10-06',sales:2,receivedCents:3000}];
+ const csv=reportSectionsCsv({...report,payment,salesByDay},['payment','payment-category','sales']);
+ assert.match(csv,/Resumo de pagamentos/);
+ assert.match(csv,/"Categoria de teste";"3";"2";"1"/);
+ assert.match(csv,/"2026-10-06";"2";"3000"/);
+ assert.equal([...csv].filter(char=>char==='\uFEFF').length,1);
+ assert.equal((csv.match(/"Evento";/g) || []).length, 1);
+ assert.equal((csv.match(/"Consulta em UTC";/g) || []).length, 1);
+ assert.match(csv,/"Bloco";"Resumo de pagamentos"/);
+ assert.match(csv,/"Bloco";"Vendas no período"/);
+ const withoutCategories=reportSectionsCsv({...report,payment:{...payment,categories:undefined},salesByDay},['payment','payment-category','sales']);
+ assert.match(withoutCategories,/"2026-10-06";"2";"3000"/);
+ assert.doesNotMatch(withoutCategories,/Categoria de teste/);
+});
+
+test('CSV da página Inscrições inclui a distribuição e os estados das reservas', async () => {
+ const {reportSectionsCsv}=await import(options);
+ const csv=reportSectionsCsv(report,['registration','registration-status']);
+ assert.match(csv,/Inscrições por categoria/);
+ assert.match(csv,/"Reservas pendentes";"0"/);
+ assert.equal((csv.match(/"Evento";/g) || []).length, 1);
+ assert.match(csv,/"Bloco";"Situação das inscrições e reservas"/);
+});

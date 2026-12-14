@@ -215,7 +215,7 @@ export default function SportsModalitiesEditor({
       <button type="button" className={styles.secondary} disabled={!canEdit || busy || rows.length > 0} onClick={() => setRows(rowsFrom(sportsStarterModalities()))}>Usar exemplos de 4 km e 8 km</button>
       <button type="button" disabled={!canEdit || busy} onClick={() => void save()}>{busy ? 'Salvando…' : 'Salvar modalidades'}</button>
       <button type="button" className={styles.secondary} disabled={!canEdit || busy || missingSportsSections(sections).length === 0} onClick={() => void createMissingSections()}>Criar seções ocultas que faltam</button>
-      <a href={`/eventos/${encodeURIComponent(eventId)}/painel/check-in#kit`}>Abrir tamanhos e estoque no posto</a>
+      <a href={`/eventos/${encodeURIComponent(eventId)}/painel/check-in/kit`}>Abrir tamanhos e estoque no posto</a>
     </div>
     <p className={styles.hint}>Percurso, regulamento, premiação, perguntas e patrocinadores são seções de texto. Kits e retirada explicam a corrida; o saldo e a baixa continuam no posto.</p>
     {error && <p className={styles.error} id="sports-modality-error" role="alert">{error}</p>}

@@ -74,6 +74,7 @@ export function linksDoOperadorRestrito(
   const extras: LinkDoOperador[] = [];
   if (AREAS_DO_POSTO.some((area) => areasComAcao.has(area))) {
     extras.push({
+      // Hub (redirect → /busca). Prefixo /check-in libera as rotas dedicadas do posto.
       href: `/eventos/${id}/painel/check-in`,
       rotulo: 'Posto de atendimento',
       area: 'credenciamento',

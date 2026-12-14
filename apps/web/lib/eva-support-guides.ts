@@ -364,6 +364,22 @@ export function evaGuideForDeskMode(mode?: string | null): EvaSupportGuideId {
     case 'print':
     case 'impressao':
       return 'deskPrint';
+    case 'search':
+    case 'busca':
+    case 'kiosk':
+    case 'totens':
+    case 'report':
+    case 'relatorio':
+    case 'raffle':
+    case 'sorteio':
+    case 'register':
+    case 'nova-inscricao':
+    case 'kit':
+    case 'kit-report':
+    case 'relatorio-kits':
+    case 'settings':
+    case 'configuracao':
+      return 'deskLabels';
     default:
       return 'desk';
   }

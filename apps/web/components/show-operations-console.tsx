@@ -156,7 +156,7 @@ export default function ShowOperationsConsole({ eventId: id }: { eventId: string
       <h1>Acessos, ingressos e catracas</h1>
       <p>Acompanhe quantos ingressos existem, quais já entraram e quais ainda não foram validados. Credencie a equipe e gere a chave que a empresa de catracas usa na API.</p>
       <p>A compra começa depois da divulgação e das categorias. <Link href={`/eventos/${id}/painel/divulgacao`}>Revisar divulgação</Link> · <Link href={`/eventos/${id}/painel/inscricoes/categorias-lotes`}>Revisar categorias e lotes</Link></p>
-      <p><Link href={`/eventos/${id}/painel/check-in`}>Abrir a leitura de ingressos na portaria</Link></p>
+      <p><Link href={`/eventos/${id}/painel/check-in/busca`}>Abrir a leitura de ingressos na portaria</Link></p>
     </header>
     {error && <p className={styles.error} role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}

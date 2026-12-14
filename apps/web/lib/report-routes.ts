@@ -139,7 +139,7 @@ export const REPORT_ROUTE_DEFS: readonly ReportRouteDef[] = [
     focus: 'attendance',
     sectionIds: ['attendance', 'attendance-day', 'attendance-hour'],
     requires: 'attendance',
-    managementPath: '/painel/check-in',
+    managementPath: '/painel/check-in/busca',
     evaGuide: 'reportsAttendance',
   },
   {
@@ -148,7 +148,7 @@ export const REPORT_ROUTE_DEFS: readonly ReportRouteDef[] = [
     description: 'Emissões e impressões confirmadas.',
     kind: 'aggregate',
     focus: 'credentials',
-    sectionIds: ['attendance'],
+    sectionIds: ['credentials'],
     requires: 'attendance',
     managementPath: '/painel/check-in/impressao',
     evaGuide: 'reportsCredentials',
@@ -235,6 +235,7 @@ export function slugForReportSection(sectionId: string): string | null {
   if (sectionId === 'scientific') return 'cientifico';
   if (sectionId === 'payment' || sectionId === 'payment-category' || sectionId === 'sales') return 'financeiro';
   if (sectionId === 'attendance' || sectionId === 'attendance-day' || sectionId === 'attendance-hour') return 'credenciamento';
+  if (sectionId === 'credentials') return 'credenciais';
   if (sectionId === 'visits') return 'visitas';
   return null;
 }

@@ -13,19 +13,22 @@ export default function ReportBridgePanel({
   managementHref,
   managementLabel,
   children,
+  /** Quando false, usa h2 para não duplicar o h1 da página agregada. */
+  pageHeading = true,
 }: {
   title: string;
   description: string;
   managementHref: string;
   managementLabel: string;
   children?: React.ReactNode;
+  pageHeading?: boolean;
 }) {
   return (
-    <section className={styles.panel} aria-labelledby="report-bridge-title">
+    <section className={styles.panel} aria-labelledby={pageHeading ? 'report-bridge-title' : undefined}>
       <header className={styles.header}>
         <div>
           <span className={styles.eyebrow}>RELATÓRIOS DO EVENTO</span>
-          <h1 id="report-bridge-title">{title}</h1>
+          {pageHeading ? <h1 id="report-bridge-title">{title}</h1> : null}
           <p>{description}</p>
         </div>
         <div className={styles.actions}>

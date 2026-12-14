@@ -11,7 +11,7 @@ export function eventReportLinks(report: PostEventReport): ReportModuleLink[] {
     { id: 'evaluation', group: 'Avaliação e pós-evento', title: 'Respostas da avaliação', description: 'Consultar as respostas coletadas e exportá-las na avaliação do evento.', href: base + '/painel/avaliacao' },
     { id: 'certificates', group: 'Avaliação e pós-evento', title: 'Certificados emitidos', description: 'Consultar emissões e elegibilidade na gestão de certificados.', href: base + '/painel/certificados' },
   ];
-  if (report.attendanceEnabled) links.push({ id: 'desk', group: 'Credenciamento e operação', title: 'Operação e material', description: 'Abrir o posto e suas consultas de presença e entrega de material.', href: base + '/painel/check-in' });
+  if (report.attendanceEnabled) links.push({ id: 'desk', group: 'Credenciamento e operação', title: 'Operação e material', description: 'Abrir o posto e suas consultas de presença e entrega de material.', href: base + '/painel/check-in/busca' });
   if (report.scientific) links.push(
     { id: 'submissions', group: 'Científico', title: 'Trabalhos e autores', description: 'Consultar trabalhos por situação nos filtros da gestão científica.', href: base + '/cientifico/trabalhos' },
     { id: 'reviews', group: 'Científico', title: 'Avaliações e decisões', description: 'Consultar pareceres e decisões com as permissões do módulo.', href: base + '/cientifico/avaliacao' },
