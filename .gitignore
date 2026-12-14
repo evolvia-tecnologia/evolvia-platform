@@ -30,3 +30,6 @@ docker-compose.production.yml
 Thumbs.db
 .vscode/
 .idea/
+
+# Symlink local de worktree (npm)
+node_modules

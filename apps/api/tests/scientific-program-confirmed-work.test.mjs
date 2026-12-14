@@ -186,6 +186,8 @@ test('consulta pública pede o trabalho sem e-mail, instituição ou arquivo', a
   };
   const prisma = {
     event: { findUnique: async () => event },
+    // #691: a programação pública consulta a moderação antes de responder.
+    platformEventModeration: { findUnique: async () => null },
     scientificProgramActivity: { findMany: async (query) => { queries.push(query); return []; } },
   };
   const result = await new ScientificProgramPublicService(prisma).findBySlug('congresso');

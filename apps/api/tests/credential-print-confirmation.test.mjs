@@ -17,9 +17,17 @@ function montar({ papel = 'OPERATOR', concessoes = [], capacidades = ['credentia
   });
   let leituras = 0;
   const tx = {
-    async $queryRaw(query) {
+    // #691: a confirmação revalida com travarEvento (FOR UPDATE em Event) —
+    // a trava da inscrição sozinha não serializa com aplicarPlano.
+    platformEventModeration: { findUnique: async () => null },
+    async $queryRaw(queryOrStrings, ...values) {
+      // Prisma.sql (objeto) ou tagged template de revalidarModeracao (trava Event).
+      const query = queryOrStrings?.sql != null
+        ? queryOrStrings
+        : { sql: queryOrStrings.join('?'), values };
       locks.push(query);
       if (/EventRegistrationReservation/u.test(query.sql)) return reservaExiste ? [{ id: 'reserva' }] : [];
+      if (/FROM "Event"/u.test(query.sql)) return [{ id: 'evento' }];
       return [];
     },
     eventCredentialPrint: {

@@ -5,11 +5,12 @@ import test from 'node:test';
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8');
 
 test('a tela mostra as quinze contas e não decide o trabalho', async () => {
-  const [page, readings, css, workspace, dashboard] = await Promise.all([
+  const [page, readings, css, workspace, organizerNav, dashboard] = await Promise.all([
     read('../app/eventos/[id]/painel/leituras/page.tsx'),
     read('../components/operational-readings.tsx'),
     read('../components/operational-readings.module.css'),
     read('../components/event-workspace.tsx'),
+    read('../lib/organizer-nav.ts'),
     read('../components/event-admin-dashboard.tsx'),
   ]);
   for (const label of [
@@ -28,7 +29,8 @@ test('a tela mostra as quinze contas e não decide o trabalho', async () => {
   assert.match(css, /\.page[\s\S]*font-family: var\(--font-family-sans\)/u);
   assert.doesNotMatch(css, /tabular-nums/u);
   assert.doesNotMatch(readings, /organizationId|registrationData|emailHash|protocol:/u);
-  assert.match(workspace, /painel\/leituras/u);
-  assert.match(workspace, /Somas do evento, sem pessoas/u);
+  assert.match(workspace, /OrganizerSideNav/u);
+  assert.match(organizerNav, /painel\/leituras/u);
+  assert.match(organizerNav, /Somas do evento, sem pessoas/u);
   assert.match(dashboard, /Abrir contas/u);
 });

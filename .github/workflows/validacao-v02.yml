@@ -28,7 +28,7 @@ jobs:
 
     steps:
       - name: Baixar o código
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Preparar o Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -84,7 +84,7 @@ jobs:
 
     steps:
       - name: Baixar o código com histórico do PR
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -154,7 +154,7 @@ jobs:
 
     steps:
       - name: Baixar o código
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Preparar emulação ARM64
         uses: docker/setup-qemu-action@v4
@@ -210,7 +210,7 @@ jobs:
 
     steps:
       - name: Baixar o código
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Preparar emulação ARM64
         uses: docker/setup-qemu-action@v4
@@ -321,7 +321,7 @@ jobs:
 
     steps:
       - name: Baixar o código
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Preparar o Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -389,7 +389,7 @@ jobs:
 
       - name: Preservar evidência visual da branch
         if: ${{ needs.detectar_mudancas_arm64.outputs.web == 'true' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: eventos-visual-${{ github.sha }}
           path: visual-evidence
@@ -413,7 +413,7 @@ jobs:
 
       - name: Preservar evidência de hidratação do catálogo
         if: ${{ always() && needs.detectar_mudancas_arm64.outputs.web == 'true' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: catalogo-hidratacao-${{ github.sha }}
           path: visual-evidence/public-catalog-hydration-runtime.json
@@ -431,7 +431,7 @@ jobs:
 
       - name: Preservar evidência de acessibilidade runtime
         if: ${{ always() && needs.detectar_mudancas_arm64.outputs.web == 'true' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: acessibilidade-runtime-${{ github.sha }}
           path: visual-evidence/public-accessibility-runtime.json
@@ -449,7 +449,7 @@ jobs:
 
       - name: Preservar evidência de espaçamento de texto
         if: ${{ always() && needs.detectar_mudancas_arm64.outputs.web == 'true' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: acessibilidade-text-spacing-${{ github.sha }}
           path: visual-evidence/public-text-spacing-runtime.json
@@ -467,7 +467,7 @@ jobs:
 
       - name: Preservar evidência da árvore acessível
         if: ${{ always() && needs.detectar_mudancas_arm64.outputs.web == 'true' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: acessibilidade-ax-${{ github.sha }}
           path: visual-evidence/public-accessibility-tree.json
@@ -526,7 +526,7 @@ jobs:
 
     steps:
       - name: Baixar a configuração versionada
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Preparar a chave SSH restrita
         shell: bash

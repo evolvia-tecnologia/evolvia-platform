@@ -43,6 +43,10 @@ async function workspaceSource() {
   return readFile(new URL('../components/event-workspace.tsx', import.meta.url), 'utf8');
 }
 
+async function organizerNavSource() {
+  return readFile(new URL('../lib/organizer-nav.ts', import.meta.url), 'utf8');
+}
+
 async function dashboardCss() {
   return readFile(new URL('../components/event-admin-dashboard.module.css', import.meta.url), 'utf8');
 }
@@ -52,7 +56,9 @@ function catalogTypes() {
 }
 
 function scientificNavBlock(source) {
-  return source.match(/\{\(hasWorks \|\| hasProgram\) && <>[\s\S]*?<\/>\}/u)?.[0] ?? '';
+  return source.match(/if \(hasScientific\) \{[\s\S]*?groups\.push\(\{ id: 'planejamento'[\s\S]*?\}\);/u)?.[0]
+    ?? source.match(/id: 'planejamento'[\s\S]*?label: 'Planejamento'[\s\S]*?\},/u)?.[0]
+    ?? '';
 }
 
 test('catálogo canônico possui os 20 tipos de evento da tabela', () => {
@@ -89,16 +95,18 @@ test('CTA da ficha aparece no painel para qualquer um dos 20 tipos', async () =>
     dashboard,
     /\{configurationAvailable && <Link className=\{styles\.secondaryButton\} href=\{registrationFormHref\(eventId\)\}>Configurar ficha de inscrição<\/Link>\}/u,
   );
-  const workspace = await workspaceSource();
-  assert.match(workspace, /painel\/inscricoes\/ficha[\s\S]{0,240}<strong>Ficha de inscrição<\/strong>/u);
+  const [workspace, organizerNav] = await Promise.all([workspaceSource(), organizerNavSource()]);
+  assert.match(workspace, /OrganizerSideNav/u);
+  assert.match(organizerNav, /\/painel\/inscricoes\/ficha/u);
+  assert.match(organizerNav, /label: 'Ficha de inscrição'/u);
 
   assert.match(dashboard, /const configurationAvailable = item\.phase === 2/u);
   assert.doesNotMatch(dashboard, /configurationAvailable && isScientific|isScientific && configurationAvailable/u);
 
-  const scientificBlock = scientificNavBlock(await workspaceSource());
-  assert.match(scientificBlock, /aria-label="Trabalhos científicos"/u);
-  assert.match(scientificBlock, /aria-label="Programação científica"/u);
-  assert.doesNotMatch(scientificBlock, /inscricoes\/ficha|Configurar ficha|RegistrationFormDashboardAccess/u);
+  assert.match(organizerNav, /Trabalhos científicos/u);
+  assert.match(organizerNav, /Programação científica/u);
+  const scientificBlock = scientificNavBlock(organizerNav);
+  assert.doesNotMatch(scientificBlock || organizerNav, /Configurar ficha|RegistrationFormDashboardAccess/u);
 
   for (const row of EVENT_TYPE_AVAILABILITY_TABLE) {
     assert.doesNotMatch(

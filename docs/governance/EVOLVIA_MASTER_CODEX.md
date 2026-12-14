@@ -1,3 +1,33 @@
+## EVO-UX-REVITALIZATION-03 — consolidação da navegação operacional
+
+Complementa a #790 (98109cfb) sem desfazê-la.
+
+### Correções P0
+- `.navTreePanel[hidden] { display: none !important; }` — submenu recolhido não permanece visível/focável.
+- Relatórios: URL (`/painel/relatorios/[slug]`) é fonte de verdade de título, breadcrumb, foco, CSV e EVA.
+- Credenciamento: rotas `/painel/check-in/[modo]` com `router.replace`; sessão do posto preservada entre modos.
+
+### Arquitetura
+- Menu canônico em `organizer-nav.ts` (Gestão operacional, Divulgação, Inscrições, Científico ≠ Programação, Financeiro, Operação/Credenciamento, Relatórios, Integrações).
+- Relatórios em `report-routes.ts`: aggregate | benefits | bridge | exports; gestão só como CTA.
+- Inventário de slugs: visao-geral, inscricoes, perfil, cientifico, financeiro, cupons, cortesias, avaliacoes-cientificas, avaliacoes-satisfacao, credenciamento, credenciais, controle-acesso, visitas, comunicacao, certificados, expositores, exportacoes.
+- Preferências `evolvia.organizer-nav.expanded.v2:{user}:{eventId}`.
+- EVA: `evaGuideForReportSlug` / `evaGuideForDeskMode` / `evaGuideForWorkspaceSection(section, reportSlug, deskMode)`.
+
+### Lacunas explícitas (sem página fictícia)
+Bridge com CTA de gestão quando não há agregado dedicado: avaliações de satisfação, comunicação, certificados, expositores; controle de acesso (show) combina presença agregada + CTA.
+
+## EVO-UX-REVITALIZATION-02 — arquitetura hierárquica de navegação
+
+Direção Founder (pós-#789): menu principal → submenu funcional → página dedicada, com identidade Evolvia (tokens navy/blue oficiais; sem paleta verde conceitual).
+
+Entrega Cursor consolidada na branch `cursor/evo-ux-revitalization-02-d05d`:
+
+- Árvore em `apps/web/lib/organizer-nav.ts` + sidebar expansível `organizer-side-nav.tsx` (preferências em `localStorage`, WCAG 2.2 AA, breadcrumbs).
+- Relatórios: rotas dedicadas `/painel/relatorios/[slug]` (`report-routes.ts`), reuso de `PostEventReports` / opções / links existentes; `/painel/relatorios` e `/painel/pos-evento` redirecionam para a visão consolidada.
+- Submenus nos demais módulos só com rotas/hash já existentes (credenciamento, científico, financeiro, expositor, etc.). Menu ≠ autorização; gates por capacidade preservados.
+- Coordenação e evidências na #571. Não editar paths das PRs remanescentes #788/#757/#740/#691/#625/#186.
+
 ## MEGA-FINAL-09 — reconciliação de G6.8 em 9 de dezembro
 
 Implementação **96,9%**; conclusão comprovada **73,0%**; **89/93** unidades integradas; **0/11 Gates encerrados**.

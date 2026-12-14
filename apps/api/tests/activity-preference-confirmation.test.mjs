@@ -23,6 +23,10 @@ function harness({ reservationStatus = 'CONFIRMED', reservation = true, max = nu
     return { id: 'res_1', status: reservationStatus, emailHash: null, registrationData: {} };
   };
   const prisma = {
+    // #691: a moderação é lida nesta transação desde a decisão de 13/12/2026.
+    // Linha ausente é ATIVO, que é o estado que este caso sempre assumiu.
+    platformEventModeration: { findUnique: async () => null },
+    async $queryRaw() { return [{ id: 'event-locked' }]; },
     eventActivityEnrollment: {
       findFirst: async () => row,
       findUnique: async () => row,

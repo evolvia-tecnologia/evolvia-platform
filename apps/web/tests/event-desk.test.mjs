@@ -12,7 +12,7 @@ const kioskCss = await readFile(new URL('../components/self-service-kiosk.module
 const labelCss = await readFile(new URL('../components/credential-label.module.css', import.meta.url), 'utf8');
 
 test('a portaria segue recursos ativos e não o perfil do evento', () => {
-  assert.match(page, /<EventDesk eventId=\{id\} \/>/u);
+  assert.match(page, /redirect\(`\/eventos\/\$\{encodeURIComponent\(id\)\}\/painel\/check-in\/busca`\)/u);
   assert.match(desk, /access_control/u);
   assert.match(desk, /material_delivery/u);
   assert.match(desk, /credential/u);
@@ -37,7 +37,8 @@ test('a portaria segue recursos ativos e não o perfil do evento', () => {
   assert.match(desk, /Impressão/u);
   assert.match(desk, /Sorteio/u);
   assert.match(desk, /Totem de autoatendimento/u);
-  assert.match(desk, /#totens': 'kiosk'/u);
+  assert.match(desk, /DESK_HASH_MODE|deskHref|navigateDeskMode/u);
+  assert.match(desk, /painel\/check-in\/leitor|deskHref\(eventId, 'reader'\)/u);
   assert.match(desk, /Salvar tipos de consulta/u);
   assert.match(desk, /A logo desta tela é a logo enviada em Divulgação/u);
   assert.match(desk, /painel\/divulgacao/u);

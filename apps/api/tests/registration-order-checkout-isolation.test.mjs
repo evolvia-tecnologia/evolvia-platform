@@ -13,6 +13,9 @@ test('G2.10 rejects individual Asaas checkout for a grouped entry before provide
       id: eventId, organizationId, name: 'Congresso', status: 'PUBLISHED',
       profileCode: 'SCIENTIFIC_EVENT', eventType: 'Congresso',
     }) },
+    // #691: `createCheckout` recusa pagamento novo em evento suspenso ou
+    // removido. Ausência de linha é ATIVO.
+    platformEventModeration: { findUnique: async () => null },
     eventFinancialResponsibility: { findUnique: async () => ({
       organizationId, sellerLegalProfileRevision: 1,
     }) },
