@@ -80,9 +80,7 @@ const NOME_DA_NAVEGACAO = /navega(ç|c)(ã|a)o principal/iu;
 async function verificarBypass(page: Page): Promise<string> {
   const pular = page.getByRole('link', { name: NOME_DO_SKIP });
   await expect(pular,
-    'skip-link ausente nesta pagina. O padrao existe no produto '
-    + '(app/login/page.tsx, components/public-help-article.tsx), portanto a '
-    + 'ausencia aqui e desvio, nao capacidade ainda nao construida. '
+    'A pagina precisa ter exatamente um link para pular ao conteudo. '
     + 'WCAG 2.2 criterio 2.4.1, nivel A.').toHaveCount(1);
 
   await page.keyboard.press('Tab');

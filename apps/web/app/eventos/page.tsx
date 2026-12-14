@@ -299,8 +299,9 @@ export default async function EventsPage({ searchParams }: { searchParams: Searc
 
   return <>
     <a className="skip-link" href="#main-content">Pular para o conteúdo principal</a>
-    <main id="main-content" className={styles.page} tabIndex={-1}>
+    <div className={styles.page}>
     <PublicSiteHeader current="eventos" />
+    <main id="main-content" tabIndex={-1}>
 
     <section className={styles.hero} aria-labelledby="events-title">
       <p className={styles.eyebrow}>DESCUBRA EXPERIÊNCIAS REAIS</p>
@@ -371,6 +372,7 @@ export default async function EventsPage({ searchParams }: { searchParams: Searc
       <CatalogResults q={q} format={format} profile={profile} area={area} region={region} requestedFrom={requestedFrom} period={period} page={page} today={today} hasActiveFilters={hasActiveFilters} />
     </Suspense>
     </main>
+    </div>
   </>;
 }
 
