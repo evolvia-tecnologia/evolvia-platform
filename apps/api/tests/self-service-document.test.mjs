@@ -90,6 +90,12 @@ function fakePrisma() {
       },
     },
     eventRegistrationCheckIn: checkInTable,
+    // #691: `selfServicePrint` grava presença, e `recordCheckIn` relê a
+    // moderação com o próprio tx — e aqui o tx é este mesmo objeto, porque
+    // `$transaction` devolve `db`. Linha ausente é ATIVO, o estado que este
+    // caso sempre assumiu.
+    platformEventModeration: { findUnique: async () => null },
+    async $queryRaw() { return [{ id: 'event-locked' }]; },
     auditLog: { create: async ({ data }) => { audits.push(data); } },
   };
   db.$transaction = async (callback) => callback(db);

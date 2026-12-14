@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/
 import { EventStatus, RegistrationReservationStatus } from '@prisma/client';
 import { issueCheckInCode, verifyCheckInCode } from './check-in-policy';
 import { recordCheckIn } from './check-in-record';
+import { podeOperar } from './platform-moderation-enforcement';
 import { PrismaService } from './prisma.service';
 import {
   ShowEntrancePolicyError,
@@ -186,6 +187,20 @@ export class TurnstileService {
       && key.event.slug === normalizedSlug
       && key.event.status === EventStatus.PUBLISHED;
     if (!key || !usable) throw new UnauthorizedException(INVALID_KEY);
+    // Moderação administrativa (#691). Antes de 12/12/2026 a catraca parava
+    // sozinha, porque a suspensão tirava o evento de PUBLISHED e a linha acima
+    // recusava. Com a moderação em estado próprio isso deixou de acontecer, e
+    // sem esta conferência um evento suspeito seguiria validando entrada.
+    //
+    // Recusa com a MESMA frase de credencial inválida: o leitor na porta não
+    // conta que há apuração em curso. A escrita ainda é barrada dentro da
+    // transação, em `recordCheckIn` — isto aqui é a resposta certa, não a
+    // proteção.
+    const moderacao = await this.prisma.platformEventModeration.findUnique({
+      where: { eventId: key.eventId },
+      select: { state: true },
+    });
+    if (!podeOperar(moderacao, 'acesso_operacional').permitido) throw new UnauthorizedException(INVALID_KEY);
     return key;
   }
 }

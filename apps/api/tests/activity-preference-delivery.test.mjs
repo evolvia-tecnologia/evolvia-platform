@@ -24,6 +24,10 @@ test('a lista mostra o nome e a confirmação reserva a vaga sem devolver o e-ma
   };
   const prisma = {
     event: { findUnique: async () => event },
+    // #691: a moderação é lida nesta transação desde a decisão de 13/12/2026.
+    // Linha ausente é ATIVO, que é o estado que este caso sempre assumiu.
+    platformEventModeration: { findUnique: async () => null },
+    async $queryRaw() { return [{ id: 'event-locked' }]; },
     eventActivityEnrollment: {
       findMany: async () => (status === 'REQUESTED' ? [row] : []),
       findFirst: async () => (status === 'REQUESTED' ? row : null),

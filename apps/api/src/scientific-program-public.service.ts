@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { EventProfileCode, EventStatus, ScientificProgramActivityStatus } from '@prisma/client';
 import { PrismaService } from './prisma.service';
+import { podeOperar } from './platform-moderation-enforcement';
 import { presentPublicProgramActivity, PublicProgram } from './scientific-program-public-policy';
 
 @Injectable()
@@ -17,6 +18,16 @@ export class ScientificProgramPublicService {
     });
     if (!event?.organizationId || event.status !== EventStatus.PUBLISHED) return null;
     if (event.profileCode !== EventProfileCode.SCIENTIFIC_EVENT) return null;
+
+    // Moderação administrativa (#691): a programação pública é divulgação, e
+    // seguia exposta porque esta rota lia `Event.status`, que a moderação
+    // deixou de escrever. Devolve `null` — o mesmo que evento inexistente —
+    // em vez de uma página explicando que há apuração.
+    const moderacao = await this.prisma.platformEventModeration.findUnique({
+      where: { eventId: event.id },
+      select: { state: true },
+    });
+    if (!podeOperar(moderacao, 'divulgacao_publica').permitido) return null;
 
     const activities = await this.prisma.scientificProgramActivity.findMany({
       where: {

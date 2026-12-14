@@ -11,9 +11,17 @@ test('sorteios concorrentes usam todo o grupo e todo o histórico dentro do lock
       let release;
       try {
         return await callback({
-          async $queryRaw(query) {
+          // #691: o sorteio revalida a moderação depois do SELECT ... FOR UPDATE.
+          platformEventModeration: { findUnique: async () => null },
+          async $queryRaw(queryOrStrings, ...values) {
+            // Prisma.sql do sorteio, ou tagged template da revalidação (#691 TOCTOU).
+            const query = queryOrStrings?.sql != null
+              ? queryOrStrings
+              : { sql: queryOrStrings.join('?'), values };
             queries.push(query);
             if (query.sql.includes('FROM "Event"')) {
+              // A trava extra de revalidarModeracao (só eventId) não serializa o grupo.
+              if (!query.sql.includes('organizationId')) return [{ id: 'event' }];
               const preceding = tail;
               tail = new Promise((resolve) => { release = resolve; });
               await preceding;
@@ -42,7 +50,10 @@ test('sorteios concorrentes usam todo o grupo e todo o histórico dentro do lock
   service.eventFor = async () => ({ id: 'event', organizationId: 'org', status: 'PUBLISHED', capabilities: [{ code: 'credential' }] });
   const results = await Promise.all([1, 2].map(() => service.draw('operator', 'event', { scope: 'ALL', allowRepeat: false })));
   assert.deepEqual(results.map((result) => result.winner.reservationId), ['last-6001', 'next-6000']);
-  const locks = queries.filter((q) => q.sql.includes('FROM "Event"'));
+  // Trava do sorteio (com organizationId); a de revalidarModeracao é aparte.
+  const locks = queries.filter((q) => q.sql.includes('FROM "Event"') && q.sql.includes('organizationId'));
   assert.equal(locks.length, 2);
   assert.deepEqual(locks[0].values, ['event', 'org']);
+  assert.ok(queries.some((q) => /FROM "Event".*FOR UPDATE/u.test(q.sql) && !q.sql.includes('organizationId')),
+    'revalidarBalcao com travarEvento tem de travar Event antes de ler a moderação');
 });

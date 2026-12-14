@@ -12,6 +12,7 @@ import { AuthorizationService } from './authorization.service';
 import { EVENT_EDITOR_ROLES } from './membership-policy';
 import { normalizeIdentityDocument, participantHash } from './participant-area-policy';
 import { PrismaService } from './prisma.service';
+import { podeOperar } from './platform-moderation-enforcement';
 import { PublicRegistrationInput } from './registration-reservations-policy';
 import { RegistrationReservationsService, activeWaitlistOfferWhere } from './registration-reservations.service';
 import {
@@ -219,6 +220,20 @@ export class RegistrationWaitlistService {
     try {
       await this.serializable(async (tx) => {
         const event = await this.publishedEvent(tx, slug);
+        // Moderação administrativa (#691): entrar na fila é intenção de
+        // inscrição NOVA, e por isso é barrada junto com ela. Sair da fila,
+        // consultar a posição e aceitar vaga oferecida seguem seus caminhos —
+        // `accept` cai em `reservations.reserve`, que tem a própria guarda.
+        //
+        // Dentro da transação serializável, e não antes dela: fora, caberia
+        // uma suspensão entre perguntar e inserir.
+        const moderacao = await tx.platformEventModeration.findUnique({
+          where: { eventId: event.id },
+          select: { state: true },
+        });
+        if (!podeOperar(moderacao, 'nova_inscricao').permitido) {
+          throw new NotFoundException('Inscrições indisponíveis para este evento.');
+        }
         const now = new Date();
         const lot = await tx.eventRegistrationLot.findFirst({
           where: { id: lotId, eventId: event.id, organizationId: event.organizationId, active: true, startsAt: { lte: now } },
@@ -422,6 +437,16 @@ export class RegistrationWaitlistService {
     try {
       return await this.serializable(async (tx) => {
         const now = new Date();
+        // Moderação administrativa (#691): promover da fila cria oferta de
+        // vaga, isto é, inscrição nova por outra porta. O organizador não
+        // escapa da moderação por ser o organizador.
+        const bloqueio = await tx.platformEventModeration.findUnique({
+          where: { eventId: event.id },
+          select: { state: true },
+        });
+        if (!podeOperar(bloqueio, 'nova_inscricao').permitido) {
+          throw new NotFoundException('Evento não encontrado.');
+        }
         const lot = await tx.eventRegistrationLot.findFirst({
           where: { id: lotId, eventId: event.id, organizationId: event.organizationId },
           include: { category: { select: { id: true, capacity: true, active: true } } },
