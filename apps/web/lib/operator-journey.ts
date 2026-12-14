@@ -140,6 +140,7 @@ export function areaDaAcao(acao: string): AreaDoBalcao {
  * seria prometer tela que não existe, e a ordem é explícita em não fazer isso.
  */
 export function rotaDoPosto(eventId: string): string {
+  // Hub canônico redireciona para /busca; o prefixo /check-in libera leitor/totens/kit no shell.
   return `/eventos/${encodeURIComponent(eventId)}/painel/check-in`;
 }
 

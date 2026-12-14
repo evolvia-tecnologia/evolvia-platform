@@ -41,6 +41,10 @@ assert.equal(
   'O Web deve publicar somente a porta de loopback do host.',
 );
 
+const dockerfile = await readFile(new URL('../apps/web/Dockerfile', import.meta.url), 'utf8');
+assert.match(dockerfile, /^ENV HOSTNAME=0\.0\.0\.0$/mu);
+assert.match(dockerfile, /^ENV PORT=3000$/mu);
+
 assert.match(workflow, /127\.0\.0\.1:4000\/health\/ready/u);
 assert.match(workflow, /\$HOMOLOGATION_URL\/api\/health\/ready/u);
 assert.match(workflow, /Readiness público comprovado: API e PostgreSQL prontos/u);

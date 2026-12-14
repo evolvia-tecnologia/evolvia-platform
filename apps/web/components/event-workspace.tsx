@@ -204,7 +204,7 @@ function RestrictedOperatorFrame({
   // guarda solta de minhas-permissoes saiu porque esse atalho ja esta em
   // `links`, e duas fontes para a mesma regra divergem com o tempo.
   const permitted = secaoPermitidaAoOperador(pathname, links);
-  const fallback = links.find((link) => link.href.endsWith('/painel/check-in'))?.href
+  const fallback = links.find((link) => link.href.includes('/painel/check-in'))?.href
     ?? `/eventos/${encodeURIComponent(eventId)}/painel/minhas-permissoes`;
 
   return <div className={styles.page} data-shell="operator-restricted">

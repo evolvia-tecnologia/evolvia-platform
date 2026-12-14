@@ -139,7 +139,7 @@ export const REPORT_ROUTE_DEFS: readonly ReportRouteDef[] = [
     focus: 'attendance',
     sectionIds: ['attendance', 'attendance-day', 'attendance-hour'],
     requires: 'attendance',
-    managementPath: '/painel/check-in',
+    managementPath: '/painel/check-in/busca',
     evaGuide: 'reportsAttendance',
   },
   {

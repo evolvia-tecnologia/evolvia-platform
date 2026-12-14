@@ -193,7 +193,7 @@ export function buildEventFlow(input: {
     {
       id: 'operation',
       label: 'Operação',
-      href: `/eventos/${input.eventId}/painel/check-in`,
+      href: `/eventos/${input.eventId}/painel/check-in/busca`,
       preparation: 'pending',
     },
   ];

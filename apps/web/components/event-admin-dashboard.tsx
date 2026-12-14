@@ -316,7 +316,7 @@ export default function EventAdminDashboard({ eventId, section }: { eventId: str
                 <h3>Credenciamento</h3>
                 <p>Busque a inscrição, imprima a etiqueta, corrija o cadastro e registre a entrada.</p>
                 <div className={styles.actionLinks}>
-                  <Link className={styles.primaryButton} href={`/eventos/${eventId}/painel/check-in`}>Abrir posto</Link>
+                  <Link className={styles.primaryButton} href={`/eventos/${eventId}/painel/check-in/busca`}>Abrir posto</Link>
                   <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel/inscricoes`}>Ver inscrições</Link>
                   {isShow && <Link className={styles.secondaryButton} href={`/eventos/${eventId}/painel/show`}>Acessos e catracas</Link>}
                 </div>

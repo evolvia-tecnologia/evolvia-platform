@@ -46,7 +46,7 @@ export function deskModeFromSlug(slug?: string | null): DeskMode | undefined {
 
 export function deskHref(eventId: string, mode: DeskMode): string {
   const slug = DESK_MODE_TO_SLUG[mode];
-  if (!slug) return `/eventos/${encodeURIComponent(eventId)}/painel/check-in`;
+  if (!slug) return `/eventos/${encodeURIComponent(eventId)}/painel/check-in/busca`;
   return `/eventos/${encodeURIComponent(eventId)}/painel/check-in/${slug}`;
 }
 

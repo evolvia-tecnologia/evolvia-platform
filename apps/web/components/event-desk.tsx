@@ -118,7 +118,7 @@ function CredentialLinks({
   onRevokeTotemLink: () => Promise<void>;
   onTotemError: (message: string) => void;
 }) {
-  const deskPath = `/eventos/${encodeURIComponent(eventId)}/painel/check-in`;
+  const deskPath = `/eventos/${encodeURIComponent(eventId)}/painel/check-in/busca`;
   const totemPath = slug ? `/evento/${encodeURIComponent(slug)}/autoatendimento` : '';
   const stationPath = slug ? `/evento/${encodeURIComponent(slug)}/estacao` : '';
   const links: Array<{ title: string; text: string; path: string; mode: DeskMode; copy: string }> = [
@@ -486,7 +486,7 @@ function EventDeskSession({ eventId, initialMode }: { eventId: string; initialMo
       if (!next) return;
       navigateDeskMode(next);
     };
-    if (!pathname.includes('/painel/check-in/')) applyHash();
+    applyHash();
     window.addEventListener('hashchange', applyHash);
     return () => window.removeEventListener('hashchange', applyHash);
   }, [eventId, pathname]); // eslint-disable-line react-hooks/exhaustive-deps -- hash compat only
@@ -826,9 +826,12 @@ function EventDeskSession({ eventId, initialMode }: { eventId: string; initialMo
           ...(capabilities.has('registration') ? [['register', publicDeskNewLabel(context.event.profileCode, context.event.eventType)]] : []),
           ...(organizer && capabilities.has('credential') ? [['labels', 'Configurar etiquetas']] : []),
           ...(capabilities.has('material_delivery') ? [['kit', 'Kit e camisas'], ['kit-report', 'Relatório de kits']] as Array<[DeskMode, string]> : []),
-        ] as Array<[DeskMode, string]>).map(([next, label]) => <button key={next} type="button" aria-current={mode === next ? 'page' : undefined} onClick={() => {
+        ] as Array<[DeskMode, string]>).map(([next, label]) => {
+          const active = mode === next || (next === 'labels' && mode === 'settings');
+          return <button key={next} type="button" aria-current={active ? 'page' : undefined} onClick={() => {
           navigateDeskMode(next);
-        }}>{label}</button>)}
+        }}>{label}</button>;
+        })}
       </nav>
       <details className={styles.linkDisclosure}>
         <summary>Compartilhar acessos com a equipe e abrir totens</summary>

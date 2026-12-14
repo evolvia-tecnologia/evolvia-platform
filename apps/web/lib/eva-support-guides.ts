@@ -379,7 +379,7 @@ export function evaGuideForDeskMode(mode?: string | null): EvaSupportGuideId {
     case 'relatorio-kits':
     case 'settings':
     case 'configuracao':
-      return 'desk';
+      return 'deskLabels';
     default:
       return 'desk';
   }

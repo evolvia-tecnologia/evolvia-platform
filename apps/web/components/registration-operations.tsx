@@ -203,7 +203,7 @@ export default function RegistrationOperations({ eventId }: { eventId: string })
     <header className={styles.header}>
       <div><p className={styles.eyebrow}>OPERAÇÃO DO EVENTO</p><h1>{ticketEvent ? 'Ingressos e presenças' : 'Inscrições e presenças'}</h1>
         <p>Consulte {ticketEvent ? 'ingressos' : 'inscrições'}, pagamentos e entradas registradas no evento.</p></div>
-      <Link className={styles.action} href={`/eventos/${eventId}/painel/check-in`}>Abrir posto</Link>
+      <Link className={styles.action} href={`/eventos/${eventId}/painel/check-in/busca`}>Abrir posto</Link>
     </header>
 
     {payload?.event.id === eventId && <section aria-label="Resumo do evento" className={styles.summary}>
