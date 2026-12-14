@@ -21,6 +21,7 @@ function setup(config, data, reservationProtocol = 'EVO-TEST-001') {
       assert.equal(where.eventId, 'event_1');
       return null; // evento ativo sem linha de moderação
     } },
+    async $queryRaw() { return [{ id: 'event-locked' }]; },
     eventRegistrationReservation: { findFirst: async ({ where }) => {
       assert.equal(where.id, reservationId);
       assert.equal(where.eventId, 'event_1');
@@ -199,6 +200,7 @@ test('B2 parity: posto e totem produzem a mesma etiqueta legada e por categoria 
         // `recordCheckIn`, e a releitura da moderação usa ESTE tx — não o
         // cliente de fora, que já declara o delegate. Ausência de linha é ATIVO.
         platformEventModeration: { findUnique: async () => null },
+        async $queryRaw() { return [{ id: 'event-locked' }]; },
         eventRegistrationCheckIn: { findUnique: async () => ({
           eventId: 'event_1', organizationId: 'tenant_1',
           checkedInAt: new Date('2026-11-02T10:00:00.000Z'), reversedAt: null,

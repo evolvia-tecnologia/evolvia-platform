@@ -49,3 +49,36 @@ test('leituras do balcão permanecem disponíveis para investigação e auditori
   assert.ok(evento.indexOf('authorization.requireRole') < evento.indexOf('platformEventModeration.findUnique'),
     'a consulta de moderação deve acontecer após autorização do tenant');
 });
+
+// Escritas do balcão que entram em $transaction: o guard inicial NÃO basta
+// (TOCTOU). Elas precisam revalidar DENTRO da tx; a trava FOR UPDATE vive em
+// revalidarModeracao, compartilhada com aplicarPlano.
+const escritasComTx = [
+  'checkInReservation', 'reverseCheckIn',
+  'deliverMaterial', 'reverseMaterial',
+  'markDayPresence', 'reverseDayPresence',
+  'recordActivityAccess', 'correctRegistration', 'draw',
+];
+
+test('escritas do balcão revalidam moderação DENTRO da transação', () => {
+  for (const nome of escritasComTx) {
+    const corpo = metodo(nome);
+    assert.match(corpo, /\$transaction/, `${nome} perdeu a transação`);
+    assert.match(corpo, /await this\.revalidarBalcao\(tx, event\.id\)/,
+      `${nome} não revalida moderação dentro da tx — TOCTOU reabre`);
+  }
+});
+
+test('check-in-record trava+revalida como primeira instrução das escritas de presença', () => {
+  const record = readFileSync(new URL('../src/check-in-record.ts', import.meta.url), 'utf8');
+  assert.match(record, /await revalidarModeracao\(tx, scope\.eventId, 'acesso_operacional'\)/);
+  const enforcement = readFileSync(new URL('../src/platform-moderation-enforcement.ts', import.meta.url), 'utf8');
+  assert.match(enforcement, /travarEventoParaModeracao/);
+  assert.match(enforcement, /FOR UPDATE/);
+  // A trava tem de preceder a leitura na revalidação.
+  const revalidar = enforcement.slice(enforcement.indexOf('export async function revalidarModeracao('));
+  assert.ok(
+    revalidar.indexOf('travarEventoParaModeracao') < revalidar.indexOf('platformEventModeration.findUnique'),
+    'ler moderação antes da trava reabre o TOCTOU com o escritor',
+  );
+});

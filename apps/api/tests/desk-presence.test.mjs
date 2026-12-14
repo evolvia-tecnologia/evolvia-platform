@@ -20,6 +20,7 @@ function memory() {
     // reler a moderação como primeira instrução, com o próprio `tx`. Linha
     // ausente é ATIVO, que é o estado que este arquivo sempre assumiu.
     platformEventModeration: { findUnique: async () => null },
+    async $queryRaw() { return [{ id: 'event-locked' }]; },
     eventRegistrationCheckIn: {
       async findUnique({ where }) { return checkIns.get(where.reservationId) ?? null; },
       async create({ data }) {

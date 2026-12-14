@@ -42,6 +42,7 @@ function fixture(conflictOnce = false) {
       assert.equal(where.eventId, eventId);
       return null; // evento ativo sem linha de moderação
     } },
+    async $queryRaw() { return [{ id: 'event-locked' }]; },
     eventRegistrationCategory: { findFirst: async ({ where }) => {
       assert.equal(where.eventId, eventId);
       assert.equal(where.organizationId, organizationId);

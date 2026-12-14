@@ -79,12 +79,24 @@ export function estadosQuePermitem(operacao: Operacao | string): EstadoDeModerac
 }
 
 /**
+ * Tagged template mínimo do `$queryRaw` do Prisma. Aceita o cliente real e o
+ * fake das suítes puras sem importar `@prisma/client` neste módulo.
+ */
+export type QueryRawFn = (
+  strings: TemplateStringsArray,
+  ...values: unknown[]
+) => Promise<unknown>;
+
+/**
  * O mínimo que a revalidação precisa do cliente transacional.
  *
  * `tx`, e nunca um cliente global: ler fora da transação reabriria exatamente a
- * janela que esta função existe para estreitar.
+ * janela que esta função existe para fechar. `$queryRaw` é obrigatório porque
+ * a trava por evento (mesmo SQL do escritor em `aplicarPlano`) precisa existir
+ * inclusive quando ainda não há linha em `PlatformEventModeration`.
  */
 export interface LeitorTransacionalDeModeracao {
+  $queryRaw: QueryRawFn;
   platformEventModeration: {
     findUnique(args: unknown): Promise<{ state?: unknown } | null>;
   };
@@ -104,20 +116,43 @@ export class ModeracaoBloqueouError extends Error {
 }
 
 /**
- * Revalida a moderação DENTRO da transação operacional.
+ * Trava a linha de `Event` antes de ler ou escrever moderação.
+ *
+ * Por que `Event` e não `PlatformEventModeration`: a ausência de linha de
+ * moderação significa `ATIVO`, e não há tupla para `FOR UPDATE`. `Event`
+ * sempre existe no caminho autorizado, e é o mesmo alvo que o sorteio do
+ * balcão já trava. O escritor (`aplicarPlano`) e o consumidor
+ * (`revalidarModeracao`) usam ESTE SQL — trava comum, inclusive na primeira
+ * moderação.
+ *
+ * Não escreve `Event.status`. A trava é só serialização.
+ */
+export async function travarEventoParaModeracao(
+  tx: { $queryRaw: QueryRawFn },
+  eventId: string,
+): Promise<void> {
+  await tx.$queryRaw`
+    SELECT "id" FROM "Event" WHERE "id" = ${eventId} FOR UPDATE
+  `;
+}
+
+/**
+ * Revalida a moderação DENTRO da transação operacional, com a janela FECHADA.
  *
  * O problema que ela resolve, apontado na revisão da #691: os comandos leem a
  * moderação no início do pedido, decidem, e escrevem depois. Entre a leitura e
  * a escrita cabe uma suspensão confirmada — e o comando já aprovado grava de
- * todo modo. A janela não foi aberta pela moderação: o `status` do evento
- * sempre foi lido do mesmo jeito. Mas ela é real.
+ * todo modo.
  *
- * O que esta função faz, e o que NÃO faz, dito sem eufemismo: ela **estreita**
- * a janela da duração do pedido para a duração da transação, relendo o estado
- * com o próprio `tx`. Ela **não fecha** a janela. Fechar exige lock por evento
- * compartilhado com o escritor da moderação, adquirido antes da leitura —
- * decisão de arquitetura do caminho mais quente do produto, o check-in na
- * porta do evento, onde serializar por `eventId` troca concorrência por fila.
+ * Ordem deliberada: (1) `FOR UPDATE` na linha de `Event`, o mesmo lock que o
+ * escritor da moderação adquire em `aplicarPlano`; (2) releitura do estado com
+ * o próprio `tx`. Com a trava comum, uma suspensão concorrente ou espera ou é
+ * vista — a janela fecha de verdade, inclusive quando ainda não há linha de
+ * moderação.
+ *
+ * Preço explícito: serializa o check-in por `eventId` com a escrita de
+ * moderação (e entre si enquanto a transação segura a trava). É o remédio que
+ * a revisão pediu; deny-by-default prevalece sobre a concorrência do balcão.
  *
  * Falha FECHADA por construção: quem decide é `podeOperar`, que nega estado
  * desconhecido e operação desconhecida.
@@ -127,6 +162,7 @@ export async function revalidarModeracao(
   eventId: string,
   operacao: Operacao | string,
 ): Promise<void> {
+  await travarEventoParaModeracao(tx, eventId);
   const linha = await tx.platformEventModeration.findUnique({
     where: { eventId },
     select: { state: true },

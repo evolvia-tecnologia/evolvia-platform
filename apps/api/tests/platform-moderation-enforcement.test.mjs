@@ -4,7 +4,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESTADOS, OPERACOES, barradasPor } from '../src/platform-moderation-policy.ts';
-import { PONTOS_DE_CONSUMO, estadoDe, podeOperar, revalidarModeracao } from '../src/platform-moderation-enforcement.ts';
+import {
+  PONTOS_DE_CONSUMO,
+  estadoDe,
+  podeOperar,
+  revalidarModeracao,
+  travarEventoParaModeracao,
+} from '../src/platform-moderation-enforcement.ts';
 
 const RAIZ_SRC = join(dirname(fileURLToPath(import.meta.url)), '../src');
 const ESTADOS_CONHECIDOS = ESTADOS;
@@ -216,14 +222,23 @@ test('as seis funções de escrita de presença chamam a guarda antes de qualque
 // --- revalidação dentro da transação operacional ----------------------------
 
 /** Cliente transacional de mentira que registra COMO foi consultado. */
-function leitorFalso(state, { falhar = false } = {}) {
+function leitorFalso(state, { falhar = false, falharTrava = false } = {}) {
   const consultas = [];
   return {
     consultas,
     tx: {
+      async $queryRaw(strings, ...values) {
+        consultas.push({
+          tipo: 'trava',
+          sql: strings.join('?'),
+          values,
+        });
+        if (falharTrava) throw new Error('falha injetada na trava');
+        return [{ id: values[0] }];
+      },
       platformEventModeration: {
         async findUnique(args) {
-          consultas.push(args);
+          consultas.push({ tipo: 'leitura', args });
           if (falhar) throw new Error('falha injetada na leitura');
           return state === undefined ? null : { state };
         },
@@ -232,12 +247,33 @@ function leitorFalso(state, { falhar = false } = {}) {
   };
 }
 
+test('a trava por evento usa FOR UPDATE em Event, inclusive sem linha de moderação', async () => {
+  const { tx, consultas } = leitorFalso(undefined);
+  await travarEventoParaModeracao(tx, 'evt-1');
+  assert.equal(consultas.length, 1);
+  assert.match(consultas[0].sql, /SELECT "id" FROM "Event" WHERE "id" = \? FOR UPDATE/u);
+  assert.deepEqual(consultas[0].values, ['evt-1']);
+});
+
+test('revalidar TRAVA o evento antes de ler a moderação — fecha o TOCTOU', async () => {
+  const { tx, consultas } = leitorFalso('ATIVO');
+  await revalidarModeracao(tx, 'evt-1', 'acesso_operacional');
+  assert.equal(consultas.length, 2, 'faltou trava ou leitura: a janela continua aberta');
+  assert.equal(consultas[0].tipo, 'trava', 'ler sem travar deixa a suspensão concorrente passar');
+  assert.match(consultas[0].sql, /FOR UPDATE/u);
+  assert.deepEqual(consultas[0].values, ['evt-1']);
+  assert.equal(consultas[1].tipo, 'leitura');
+  assert.deepEqual(consultas[1].args, { where: { eventId: 'evt-1' }, select: { state: true } },
+    'ler fora da transação, ou sem o eventId, reabriria a janela que a trava fecha');
+});
+
 test('revalidar relê a moderação pelo PRÓPRIO tx, e não por um cliente global', async () => {
   const { tx, consultas } = leitorFalso('ATIVO');
   await revalidarModeracao(tx, 'evt-1', 'acesso_operacional');
-  assert.equal(consultas.length, 1, 'a revalidação não releu nada: a janela continua inteira');
-  assert.deepEqual(consultas[0], { where: { eventId: 'evt-1' }, select: { state: true } },
-    'ler fora da transação, ou sem o eventId, reabriria a janela que isto estreita');
+  const leituras = consultas.filter((c) => c.tipo === 'leitura');
+  assert.equal(leituras.length, 1, 'a revalidação não releu nada: a janela continua inteira');
+  assert.deepEqual(leituras[0].args, { where: { eventId: 'evt-1' }, select: { state: true } },
+    'ler fora da transação, ou sem o eventId, reabriria a janela que isto fecha');
 });
 
 test('revalidar permite evento sem linha e evento ATIVO', async () => {
@@ -279,6 +315,13 @@ test('revalidar NÃO engole falha de leitura: erro de banco sobe e desfaz a tran
   const { tx } = leitorFalso('ATIVO', { falhar: true });
   await assert.rejects(() => revalidarModeracao(tx, 'evt-1', 'acesso_operacional'), /falha injetada/u,
     'engolir a falha de leitura permitiria gravar sem saber se o evento está barrado');
+});
+
+test('revalidar NÃO engole falha da trava: sem lock a janela reabre', async () => {
+  const { tx, consultas } = leitorFalso('ATIVO', { falharTrava: true });
+  await assert.rejects(() => revalidarModeracao(tx, 'evt-1', 'acesso_operacional'), /falha injetada na trava/u);
+  assert.equal(consultas.filter((c) => c.tipo === 'leitura').length, 0,
+    'ler depois de falha na trava decidiria sem serializar com o escritor');
 });
 
 test('toda operação barrada passa pela revalidação sem exceção de forma', async () => {

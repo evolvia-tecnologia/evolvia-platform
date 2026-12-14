@@ -57,6 +57,7 @@ import type {
   EstadoDeModeracao,
   Veredito,
 } from './platform-moderation-policy.ts';
+import { travarEventoParaModeracao, type QueryRawFn } from './platform-moderation-enforcement.ts';
 
 export const LIMITE_DA_CORRELACAO = 64;
 export const LIMITE_DO_STATUS = 32;
@@ -270,6 +271,11 @@ export function planejarGravacao(entrada: EntradaDaGravacao): Plano {
  * exata que a escrita condicional precisa.
  */
 export interface ClienteTransacional {
+  /**
+   * Trava a linha de `Event` (SELECT … FOR UPDATE) compartilhada com
+   * `revalidarModeracao`. Não é escrita de `Event.status`.
+   */
+  $queryRaw: QueryRawFn;
   platformEventModeration: {
     create(args: unknown): Promise<unknown>;
     updateMany(args: unknown): Promise<{ count: number }>;
@@ -315,17 +321,22 @@ export class ModeracaoDesatualizadaError extends Error {
 /**
  * Aplica o plano. Deve ser chamado DENTRO de `prisma.$transaction`.
  *
- * A ordem importa e é deliberada: estado, depois trilha. A trilha por último
- * porque ela descreve o que a primeira fez; se a primeira falhar, a transação
+ * A ordem importa e é deliberada: trava do evento, estado, depois trilha. A
+ * trava vem primeiro e é a MESMA de `revalidarModeracao` — fecha o TOCTOU do
+ * balcão/check-in com o escritor, inclusive na primeira moderação (quando ainda
+ * não há linha em `PlatformEventModeration`). A trilha por último porque ela
+ * descreve o que a escrita de estado fez; se a escrita falhar, a transação
  * desfaz tudo e a trilha não registra um fato que não aconteceu.
  *
- * `Event` não aparece aqui, e isso é a decisão de 12/12/2026 em uma linha:
- * moderação não escreve `Event.status`, nem para barrar nem para restaurar.
+ * `Event.status` NÃO é escrito aqui, e isso é a decisão de 12/12/2026: a trava
+ * é só `SELECT … FOR UPDATE`, nunca update de status.
  */
 export async function aplicarPlano(tx: ClienteTransacional, plano: Plano): Promise<void> {
   if (!plano.gravar || plano.moderacao === null || plano.trilha === null) {
     throw new ModeracaoNaoGravavelError(plano.motivo ?? 'veredito_nao_permitido');
   }
+
+  await travarEventoParaModeracao(tx, plano.eventId);
 
   if (plano.linhaExistia) {
     // Escrita condicional: o plano só se aplica ao estado de que partiu. Sem
