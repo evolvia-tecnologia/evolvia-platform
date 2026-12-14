@@ -367,6 +367,9 @@ function harness(overrides = {}) {
     ...overrides,
   };
   const tx = {
+    // #691: a moderação é lida nesta transação desde a decisão de 13/12/2026.
+    // Linha ausente é ATIVO, que é o estado que este caso sempre assumiu.
+    platformEventModeration: { findUnique: async () => null },
     scientificProgramActivity: {
       findFirst: async ({ where }) => {
         assert.equal(where.eventId, scopeIds.eventId);
@@ -407,6 +410,9 @@ function harness(overrides = {}) {
       },
       groupBy: async () => state.counts,
     },
+    // #691: a moderação é lida nesta transação desde a decisão de 13/12/2026.
+    // Linha ausente é ATIVO, que é o estado que este caso sempre assumiu.
+    platformEventModeration: { findUnique: async () => null },
     eventActivityWaitlistEntry: {
       findUnique: async () => state.wait,
       findFirst: async ({ where }) => state.queue.find((item) => item.id === where.id && item.status === where.status) ?? null,

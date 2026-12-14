@@ -17,6 +17,9 @@ function montar({ papel = 'OPERATOR', concessoes = [], capacidades = ['credentia
   });
   let leituras = 0;
   const tx = {
+    // #691: a confirmação de impressão revalida a moderação depois do
+    // `FOR UPDATE`. Ausência de linha é ATIVO.
+    platformEventModeration: { findUnique: async () => null },
     async $queryRaw(query) {
       locks.push(query);
       if (/EventRegistrationReservation/u.test(query.sql)) return reservaExiste ? [{ id: 'reserva' }] : [];

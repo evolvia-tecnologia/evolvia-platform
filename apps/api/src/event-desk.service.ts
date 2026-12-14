@@ -7,6 +7,7 @@ import {
 } from './credential-raffle-policy';
 import { AuthorizationService } from './authorization.service';
 import { OperatorCapabilityRepository } from './operator-capability.repository';
+import { ModeracaoBloqueouError, podeOperar, revalidarModeracao } from './platform-moderation-enforcement';
 import {
   activeCheckedInAt,
   activeDeliveredAt,
@@ -138,15 +139,54 @@ export class EventDeskService {
     });
     if (!event?.organizationId) throw new NotFoundException('Evento não encontrado.');
     const membership = await this.authorization.requireRole(userId, event.organizationId, STAFF_ROLES);
-    return { ...event, role: membership.role };
+    // A autorização é anterior à consulta de moderação: não revelar estado de outro tenant.
+    // As leituras administrativas continuam possíveis; apenas comandos com guard são barrados.
+    const moderacao = await this.prisma.platformEventModeration.findUnique({
+      where: { eventId: event.id },
+      select: { state: true },
+    });
+    return { ...event, role: membership.role, moderacao };
   }
 
   private requireCapability(codes: string[], capability: OperationalCapability) {
     if (!deskAllows(codes, capability)) throw new NotFoundException('Evento não encontrado.');
   }
 
-  private requirePublished(status: EventStatus) {
-    if (status !== EventStatus.PUBLISHED) throw new NotFoundException('Evento não encontrado.');
+  /**
+   * O estado do evento e a moderação da plataforma são restrições independentes.
+   * Permitir a leitura de registros e auditoria não autoriza novas operações:
+   * os caminhos mutáveis do balcão chamam este guard antes da primeira escrita.
+   *
+   * Retorno uniforme evita revelar classificação ou motivo de moderação.
+   */
+  private requireBalcaoOperavel(event: { status: EventStatus; moderacao: { state: unknown } | null }) {
+    if (event.status !== EventStatus.PUBLISHED
+      || !podeOperar(event.moderacao, 'acesso_operacional').permitido) {
+      throw new NotFoundException('Evento não encontrado.');
+    }
+  }
+
+  /**
+   * Revalida a moderação DENTRO da transação, com a resposta uniforme do guard.
+   *
+   * `requireBalcaoOperavel` decide no início do pedido; entre essa decisão e a
+   * escrita cabe uma suspensão confirmada. Esta chamada relê o estado com o
+   * próprio `tx` e estreita a janela da duração do pedido para a duração da
+   * transação. Ela NÃO fecha a janela: fechar exige lock por evento
+   * compartilhado com o escritor da moderação, que serializaria o caminho mais
+   * quente do produto e é decisão de arquitetura do balcão.
+   *
+   * A exceção é convertida para a MESMA `NotFoundException` do guard, de
+   * propósito: resposta diferente revelaria que o evento existe e está
+   * moderado. Erro de leitura do banco sobe intacto e desfaz a transação.
+   */
+  private async revalidarBalcao(tx: Parameters<typeof revalidarModeracao>[0], eventId: string) {
+    try {
+      await revalidarModeracao(tx, eventId, 'acesso_operacional');
+    } catch (error) {
+      if (error instanceof ModeracaoBloqueouError) throw new NotFoundException('Evento não encontrado.');
+      throw error;
+    }
   }
 
   private requireOrganizer(role: MembershipRole) {
@@ -367,13 +407,16 @@ export class EventDeskService {
 
   async checkInReservation(userId: string, eventId: string, input: { reservationId?: unknown }) {
     const event = await this.eventFor(userId, eventId);
-    this.requirePublished(event.status);
+    this.requireBalcaoOperavel(event);
     this.requireCapability(event.capabilities.map((item) => item.code), 'access_control');
     let reservationId: string;
     try { reservationId = normalizeReservationId(input?.reservationId); } catch (error) { policyError(error); }
     const reservation = await this.confirmedReservation(event, reservationId);
     const scope = { reservationId, eventId: event.id, organizationId: event.organizationId! };
-    const created = await this.prisma.$transaction((tx) => recordCheckIn(tx, scope, userId, { source: 'desk' }) ).catch(recordError);
+    const created = await this.prisma.$transaction(async (tx) => {
+      await this.revalidarBalcao(tx, event.id);
+      return recordCheckIn(tx, scope, userId, { source: 'desk' });
+    }).catch(recordError);
     return {
       protocol: reservation.protocol,
       checkedInAt: created.checkedInAt.toISOString(),
@@ -384,7 +427,7 @@ export class EventDeskService {
 
   async reverseCheckIn(userId: string, eventId: string, input: { reservationId?: unknown; reason?: unknown }) {
     const event = await this.eventFor(userId, eventId);
-    this.requirePublished(event.status);
+    this.requireBalcaoOperavel(event);
     this.requireCapability(event.capabilities.map((item) => item.code), 'access_control');
     let reservationId: string;
     let reason: string;
@@ -395,14 +438,17 @@ export class EventDeskService {
     const reservation = await this.confirmedReservation(event, reservationId);
     const scope = { reservationId, eventId: event.id, organizationId: event.organizationId! };
     try {
-      const reversed = await this.prisma.$transaction((tx) => reverseCheckIn(tx, scope, userId, reason));
+      const reversed = await this.prisma.$transaction(async (tx) => {
+        await this.revalidarBalcao(tx, event.id);
+        return reverseCheckIn(tx, scope, userId, reason);
+      });
       return { protocol: reservation.protocol, reversedAt: reversed.reversedAt.toISOString(), checkedInAt: null };
     } catch (error) { recordError(error); }
   }
 
   async badge(userId: string, eventId: string, input: { reservationId?: unknown }) {
     const event = await this.eventFor(userId, eventId);
-    this.requirePublished(event.status);
+    this.requireBalcaoOperavel(event);
     this.requireCapability(event.capabilities.map((item) => item.code), 'credential');
     let reservationId: string;
     try { reservationId = normalizeReservationId(input?.reservationId); } catch (error) { policyError(error); }
@@ -586,7 +632,7 @@ export class EventDeskService {
 
   async deliverMaterial(userId: string, eventId: string, input: { reservationId?: unknown; sizeId?: unknown; confirmSizeChange?: unknown }) {
     const event = await this.eventFor(userId, eventId);
-    this.requirePublished(event.status);
+    this.requireBalcaoOperavel(event);
     this.requireCapability(event.capabilities.map((item) => item.code), 'material_delivery');
     let reservationId: string;
     try { reservationId = normalizeReservationId(input?.reservationId); } catch (error) { policyError(error); }
@@ -615,7 +661,10 @@ export class EventDeskService {
         confirmSizeChange: input.confirmSizeChange === true,
       };
     }
-    const created = await this.prisma.$transaction((tx) => recordMaterial(tx, scope, userId, request)).catch(recordError);
+    const created = await this.prisma.$transaction(async (tx) => {
+      await this.revalidarBalcao(tx, event.id);
+      return recordMaterial(tx, scope, userId, request);
+    }).catch(recordError);
     return {
       protocol: reservation.protocol,
       deliveredAt: created.deliveredAt.toISOString(),
@@ -628,7 +677,7 @@ export class EventDeskService {
 
   async reverseMaterial(userId: string, eventId: string, input: { reservationId?: unknown; reason?: unknown }) {
     const event = await this.eventFor(userId, eventId);
-    this.requirePublished(event.status);
+    this.requireBalcaoOperavel(event);
     this.requireCapability(event.capabilities.map((item) => item.code), 'material_delivery');
     let reservationId: string;
     let reason: string;
@@ -639,14 +688,17 @@ export class EventDeskService {
     const reservation = await this.confirmedReservation(event, reservationId);
     const scope = { reservationId, eventId: event.id, organizationId: event.organizationId! };
     try {
-      const reversed = await this.prisma.$transaction((tx) => reverseMaterial(tx, scope, userId, reason));
+      const reversed = await this.prisma.$transaction(async (tx) => {
+        await this.revalidarBalcao(tx, event.id);
+        return reverseMaterial(tx, scope, userId, reason);
+      });
       return { protocol: reservation.protocol, reversedAt: reversed.reversedAt.toISOString(), deliveredAt: null };
     } catch (error) { recordError(error); }
   }
 
   async markDayPresence(userId: string, eventId: string, input: { reservationId?: unknown }) {
     const event = await this.eventFor(userId, eventId);
-    this.requirePublished(event.status);
+    this.requireBalcaoOperavel(event);
     this.requireCapability(event.capabilities.map((item) => item.code), 'access_control');
     let reservationId: string;
     try { reservationId = normalizeReservationId(input?.reservationId); } catch (error) { policyError(error); }
@@ -655,7 +707,10 @@ export class EventDeskService {
     let day: string;
     try { day = eventCalendarDay(event.timeZone); } catch (error) { policyError(error); }
     const scope = { reservationId, eventId: event.id, organizationId: event.organizationId!, day: presenceDay(day) };
-    const created = await this.prisma.$transaction((tx) => recordDayPresence(tx, scope, userId) ).catch(recordError);
+    const created = await this.prisma.$transaction(async (tx) => {
+      await this.revalidarBalcao(tx, event.id);
+      return recordDayPresence(tx, scope, userId);
+    }).catch(recordError);
     return {
       protocol: reservation.protocol,
       day,
@@ -667,7 +722,7 @@ export class EventDeskService {
 
   async reverseDayPresence(userId: string, eventId: string, input: { reservationId?: unknown; reason?: unknown }) {
     const event = await this.eventFor(userId, eventId);
-    this.requirePublished(event.status);
+    this.requireBalcaoOperavel(event);
     this.requireCapability(event.capabilities.map((item) => item.code), 'access_control');
     let reservationId: string;
     let reason: string;
@@ -681,14 +736,17 @@ export class EventDeskService {
     try { day = eventCalendarDay(event.timeZone); } catch (error) { policyError(error); }
     const scope = { reservationId, eventId: event.id, organizationId: event.organizationId!, day: presenceDay(day) };
     try {
-      const reversed = await this.prisma.$transaction((tx) => reverseDayPresence(tx, scope, userId, reason));
+      const reversed = await this.prisma.$transaction(async (tx) => {
+        await this.revalidarBalcao(tx, event.id);
+        return reverseDayPresence(tx, scope, userId, reason);
+      });
       return { protocol: reservation.protocol, day, reversedAt: reversed.reversedAt.toISOString(), presentToday: false };
     } catch (error) { recordError(error); }
   }
 
   async recordActivityAccess(userId: string, eventId: string, input: { reservationId?: unknown; activityId?: unknown }) {
     const event = await this.eventFor(userId, eventId);
-    this.requirePublished(event.status);
+    this.requireBalcaoOperavel(event);
     this.requireCapability(event.capabilities.map((item) => item.code), 'access_control');
     let reservationId: string;
     let activityId: string;
@@ -704,6 +762,7 @@ export class EventDeskService {
     if (!activity) throw new NotFoundException('Atividade não encontrada.');
     try {
       const created = await this.prisma.$transaction(async (tx) => {
+        await this.revalidarBalcao(tx, event.id);
         const access = await tx.eventActivityAccess.create({
           data: { reservationId, activityId, eventId: event.id, organizationId: event.organizationId!, actorUserId: userId },
         });
@@ -841,14 +900,14 @@ export class EventDeskService {
 
   async registrationTarget(userId: string, eventId: string) {
     const event = await this.eventFor(userId, eventId);
-    this.requirePublished(event.status);
+    this.requireBalcaoOperavel(event);
     this.requireCapability(event.capabilities.map((item) => item.code), 'registration');
     return { slug: event.slug, organizationId: event.organizationId! };
   }
 
   async registrationRecord(userId: string, eventId: string, reservationIdValue: string) {
     const event = await this.eventFor(userId, eventId);
-    this.requirePublished(event.status);
+    this.requireBalcaoOperavel(event);
     this.requireDeskEdit(event.capabilities.map((item) => item.code));
     let reservationId: string;
     try { reservationId = normalizeReservationId(reservationIdValue); } catch (error) { policyError(error); }
@@ -876,7 +935,7 @@ export class EventDeskService {
     inputValue: unknown,
   ) {
     const event = await this.eventFor(userId, eventId);
-    this.requirePublished(event.status);
+    this.requireBalcaoOperavel(event);
     this.requireDeskEdit(event.capabilities.map((item) => item.code));
     let reservationId: string;
     let idempotencyKey: string;
@@ -887,6 +946,7 @@ export class EventDeskService {
     const idempotencyKeyHash = participantEditHash(idempotencyKey);
     try {
       await this.prisma.$transaction(async (tx) => {
+        await this.revalidarBalcao(tx, event.id);
         const reservation = await this.editableReservation(event, reservationId, tx);
         const fields = editableRegistrationFields(reservation.event.registrationForm?.fields, reservation.registrationData);
         const patch = normalizeParticipantRegistrationPatch(inputValue, fields);
@@ -1393,7 +1453,7 @@ export class EventDeskService {
 
   async draw(userId: string, eventId: string, input: unknown) {
     const event = await this.eventFor(userId, eventId);
-    this.requirePublished(event.status);
+    this.requireBalcaoOperavel(event);
     this.requireOperational(event.capabilities.map((item) => item.code));
     let request;
     try { request = normalizeRaffle(input); } catch (error) {
@@ -1416,6 +1476,9 @@ export class EventDeskService {
     }
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Event" WHERE "id" = ${event.id} AND "organizationId" = ${event.organizationId!} FOR UPDATE`);
+      // Depois do FOR UPDATE de propósito: aqui a releitura acontece com a
+      // linha do evento travada, e neste caminho a janela fecha de verdade.
+      await this.revalidarBalcao(tx, event.id);
       const category = request.categoryId
         ? Prisma.sql`AND r."categoryId" = ${request.categoryId}` : Prisma.empty;
       const activity = request.activityId

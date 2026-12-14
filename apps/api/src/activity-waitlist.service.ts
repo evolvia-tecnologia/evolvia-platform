@@ -19,6 +19,7 @@ import {
 } from './activity-waitlist.policy';
 import { EVENT_EDITOR_ROLES } from './membership-policy';
 import { emailMatchesHash, enrollmentBlockReason, remainingSeats } from './participant-agenda.policy';
+import { ModeracaoBloqueouError, revalidarModeracao } from './platform-moderation-enforcement';
 import { ParticipantAreaService } from './participant-area.service';
 import { PrismaService } from './prisma.service';
 
@@ -138,8 +139,32 @@ export class ActivityWaitlistService {
     throw new ConflictException(ACTIVITY_WAITLIST_RETRY);
   }
 
+  /**
+   * Moderação administrativa (#691, decisão de 13/12/2026): entrar na fila e
+   * ser promovido da fila são matrícula nova por duas portas, e as duas são
+   * barradas em SUSPENSO e em REMOVIDO.
+   *
+   * `leave` NÃO passa por aqui: sair da fila é direito de quem entrou, e
+   * prendê-lo numa fila de evento sob apuração seria o oposto do que a
+   * moderação existe para fazer.
+   *
+   * Mesma frase de atividade inexistente, para não anunciar apuração. Erro de
+   * leitura do banco sobe intacto e desfaz a transação.
+   */
+  private async exigirModeracaoLiberada(tx: Prisma.TransactionClient, eventId: string): Promise<void> {
+    try {
+      await revalidarModeracao(tx, eventId, 'nova_matricula_em_atividade');
+    } catch (error) {
+      if (error instanceof ModeracaoBloqueouError) {
+        throw new NotFoundException('Atividade não encontrada neste evento.');
+      }
+      throw error;
+    }
+  }
+
   private async joinOnce(tx: Prisma.TransactionClient, scope: Scope, activityId: string) {
     await this.requireConfirmedReservation(tx, scope, scope.reservationId);
+    await this.exigirModeracaoLiberada(tx, scope.eventId);
     const activity = await tx.scientificProgramActivity.findFirst({
       where: {
         id: activityId,
@@ -205,6 +230,9 @@ export class ActivityWaitlistService {
   }
 
   private async promoteOnce(tx: Prisma.TransactionClient, event: { eventId: string; organizationId: string }, entryId: string, actorUserId: string) {
+    // Promover da fila cria matrícula: o organizador não escapa da moderação
+    // por ser o organizador.
+    await this.exigirModeracaoLiberada(tx, event.eventId);
     const entry = await tx.eventActivityWaitlistEntry.findFirst({
       where: { id: entryId, eventId: event.eventId, organizationId: event.organizationId, status: EventActivityWaitlistStatus.WAITING },
       select: { id: true, reservationId: true, activityId: true },
