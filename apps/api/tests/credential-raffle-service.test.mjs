@@ -55,5 +55,5 @@ test('sorteios concorrentes usam todo o grupo e todo o histórico dentro do lock
   assert.equal(locks.length, 2);
   assert.deepEqual(locks[0].values, ['event', 'org']);
   assert.ok(queries.some((q) => /FROM "Event".*FOR UPDATE/u.test(q.sql) && !q.sql.includes('organizationId')),
-    'revalidarModeracao tem de travar Event antes de ler a moderação');
+    'revalidarBalcao com travarEvento tem de travar Event antes de ler a moderação');
 });

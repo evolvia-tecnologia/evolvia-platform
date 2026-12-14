@@ -69,6 +69,7 @@ export class ParticipantAgendaService {
    */
   private async exigirModeracaoLiberada(tx: Prisma.TransactionClient, eventId: string): Promise<void> {
     try {
+      // Serializable já fecha o TOCTOU com aplicarPlano — sem travarEvento.
       await revalidarModeracao(tx, eventId, 'nova_matricula_em_atividade');
     } catch (error) {
       if (error instanceof ModeracaoBloqueouError) {

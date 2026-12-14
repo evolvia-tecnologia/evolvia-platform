@@ -322,11 +322,12 @@ export class ModeracaoDesatualizadaError extends Error {
  * Aplica o plano. Deve ser chamado DENTRO de `prisma.$transaction`.
  *
  * A ordem importa e é deliberada: trava do evento, estado, depois trilha. A
- * trava vem primeiro e é a MESMA de `revalidarModeracao` — fecha o TOCTOU do
- * balcão/check-in com o escritor, inclusive na primeira moderação (quando ainda
- * não há linha em `PlatformEventModeration`). A trilha por último porque ela
- * descreve o que a escrita de estado fez; se a escrita falhar, a transação
- * desfaz tudo e a trilha não registra um fato que não aconteceu.
+ * trava vem primeiro e é a MESMA de `revalidarModeracao({ travarEvento: true })`
+ * no balcão/check-in — fecha o TOCTOU sob Read Committed, inclusive na primeira
+ * moderação (quando ainda não há linha em `PlatformEventModeration`). A trilha
+ * por último porque ela descreve o que a escrita de estado fez; se a escrita
+ * falhar, a transação desfaz tudo e a trilha não registra um fato que não
+ * aconteceu.
  *
  * `Event.status` NÃO é escrito aqui, e isso é a decisão de 12/12/2026: a trava
  * é só `SELECT … FOR UPDATE`, nunca update de status.

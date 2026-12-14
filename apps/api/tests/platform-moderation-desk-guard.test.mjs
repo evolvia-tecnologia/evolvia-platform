@@ -51,8 +51,8 @@ test('leituras do balcão permanecem disponíveis para investigação e auditori
 });
 
 // Escritas do balcão que entram em $transaction: o guard inicial NÃO basta
-// (TOCTOU). Elas precisam revalidar DENTRO da tx; a trava FOR UPDATE vive em
-// revalidarModeracao, compartilhada com aplicarPlano.
+// (TOCTOU). Elas precisam revalidar DENTRO da tx com travarEvento — a trava
+// FOR UPDATE em Event, compartilhada com aplicarPlano, só neste caminho RC.
 const escritasComTx = [
   'checkInReservation', 'reverseCheckIn',
   'deliverMaterial', 'reverseMaterial',
@@ -69,14 +69,34 @@ test('escritas do balcão revalidam moderação DENTRO da transação', () => {
   }
 });
 
-test('check-in-record trava+revalida como primeira instrução das escritas de presença', () => {
+test('balcão e check-in pedem travarEvento; waitlist/agenda não', () => {
+  assert.match(src, /revalidarModeracao\(tx, eventId, 'acesso_operacional', \{ travarEvento: true \}\)/,
+    'revalidarBalcao perdeu a trava compartilhada com aplicarPlano');
   const record = readFileSync(new URL('../src/check-in-record.ts', import.meta.url), 'utf8');
-  assert.match(record, /await revalidarModeracao\(tx, scope\.eventId, 'acesso_operacional'\)/);
+  assert.match(record, /revalidarModeracao\(tx, scope\.eventId, 'acesso_operacional', \{ travarEvento: true \}\)/,
+    'check-in-record é o ponto único de presença: precisa da trava sob RC');
+  const print = readFileSync(new URL('../src/credential-print-confirmation.service.ts', import.meta.url), 'utf8');
+  assert.match(print, /revalidarModeracao\(tx, eventId, 'acesso_operacional', \{ travarEvento: true \}\)/,
+    'confirmação de impressão trava inscrição, não Event — precisa travarEvento');
+  const waitlist = readFileSync(new URL('../src/activity-waitlist.service.ts', import.meta.url), 'utf8');
+  assert.match(waitlist, /revalidarModeracao\(tx, eventId, 'nova_matricula_em_atividade'\)/);
+  assert.doesNotMatch(waitlist, /travarEvento:\s*true/,
+    'waitlist Serializable não pode FOR UPDATE global em Event');
+  const agenda = readFileSync(new URL('../src/participant-agenda.service.ts', import.meta.url), 'utf8');
+  assert.match(agenda, /revalidarModeracao\(tx, eventId, 'nova_matricula_em_atividade'\)/);
+  assert.doesNotMatch(agenda, /travarEvento:\s*true/,
+    'agenda Serializable não pode FOR UPDATE global em Event');
+});
+
+test('com travarEvento a trava precede a leitura na revalidação', () => {
   const enforcement = readFileSync(new URL('../src/platform-moderation-enforcement.ts', import.meta.url), 'utf8');
   assert.match(enforcement, /travarEventoParaModeracao/);
   assert.match(enforcement, /FOR UPDATE/);
-  // A trava tem de preceder a leitura na revalidação.
   const revalidar = enforcement.slice(enforcement.indexOf('export async function revalidarModeracao('));
+  assert.ok(
+    revalidar.indexOf('if (opcoes.travarEvento)') < revalidar.indexOf('platformEventModeration.findUnique'),
+    'a opção de trava tem de ser avaliada antes da leitura',
+  );
   assert.ok(
     revalidar.indexOf('travarEventoParaModeracao') < revalidar.indexOf('platformEventModeration.findUnique'),
     'ler moderação antes da trava reabre o TOCTOU com o escritor',

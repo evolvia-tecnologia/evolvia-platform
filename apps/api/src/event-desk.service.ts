@@ -170,9 +170,11 @@ export class EventDeskService {
    * Revalida a moderação DENTRO da transação, com a resposta uniforme do guard.
    *
    * `requireBalcaoOperavel` decide no início do pedido; entre essa decisão e a
-   * escrita cabia uma suspensão confirmada (TOCTOU da #691). `revalidarModeracao`
-   * agora trava `Event` com `FOR UPDATE` — o mesmo lock de `aplicarPlano` — e
-   * só então relê o estado: a janela fecha, inclusive sem linha de moderação.
+   * escrita cabia uma suspensão confirmada (TOCTOU da #691). Aqui pedimos
+   * `travarEvento: true` — o mesmo `FOR UPDATE` em `Event` de `aplicarPlano` —
+   * e só então relê o estado: a janela fecha sob Read Committed, inclusive sem
+   * linha de moderação. A fila de atividades NÃO usa este caminho: ela
+   * revalida sem trava global, sob Serializable.
    *
    * A exceção é convertida para a MESMA `NotFoundException` do guard, de
    * propósito: resposta diferente revelaria que o evento existe e está
@@ -180,7 +182,7 @@ export class EventDeskService {
    */
   private async revalidarBalcao(tx: Parameters<typeof revalidarModeracao>[0], eventId: string) {
     try {
-      await revalidarModeracao(tx, eventId, 'acesso_operacional');
+      await revalidarModeracao(tx, eventId, 'acesso_operacional', { travarEvento: true });
     } catch (error) {
       if (error instanceof ModeracaoBloqueouError) throw new NotFoundException('Evento não encontrado.');
       throw error;
