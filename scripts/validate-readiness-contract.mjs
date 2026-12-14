@@ -27,6 +27,24 @@ assert.match(controller, /dependencies: \{ database: 'ok' \}/u);
 assert.match(compose, /127\.0\.0\.1:4000\/health\/ready/u);
 assert.doesNotMatch(compose, /127\.0\.0\.1:4000\/health >\/dev\/null/u);
 
+// O Next.js standalone deve aceitar o healthcheck pelo loopback do contêiner.
+const web = compose.match(/^  web:\n(?: +[^\n]*\n|\n)*/mu)?.[0] ?? '';
+const webEnv = web.match(/^    environment:\n(?:      [^\n]+\n)+/mu)?.[0] ?? '';
+assert.match(webEnv, /^      HOSTNAME: "0\.0\.0\.0"$/mu);
+assert.match(webEnv, /^      PORT: "3000"$/mu);
+assert.match(web, /^      test: \[.*http:\/\/127\.0\.0\.1:3000\/ /mu);
+
+const webPorts = web.match(/^    ports:\n(?:      [^\n]+\n)+/mu)?.[0];
+assert.equal(
+  webPorts?.trim(),
+  'ports:\n      - "127.0.0.1:${WEB_HOST_PORT:-3000}:3000"',
+  'O Web deve publicar somente a porta de loopback do host.',
+);
+
+const dockerfile = await readFile(new URL('../apps/web/Dockerfile', import.meta.url), 'utf8');
+assert.match(dockerfile, /^ENV HOSTNAME=0\.0\.0\.0$/mu);
+assert.match(dockerfile, /^ENV PORT=3000$/mu);
+
 assert.match(workflow, /127\.0\.0\.1:4000\/health\/ready/u);
 assert.match(workflow, /\$HOMOLOGATION_URL\/api\/health\/ready/u);
 assert.match(workflow, /Readiness público comprovado: API e PostgreSQL prontos/u);

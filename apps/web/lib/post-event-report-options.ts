@@ -11,6 +11,7 @@ export function postEventReportOptions(report: PostEventReport): ReportOption[] 
     { id: 'attendance', title: 'Resumo do credenciamento', description: 'Primeiro credenciamento por dia e horário.', group: 'Credenciamento' },
     { id: 'attendance-day', title: 'Credenciados por dia', description: 'Data do primeiro credenciamento de cada inscrição.', group: 'Credenciamento' },
     { id: 'attendance-hour', title: 'Credenciados por horário', description: 'Primeiro credenciamento por hora, com filtro de dia.', group: 'Credenciamento' },
+    { id: 'credentials', title: 'Credenciais e impressões', description: 'Emissões e impressões confirmadas, sem o recorte de presença por dia.', group: 'Credenciamento' },
   );
   if (report.fields.length) options.push({ id: 'fields', title: 'Perfil dos participantes', description: 'Todos os campos estatísticos habilitados na ficha.', group: 'Perfil dos participantes' });
   for (const field of report.fields) options.push({ id: 'field:' + field.code, title: field.label, description: report.attendanceEnabled ? 'Respostas e credenciamento neste campo.' : 'Distribuição das respostas neste campo.', group: 'Perfil dos participantes' });
@@ -26,14 +27,23 @@ export function postEventReportOptions(report: PostEventReport): ReportOption[] 
   return options;
 }
 
-export function selectedReportCsv(report: PostEventReport, id: string, day = 'all'): string {
-  const option = postEventReportOptions(report).find((item) => item.id === id);
-  if (!option) throw new Error('Este relatório não está disponível no evento.');
-  if (id === 'all') return postEventReportCsv(report);
-  const rows: unknown[][] = [
-    ['Evento', report.event.name], ['Relatório selecionado', option.title], ['Consulta em UTC', report.generatedAt],
-    ['Fuso do evento', report.event.timeZone], ['Revisão da ficha', report.formRevision],
+function reportCsvMeta(report: PostEventReport, title: string): unknown[][] {
+  return [
+    ['Evento', report.event.name],
+    ['Relatório selecionado', title],
+    ['Consulta em UTC', report.generatedAt],
+    ['Fuso do evento', report.event.timeZone],
+    ['Revisão da ficha', report.formRevision],
   ];
+}
+
+function serializeReportCsv(rows: unknown[][]): string {
+  return '\uFEFF' + rows.map((row) => row.map(reportCsvCell).join(';')).join('\r\n') + '\r\n';
+}
+
+/** Linhas do bloco, sem metadados do evento. */
+function selectedReportBodyRows(report: PostEventReport, id: string, option: ReportOption, day = 'all'): unknown[][] {
+  const rows: unknown[][] = [];
   const distribution = (title: string, buckets: PostEventReport['categories'], eligible: number, present: number) => {
     rows.push(['Relatório', 'Grupo', 'Inscrições confirmadas', 'Credenciados', '% inscritos elegíveis', '% credenciados elegíveis']);
     for (const row of buckets ?? []) rows.push([title, row.label, row.registered, report.attendanceEnabled ? row.present : 'Não habilitado', reportPercent(row.registered, eligible), report.attendanceEnabled ? reportPercent(row.present, present) : 'Não habilitado']);
@@ -50,8 +60,13 @@ export function selectedReportCsv(report: PostEventReport, id: string, day = 'al
     {label:'Confirmadas', count:report.registration.confirmed}, {label:'Reservas pendentes', count:report.registration.pending},
     {label:'Reservas expiradas', count:report.registration.expired}, {label:'Canceladas', count:report.registration.cancelled},
   ]);
-  if (id === 'attendance' && report.credentialPrints) {
-    for (const row of reportCredentialCounts(report.credentialPrints)) rows.push([row.label, row.value]);
+  if (id === 'credentials') {
+    if (report.credentialPrints) {
+      for (const row of reportCredentialCounts(report.credentialPrints)) rows.push([row.label, row.value]);
+      rows.push(['Critério', 'Somente emissões e impressões confirmadas. Não inclui credenciamento por dia ou horário.']);
+    } else {
+      rows.push(['Critério', 'Não há contagens de credenciais e impressões neste evento.']);
+    }
   }
   if (id.startsWith('attendance')) {
     rows.push(['Dia selecionado', day === 'all' ? 'Todos os dias com registro' : day], ['Critério', 'Cada inscrição conta uma vez, no primeiro credenciamento. Não representa fluxo de entradas e saídas.']);
@@ -88,5 +103,31 @@ export function selectedReportCsv(report: PostEventReport, id: string, day = 'al
     counted(option.title, report.scientific.submissions.map((row) => ({label:submissionStatusLabels[row.status] ?? row.status,count:row.count})));
     rows.push(['Atividades planejadas',report.scientific.plannedActivities ?? 0],['Critério','Aceite e planejamento não comprovam apresentação ou presença.']);
   }
-  return '\uFEFF' + rows.map((row) => row.map(reportCsvCell).join(';')).join('\r\n') + '\r\n';
+  return rows;
+}
+
+export function selectedReportCsv(report: PostEventReport, id: string, day = 'all'): string {
+  const option = postEventReportOptions(report).find((item) => item.id === id);
+  if (!option) throw new Error('Este relatório não está disponível no evento.');
+  if (id === 'all') return postEventReportCsv(report);
+  return serializeReportCsv([
+    ...reportCsvMeta(report, option.title),
+    ...selectedReportBodyRows(report, id, option, day),
+  ]);
+}
+
+/** Exporta os blocos disponíveis de uma página em um único CSV, com metadados uma vez. */
+export function reportSectionsCsv(report: PostEventReport, ids: readonly string[], day = 'all'): string {
+  const catalog = postEventReportOptions(report);
+  const byId = new Map(catalog.map((item) => [item.id, item]));
+  const available = [...new Set(ids)].filter((id) => byId.has(id));
+  if (!available.length) throw new Error('Este relatório não está disponível no evento.');
+  const title = available.map((id) => byId.get(id)!.title).join(' · ');
+  const rows: unknown[][] = [...reportCsvMeta(report, title)];
+  for (const id of available) {
+    const option = byId.get(id)!;
+    rows.push(['Bloco', option.title]);
+    rows.push(...selectedReportBodyRows(report, id, option, day));
+  }
+  return serializeReportCsv(rows);
 }

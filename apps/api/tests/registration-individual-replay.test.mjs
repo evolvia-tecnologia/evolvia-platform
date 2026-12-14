@@ -53,6 +53,8 @@ test('individual existing replay rejects a foreign tenant before any writes', as
       transactions++;
       return callback({
         event: { findUnique: async () => event },
+        // #691: `reserve` revalida a moderação dentro da transação.
+        platformEventModeration: { findUnique: async () => null },
         eventRegistrationReservation: { findUnique: async ({ where }) => {
           assert.deepEqual(where, { eventId_idempotencyKeyHash: { eventId: event.id, idempotencyKeyHash: hash(key) } });
           return { organizationId: 'org_other', payloadHash: hash(canonicalPayload(normalizePublicRegistration(input))) };

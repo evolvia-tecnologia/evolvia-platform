@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from './prisma.service.ts';
 import { OperatorCapabilityRepository } from './operator-capability.repository.ts';
 import { ACAO_DE_IMPRESSAO, decidirAcaoDeOperador } from './operator-capability-policy.ts';
+import { ModeracaoBloqueouError, revalidarModeracao } from './platform-moderation-enforcement.ts';
 
 /**
  * As duas únicas ações que uma impressão pode exigir, derivadas da constante
@@ -91,6 +92,21 @@ export class CredentialPrintConfirmationService {
         FOR UPDATE
       `);
       if (travadas.length === 0) throw new NotFoundException('Inscrição não encontrada neste evento.');
+
+      // Moderação administrativa (#691). Confirmar impressão de credencial é
+      // operação de balcão, e este serviço nunca dependeu de
+      // `Event.status = PUBLISHED` — logo não é regressão de 12/12/2026, é
+      // lacuna anterior que aparece quando a rede de segurança sai.
+      //
+      // A trava da inscrição NÃO serializa com `aplicarPlano`: pedimos
+      // `travarEvento` (mesmo FOR UPDATE em Event) e só então relêmos.
+      // Resposta igual à do guard — confirmação no balcão não anuncia apuração.
+      try {
+        await revalidarModeracao(tx, eventId, 'acesso_operacional', { travarEvento: true });
+      } catch (error) {
+        if (error instanceof ModeracaoBloqueouError) throw new NotFoundException('Evento não encontrado.');
+        throw error;
+      }
 
       const tentativa = await tx.eventCredentialPrint.findUnique({
         where: {

@@ -38,12 +38,25 @@ function loadComponents(api, pathname = '/eventos/evento-qa/painel') {
     new Function('require', 'module', 'exports', result.outputText)((name) => {
       if (name.endsWith('.css')) return { __esModule: true, default: {} };
       if (name === 'next/link') return ({ children, ...props }) => React.createElement('a', props, children);
-      if (name === 'next/navigation') return { useRouter: () => router, usePathname: () => pathname };
+      if (name === 'next/navigation') return {
+        useRouter: () => router,
+        usePathname: () => pathname,
+        useSearchParams: () => ({ toString: () => '', get: () => null }),
+      };
       if (name === '../lib/api') return { api, ApiError, getToken: () => 'qa-session' };
       if (['./accessibility-panel', './event-subject-areas', './publication-editor', './integrations-hub', './eva-screen-support'].includes(name)) return () => null;
       if (name.startsWith('.')) {
         const base = resolve(dirname(path), name);
-        return load(base + (name === './event-workspace' ? '.tsx' : '.ts'));
+        for (const ext of ['.tsx', '.ts', '']) {
+          try {
+            readFileSync(base + ext);
+            return load(base + ext);
+          } catch (error) {
+            if (error && error.code === 'ENOENT') continue;
+            throw error;
+          }
+        }
+        throw new Error(`Módulo relativo não encontrado: ${name}`);
       }
       return require(name);
     }, module, module.exports);
@@ -74,7 +87,7 @@ async function withTree(api, mobile, render, run, pathname) {
   }
 }
 
-test('Gestão do evento concentra visão geral e usuários; datas e local ficam fora do menu', async () => {
+test('Gestão operacional concentra visão geral, configurações e equipe no menu', async () => {
   for (const [profile, eventType] of profiles) {
     await withTree(async (path) => {
       assert.equal(path, '/events/evento-qa/operators/me/capabilities');
@@ -84,13 +97,13 @@ test('Gestão do evento concentra visão geral e usuários; datas e local ficam 
       async (tree) => {
         const nav = tree.root.findByProps({ 'aria-label': 'Navegação do evento' });
         const links = nav.findAllByType('a');
-        assert.equal(links.some((link) => link.props.href === datesHref), false, profile);
-        assert.equal(links.some((link) => link.props.href === locationHref), false, profile);
-        assert.equal(text(nav.findAllByType('span')[0]), 'Gestão do evento');
+        assert.ok(links.some((link) => link.props.href === datesHref), profile);
+        assert.ok(links.some((link) => link.props.href === locationHref), profile);
+        assert.match(text(nav), /Gestão operacional/);
         assert.equal(links[0].props.href, '/eventos/evento-qa/painel');
         assert.match(text(links[0]), /Visão geral/);
-        assert.equal(links[1].props.href, '/eventos/evento-qa/painel/permissoes');
-        assert.match(text(links[1]), /Usuários e permissões/);
+        assert.ok(links.some((link) => link.props.href === '/eventos/evento-qa/painel/permissoes'));
+        assert.match(text(nav), /Equipe e permissões/);
         assert.equal(links.filter((link) => link.props['aria-current'] === 'page').length, 1);
       });
   }

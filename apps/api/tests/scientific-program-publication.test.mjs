@@ -153,6 +153,8 @@ function publicFixture(event) {
   const queries = [];
   const prisma = {
     event: { findUnique: async ({ where }) => (where.slug === event?.slug ? event : null) },
+    // #691: a programação pública consulta a moderação antes de responder.
+    platformEventModeration: { findUnique: async () => null },
     scientificProgramActivity: { findMany: async (query) => { queries.push(query); return [row]; } },
   };
   return { service: new ScientificProgramPublicService(prisma), queries };

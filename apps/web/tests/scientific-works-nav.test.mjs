@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-const [nav, central, submissions, reviews, distribution, workspace] = await Promise.all([
+const [nav, central, submissions, reviews, distribution, workspace, organizerNav] = await Promise.all([
   readFile(new URL('../components/scientific-works-nav.tsx', import.meta.url), 'utf8'),
   readFile(new URL('../components/scientific-event-central.tsx', import.meta.url), 'utf8'),
   readFile(new URL('../components/scientific-submissions.tsx', import.meta.url), 'utf8'),
   readFile(new URL('../components/scientific-reviews.tsx', import.meta.url), 'utf8'),
   readFile(new URL('../components/scientific-review-distribution.tsx', import.meta.url), 'utf8'),
   readFile(new URL('../components/event-workspace.tsx', import.meta.url), 'utf8'),
+  readFile(new URL('../lib/organizer-nav.ts', import.meta.url), 'utf8'),
 ]);
 
 test('hub de trabalhos expõe Configurações e Gerenciamento sem duplicar Estação no menu lateral', () => {
@@ -39,7 +40,9 @@ test('hub de trabalhos expõe Configurações e Gerenciamento sem duplicar Esta�
   assert.match(submissions, /ScientificWorksNav/u);
   assert.match(reviews, /ScientificWorksNav/u);
   assert.doesNotMatch(workspace, /submissoes#estacao/u);
-  assert.match(workspace, /Hub, configuração, avaliação, estação e decisões/u);
+  assert.doesNotMatch(organizerNav, /submissoes#estacao/u);
+  assert.match(organizerNav, /Trabalhos científicos/u);
+  assert.doesNotMatch(organizerNav, /submissoes#estacao|estação e decisões/u);
 });
 
 test('âncoras canônicas existem nas telas reutilizadas sem novo contrato de carta', () => {
