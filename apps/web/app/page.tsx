@@ -30,7 +30,11 @@ function persistEventType(eventType: string) {
     const previous = raw ? JSON.parse(raw) as Record<string, unknown> : {};
     localStorage.setItem(WIZARD_PRESTART_KEY, JSON.stringify({ ...previous, eventType }));
   } catch {
-    localStorage.setItem(WIZARD_PRESTART_KEY, JSON.stringify({ eventType }));
+    try {
+      localStorage.setItem(WIZARD_PRESTART_KEY, JSON.stringify({ eventType }));
+    } catch {
+      // Storage may be disabled; selection remains available in React state.
+    }
   }
 }
 
@@ -52,9 +56,9 @@ export default function HomePage() {
     <PublicSiteHeader current="home" />
     <PublicDiscoveryStrip />
 
-    <section className="container hero">
+    <section className="container hero" aria-labelledby="home-hero-title">
       <div>
-        <h2>Seu evento começa com uma conversa.</h2>
+        <h2 id="home-hero-title">Seu evento começa com uma conversa.</h2>
         <p>A EVA faz perguntas simples, sugere as melhores configurações e ajuda você a construir seu evento sem depender de uma equipe técnica.</p>
         <div className={`nav-actions ${styles.primaryActions}`}>
           <Link className="btn btn-primary" href="/cadastro">Começar meu evento</Link>
