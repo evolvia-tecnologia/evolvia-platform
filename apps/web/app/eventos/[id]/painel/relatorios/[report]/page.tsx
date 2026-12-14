@@ -86,6 +86,7 @@ export default async function DedicatedReportPage({
         pageTitle={route.title}
         managementPath={route.managementPath}
         csvSectionId={route.sectionIds?.[0]}
+        csvSectionIds={route.focus === 'registration' || route.focus === 'payment' ? route.sectionIds : undefined}
       />
     );
   }

@@ -96,3 +96,11 @@ export function selectedReportCsv(report: PostEventReport, id: string, day = 'al
   }
   return '\uFEFF' + rows.map((row) => row.map(reportCsvCell).join(';')).join('\r\n') + '\r\n';
 }
+
+/** Exporta os blocos disponíveis de uma página em um único CSV. */
+export function reportSectionsCsv(report: PostEventReport, ids: readonly string[], day = 'all'): string {
+  const options = new Set(postEventReportOptions(report).map(({ id }) => id));
+  const available = [...new Set(ids)].filter((id) => options.has(id));
+  if (!available.length) throw new Error('Este relatório não está disponível no evento.');
+  return '\uFEFF' + available.map((id) => selectedReportCsv(report, id, day).replace(/^\uFEFF/u, '')).join('\r\n');
+}
