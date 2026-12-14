@@ -10,7 +10,6 @@ import {
   publicOperationsListCaption,
   publicRegistrationNoun,
 } from '../lib/public-registration-cta';
-import EvaScreenSupport from './eva-screen-support';
 import { RegistrationWaitlistOrganizer } from './registration-waitlist';
 import styles from './registration-operations.module.css';
 
@@ -315,7 +314,6 @@ export default function RegistrationOperations({ eventId }: { eventId: string })
       </>}
     </section>
     <RegistrationWaitlistOrganizer eventId={eventId} />
-    <EvaScreenSupport guide="registrations" />
   </main>;
 }
 

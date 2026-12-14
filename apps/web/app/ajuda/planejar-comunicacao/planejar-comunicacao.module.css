@@ -1,0 +1,48 @@
+.layout { display: grid; gap: 2rem; }
+.questions { display: grid; gap: 2rem; min-width: 0; }
+.notice { display: grid; gap: 0.5rem; padding: 1rem; border: 2px dashed var(--color-border-strong); border-radius: var(--radius-field); background: var(--color-surface); color: var(--color-text); overflow-wrap: anywhere; }
+.plannerIntro h2, .boundary h2, .risks h3, .checkpointTitle { margin: 0; min-width: 0; overflow-wrap: anywhere; color: var(--color-text); }
+.plannerLead, .resultNote, .announcement, .checkpointDetail, .boundary p { margin: 0.5rem 0 0; color: var(--color-text); overflow-wrap: anywhere; }
+.result { min-width: 0; display: grid; gap: var(--space-12); }
+.summaryList { margin: var(--space-12) 0 0; display: grid; gap: var(--space-8); }
+.summaryList div { min-width: 0; overflow-wrap: anywhere; }
+.summaryList dt { color: var(--color-text-muted); font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); }
+.summaryList dd { margin: var(--space-4) 0 0; font-weight: var(--font-weight-semibold); }
+.levelLegend { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-12); margin: var(--space-16) 0 0; padding: 0; list-style: none; }
+.levelItem { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); min-width: 0; min-height: var(--space-44); padding: var(--space-8) var(--space-12); border-radius: var(--radius-field); font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); overflow-wrap: anywhere; }
+.actionSection { margin-top: var(--space-16); padding: var(--space-16); border-radius: var(--radius-field); overflow-wrap: anywhere; }
+.actionEssential { border: 2px solid var(--color-text); background: var(--color-surface-subtle); }
+.actionConfirm { border: 2px dashed var(--color-border-strong); background: var(--color-surface); }
+.actionHuman { border: 4px double var(--color-text); background: var(--color-surface-soft); }
+.checkpoints { display: grid; gap: var(--space-12); margin: var(--space-12) 0 0; padding: 0; list-style: none; }
+.checkpoint { min-width: 0; overflow-wrap: anywhere; }
+.checkpointHead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); margin: 0; }
+.attentionIcon { width: var(--space-44); height: var(--space-44); min-width: var(--space-44); min-height: var(--space-44); display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--color-border-strong); border-radius: var(--radius-pill); font-weight: var(--font-weight-bold); }
+.attentionLabel { font-size: var(--font-size-2xs); font-weight: var(--font-weight-bold); }
+.risks { margin-top: var(--space-16); }
+.riskList { list-style: none; margin: var(--space-12) 0 0; padding: 0; display: grid; gap: var(--space-12); }
+.risk { padding: var(--space-16); border: 2px dashed var(--color-border-strong); border-radius: var(--radius-field); overflow-wrap: anywhere; }
+.boundary { margin-block: 1rem; padding: 1rem; border: 2px solid var(--color-border-strong); border-radius: var(--radius-field); background: var(--color-surface); color: var(--color-text); overflow-wrap: anywhere; }
+.nextLinks { margin: 0.75rem 0 0; padding-inline-start: 1.25rem; }
+.nextLinks a { min-height: var(--space-44); min-width: var(--space-44); display: inline-flex; align-items: center; color: var(--color-brand-blue-600); text-underline-offset: 4px; }
+.nextLinks a:hover { color: var(--color-brand-blue-700); text-decoration: underline; }
+.nextLinks a:focus-visible, .restart:focus-visible { outline: 3px solid var(--color-focus-on-light); outline-offset: 3px; }
+.restart { min-height: var(--space-44); min-width: var(--space-44); padding: 0.75rem 1rem; border: 2px solid var(--color-text); border-radius: var(--radius-field); background: var(--color-surface); color: var(--color-text); cursor: pointer; font: inherit; font-weight: var(--font-weight-bold); }
+.restart:hover { background: var(--color-surface-soft); }
+@media (min-width: 60rem) { .layout { grid-template-columns: minmax(0, 1fr) minmax(18rem, 0.8fr); align-items: start; } .result { position: sticky; top: 1rem; } }
+@media (max-width: 768px) { .levelLegend { grid-template-columns: 1fr; } }
+@media (max-width: 360px) { .layout, .questions { gap: 1.25rem; } .restart { width: 100%; } }
+@media (max-width: 320px) { .boundary, .notice, .actionSection, .risk { padding: 0.75rem; } }
+@media (min-width: 1280px) { .actionSection { padding: var(--space-20); } }
+@media (min-width: 1440px) { .layout { gap: 2.5rem; } }
+@media (prefers-reduced-motion: reduce) {
+  .layout,
+  .layout * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+@media (forced-colors: active) { .boundary, .notice, .actionEssential, .actionConfirm, .actionHuman, .risk, .restart { border: 1px solid CanvasText; background: Canvas; color: CanvasText; } .restart:focus-visible, .nextLinks a:focus-visible { outline-color: Highlight; } }
+@media print { .restart { display: none; } }

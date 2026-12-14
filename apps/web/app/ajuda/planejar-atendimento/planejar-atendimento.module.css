@@ -1,0 +1,46 @@
+.layout { display: grid; gap: 2rem; }
+.questions { display: grid; gap: 2rem; min-width: 0; }
+.notice { display: grid; gap: 0.5rem; padding: 1rem; border: 2px dashed var(--color-border-strong); border-radius: var(--radius-field); background: var(--color-surface); color: var(--color-text); overflow-wrap: anywhere; }
+.plannerIntro h2, .boundary h2, .stopTitle, .checkpointTitle { margin: 0; min-width: 0; overflow-wrap: anywhere; color: var(--color-text); }
+.plannerLead, .resultNote, .announcement, .checkpointDetail, .boundary p { margin: 0.5rem 0 0; color: var(--color-text); overflow-wrap: anywhere; }
+.result { min-width: 0; display: grid; gap: var(--space-12); }
+.overall { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); min-width: 0; min-height: var(--space-44); margin: var(--space-8) 0 0; padding: var(--space-12); border-radius: var(--radius-field); color: var(--color-text); font-weight: var(--font-weight-semibold); overflow-wrap: anywhere; }
+.summaryList { margin: var(--space-12) 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-12); }
+.summaryList div { min-width: 0; padding: var(--space-16); border-radius: var(--radius-field); overflow-wrap: anywhere; }
+.summaryList dt { color: var(--color-text-muted); font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); }
+.summaryList dd { margin: var(--space-8) 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); color: var(--color-text); font-weight: var(--font-weight-semibold); overflow-wrap: anywhere; }
+.levelLegend { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-12); margin: var(--space-16) 0 0; padding: 0; list-style: none; }
+.levelItem { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); min-width: 0; min-height: var(--space-44); padding: var(--space-8) var(--space-12); border-radius: var(--radius-field); color: var(--color-text); font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); overflow-wrap: anywhere; }
+.checkpoints { display: grid; gap: var(--space-12); margin: var(--space-16) 0 0; padding: 0; list-style: none; }
+.checkpoint { min-width: 0; padding: var(--space-16); border-radius: var(--radius-field); overflow-wrap: anywhere; }
+.statusPlanned { border: 2px solid var(--color-text); background: var(--color-surface-subtle); }
+.statusLater { border: 2px dashed var(--color-border-strong); background: var(--color-surface); }
+.statusStop { border: 4px double var(--color-text); background: var(--color-surface-soft); }
+.checkpointHead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); margin: 0; color: var(--color-text); }
+.statusIcon { width: var(--space-44); height: var(--space-44); min-width: var(--space-44); min-height: var(--space-44); display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-pill); border: 1px solid var(--color-border-strong); background: var(--color-surface); color: var(--color-text); font-weight: var(--font-weight-bold); }
+.statusLabel { display: inline-flex; align-items: center; min-height: var(--space-24); padding: 0 var(--space-8); border: 1px solid var(--color-text); border-radius: var(--radius-pill); font-size: var(--font-size-2xs); font-weight: var(--font-weight-bold); }
+.stopTitle { margin-top: var(--space-16); font-size: var(--font-size-lg); }
+.boundary { margin-block: 1rem; padding: 1rem; border: 2px solid var(--color-border-strong); border-radius: var(--radius-field); background: var(--color-surface); color: var(--color-text); overflow-wrap: anywhere; }
+.nextLinks { margin: 0.75rem 0 0; padding-inline-start: 1.25rem; }
+.nextLinks a { min-height: var(--space-44); min-width: var(--space-44); display: inline-flex; align-items: center; color: var(--color-brand-blue-600); text-underline-offset: 4px; }
+.nextLinks a:hover { color: var(--color-brand-blue-700); text-decoration: underline; }
+.nextLinks a:focus-visible, .restart:focus-visible { outline: 3px solid var(--color-focus-on-light); outline-offset: 3px; }
+.restart { min-height: var(--space-44); min-width: var(--space-44); padding: 0.75rem 1rem; border: 2px solid var(--color-text); border-radius: var(--radius-field); background: var(--color-surface); color: var(--color-text); cursor: pointer; font: inherit; font-weight: var(--font-weight-bold); }
+.restart:hover { background: var(--color-surface-soft); }
+@media (min-width: 60rem) { .layout { grid-template-columns: minmax(0, 1fr) minmax(18rem, 0.8fr); align-items: start; } .result { position: sticky; top: 1rem; } }
+@media (max-width: 768px) { .summaryList, .levelLegend { grid-template-columns: 1fr; } }
+@media (max-width: 360px) { .layout, .questions { gap: 1.25rem; } .restart { width: 100%; } }
+@media (max-width: 320px) { .boundary, .notice, .overall, .checkpoint { padding: 0.75rem; } }
+@media (min-width: 1280px) { .summaryList { gap: var(--space-16); } }
+@media (min-width: 1440px) { .layout { gap: 2.5rem; } }
+@media (prefers-reduced-motion: reduce) {
+  .layout,
+  .layout * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+@media (forced-colors: active) { .boundary, .notice, .overall, .checkpoint, .restart, .statusPlanned, .statusLater, .statusStop { border: 1px solid CanvasText; background: Canvas; color: CanvasText; } .restart:focus-visible, .nextLinks a:focus-visible { outline-color: Highlight; } }
+@media print { .restart { display: none; } }

@@ -311,3 +311,12 @@ test('label default typography matches measured sans and preview border does not
  assert.match(css,/\.sheet, \.preview \{[^}]*font-family: Arial, Helvetica, sans-serif;/u);
  assert.match(css,/\.preview \{ outline: 1px solid/u);
 });
+
+test('editor de etiqueta desabilita todos os grupos de edição enquanto o POST está pendente', () => {
+ const source=readFileSync(new URL('../components/credential-label-settings.tsx',import.meta.url),'utf8');
+ const fieldsets=[...source.matchAll(/<fieldset\b[^>]*>/gu)];
+ assert.ok(fieldsets.length > 0);
+ for (const [fieldset] of fieldsets) assert.match(fieldset,/disabled=\{busy\}/u);
+ assert.match(source,/setBusy\(true\);[\s\S]*?method: 'POST'/u);
+ assert.match(source,/finally\s*\{[\s\S]*?setBusy\(false\);/u);
+});
