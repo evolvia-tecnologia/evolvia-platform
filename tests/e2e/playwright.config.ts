@@ -37,6 +37,22 @@ if (!baseURL) {
 const veredito = avaliarAmbiente(baseURL);
 if (!veredito.seguro) throw new Error(veredito.motivo);
 
+if (!inventario && process.env.EVOLVIA_E2E_DECLARED_DEPLOY_SHA) {
+  const identificador = /^[a-z0-9_-]+$/i;
+  const formatos = {
+    EVOLVIA_E2E_EMAIL: /^[^@\s]+@[^@\s]+\.[^@\s]+$/,
+    EVOLVIA_E2E_EVENTO_ID: identificador,
+    EVOLVIA_E2E_EVENTO_SLUG: identificador,
+    EVOLVIA_E2E_EVENTO_SLUG_PAGO: identificador,
+  };
+  const invalidas = Object.entries(formatos)
+    .filter(([chave, formato]) => !formato.test(process.env[chave] ?? ''))
+    .map(([chave]) => chave);
+  if (invalidas.length > 0) {
+    throw new Error(`Fixtures de homologação com formato inválido: ${invalidas.join(', ')}`);
+  }
+}
+
 export default defineConfig({
   testDir: './specs',
   // Os testes autenticados escrevem configuracao de etiqueta; serializar evita
