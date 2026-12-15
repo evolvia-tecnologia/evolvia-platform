@@ -125,7 +125,7 @@ export default function ParticipantEntryPage() {
       setNotice('Enviamos um novo link. Confira sua caixa de entrada e também a pasta de spam.');
     } catch (caught) {
       setError(caught instanceof ApiError && caught.status >= 500
-        ? 'O serviço de confirmação está indisponível. Use o protocolo e o documento nesta tela para abrir sua inscrição.'
+        ? 'O serviço de confirmação está indisponível. Tente novamente mais tarde. As inscrições já vinculadas à sua conta continuam disponíveis.'
         : caught instanceof Error ? caught.message : 'Não foi possível enviar o link de confirmação.');
     } finally { setBusy(false); }
   }
@@ -260,11 +260,11 @@ export default function ParticipantEntryPage() {
           {error && <p role="alert" className={styles.error}>{error}</p>}
           <button type="submit" disabled={busy}>{busy ? 'Aguarde…' : mode === 'login' ? 'Entrar nos meus eventos' : 'Criar conta de participante'}</button>
         </form>
-        <p className={styles.accountNote}>Já usa a Evolvia como organizador? <Link href="/login">Entre com a mesma conta</Link> e vincule sua inscrição nesta área.</p>
+        <p className={styles.accountNote}>Já usa a Evolvia como organizador? <Link href="/login">Entre com a mesma conta</Link> e acesse seus eventos nesta área.</p>
       </section>}
       {ready && dashboard && <>
         <div className={styles.heading}>
-          <div><h1>Meus eventos</h1><p>Olá, {dashboard.user.name}. Aqui estão suas inscrições em eventos ativos.</p></div>
+          <div><h1>Meus eventos</h1><p>Olá, {dashboard.user.name}. Escolha o evento que deseja acessar.</p></div>
           <div className={styles.headingActions}><Link className={styles.textButton} href="/acesso">Trocar de área</Link><button type="button" className={styles.textButton} onClick={logout}>Sair da conta</button></div>
         </div>
         {selected ? <>
@@ -272,7 +272,19 @@ export default function ParticipantEntryPage() {
           <ParticipantArea key={selected.slug} slug={selected.slug} initialAccessToken={selected.token} onExit={exitEvent} />
         </> : <>
           {error && <p role="alert" className={styles.error}>{error}</p>}
-          {dashboard.emailVerified && !dashboard.linked && <section className={styles.card} aria-labelledby="link-title">
+          {dashboard.events.length > 0 && <ul className={styles.list}>
+            {dashboard.events.map((item) => <li key={item.slug} className={styles.card}>
+              <h2>{item.name}</h2>
+              <p>{item.startDate ? new Date(item.startDate).toLocaleDateString('pt-BR') : 'Data a confirmar'}{item.venue ? ` · ${item.venue}` : ''}</p>
+              <p>{item.status === 'CONFIRMED' ? 'Inscrição confirmada' : 'Aguardando pagamento'}</p>
+              <button type="button" onClick={() => openEvent(item.slug)} disabled={busy}>Acessar evento</button>
+            </li>)}
+          </ul>}
+          {dashboard.events.length === 0 && <p>Nenhuma inscrição ativa encontrada para esta conta. <Link href="/eventos">Explorar eventos</Link>.</p>}
+          <details className={styles.card}>
+            <summary>Preciso recuperar uma inscrição antiga ou de outro e-mail</summary>
+            <p>Esta opção é apenas para inscrições ainda não vinculadas à conta. Não é necessário informar documento ou protocolo para abrir os eventos listados acima.</p>
+          {dashboard.emailVerified && <section className={styles.card} aria-labelledby="link-title">
             <h2 id="link-title">Encontrar minhas inscrições</h2>
             <p>Já se inscreveu em um evento? Informe o documento usado naquela inscrição. Vamos procurar as inscrições com o e-mail confirmado desta conta: <strong>{dashboard.user.email}</strong>. Se ainda não se inscreveu, <Link href="/eventos">explore os eventos</Link>.</p>
             <form className={styles.form} onSubmit={link}>
@@ -291,7 +303,6 @@ export default function ParticipantEntryPage() {
             </form>
             <p>Se a inscrição foi feita com outro e-mail, entre com a conta correspondente.</p>
           </section>}
-          {(dashboard.linked || !dashboard.emailVerified) && dashboard.events.length === 0 && <p>Nenhuma inscrição ativa encontrada para esta conta.</p>}
           {dashboard.emailVerified && <section className={styles.card} aria-labelledby="history-title">
             <h2 id="history-title">Histórico do documento</h2>
             <p>Depois de trocar o e-mail, o histórico só aparece quando o e-mail que já comprovou o documento confirma o pedido. Digitar o documento de outra pessoa não lista eventos, nomes nem e-mails.</p>
@@ -326,16 +337,7 @@ export default function ParticipantEntryPage() {
               </li>)}
             </ul>}
           </section>}
-          {dashboard.events.length > 0 && <ul className={styles.list}>
-            {dashboard.events.map((item) => <li key={item.slug} className={styles.card}>
-              <h2>{item.name}</h2>
-              <p>{item.startDate ? new Date(item.startDate).toLocaleDateString('pt-BR') : 'Data a confirmar'}{item.venue ? ` · ${item.venue}` : ''}</p>
-              <p>{item.status === 'CONFIRMED' ? 'Inscrição confirmada' : 'Aguardando pagamento'}</p>
-              <button type="button" onClick={() => openEvent(item.slug)} disabled={busy}>Abrir inscrição</button>
-            </li>)}
-          </ul>}
           {!dashboard.emailVerified && <>
-            {dashboard.events.length === 0 && <p><Link href="/eventos">Encontrar eventos</Link></p>}
             <details><summary>Localizar outra inscrição</summary>
               <form className={styles.form} onSubmit={openRegistration}>
             <label>Protocolo da inscrição<input name="protocol" placeholder="EVO-…" autoComplete="off" maxLength={20} required /></label>
@@ -350,6 +352,7 @@ export default function ParticipantEntryPage() {
             {notice && <p role="status">{notice}</p>}
           </>}
           <p>Usou outro e-mail em alguma inscrição? Saia desta conta e entre com o e-mail usado nela.</p>
+          </details>
         </>}
       </>}
     </main>
