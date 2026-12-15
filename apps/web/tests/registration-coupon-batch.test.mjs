@@ -5,13 +5,15 @@ import test from 'node:test';
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8');
 
 test('a tela de benefícios gera o lote e mostra os códigos', async () => {
-  const [page, panel, css] = await Promise.all([
+  const [page, builder, panel, css] = await Promise.all([
     read('../app/eventos/[id]/painel/inscricoes/beneficios/page.tsx'),
+    read('../components/registration-benefits-builder.tsx'),
     read('../components/registration-coupon-batch.tsx'),
     read('../components/registration-coupon-batch.module.css'),
   ]);
   assert.match(page, /RegistrationBenefitsBuilder/u);
-  assert.match(page, /RegistrationCouponBatch eventId=\{id\}/u);
+  assert.match(builder, /paid && <RegistrationCouponBatch eventId=\{eventId\}/u);
+  assert.doesNotMatch(page, /RegistrationCouponBatch/u);
   assert.match(panel, /Gerar cupons em quantidade/u);
   assert.match(panel, /registration-coupon-batches/u);
   assert.match(panel, /Copiar códigos/u);

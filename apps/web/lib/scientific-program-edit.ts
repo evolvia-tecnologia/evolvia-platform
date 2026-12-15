@@ -1,4 +1,4 @@
-import { localDateTimeInputValue } from './event-time-zone';
+import { instantFromZonedDateTime, localDateTimeInputValue, zonedDateTimeInputValue } from './event-time-zone';
 
 export type EditableProgramActivity = {
   id: string;
@@ -9,12 +9,15 @@ export type EditableProgramActivity = {
   spaceId: string | null;
 };
 
-export function programActivityEditForm(activity: EditableProgramActivity) {
+export function programActivityEditForm(activity: EditableProgramActivity, timeZone?: string) {
+  const inputValue = (value: string) => timeZone
+    ? zonedDateTimeInputValue(new Date(value), timeZone)
+    : localDateTimeInputValue(value);
   return {
     title: activity.title,
     activityType: activity.activityType,
-    startAt: localDateTimeInputValue(activity.startAt),
-    endAt: localDateTimeInputValue(activity.endAt),
+    startAt: inputValue(activity.startAt),
+    endAt: inputValue(activity.endAt),
     spaceId: activity.spaceId ?? '',
   };
 }
@@ -22,12 +25,12 @@ export function programActivityEditForm(activity: EditableProgramActivity) {
 export type ProgramActivityEditForm = ReturnType<typeof programActivityEditForm>;
 
 /** Send only changes; preserve original instants (including fractions) on no-op. */
-export function programActivityEditPatch(activity: EditableProgramActivity, form: ProgramActivityEditForm) {
-  const original = programActivityEditForm(activity);
+export function programActivityEditPatch(activity: EditableProgramActivity, form: ProgramActivityEditForm, timeZone?: string) {
+  const original = programActivityEditForm(activity, timeZone);
   const instant = (value: string, previous: string, displayed: string) => {
     if (value === displayed) return previous;
-    const parsed = new Date(value);
-    if (!value || !Number.isFinite(parsed.getTime()) || localDateTimeInputValue(parsed.toISOString()) !== value) {
+    const parsed = timeZone ? instantFromZonedDateTime(value, timeZone) : new Date(value);
+    if (!parsed || !Number.isFinite(parsed.getTime()) || (!timeZone && localDateTimeInputValue(parsed.toISOString()) !== value)) {
       throw new Error('Informe datas e horários válidos para o início e o término da atividade.');
     }
     return parsed.toISOString();

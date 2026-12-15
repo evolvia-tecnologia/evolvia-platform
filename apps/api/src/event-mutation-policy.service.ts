@@ -6,10 +6,14 @@ const FOUNDATION_MUTABLE_STATUSES = new Set<EventStatus>([
   EventStatus.SETUP,
 ]);
 
+export function isFoundationMutable(status: EventStatus): boolean {
+  return FOUNDATION_MUTABLE_STATUSES.has(status);
+}
+
 @Injectable()
 export class EventMutationPolicy {
   assertFoundationMutable(status: EventStatus): void {
-    if (FOUNDATION_MUTABLE_STATUSES.has(status)) return;
+    if (isFoundationMutable(status)) return;
 
     throw new ConflictException({
       code: 'INVALID_EVENT_STATE',

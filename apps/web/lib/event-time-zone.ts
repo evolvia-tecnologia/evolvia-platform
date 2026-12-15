@@ -100,3 +100,29 @@ export function localDateTimeInputValue(value: string | null): string {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
 }
 
+export function zonedDateTimeInputValue(date: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(date);
+  const part = (type: string) => parts.find((entry) => entry.type === type)?.value;
+  return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}:${part('second')}`;
+}
+
+export function instantFromZonedDateTime(value: string, timeZone: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/u.test(value)) return null;
+  const wallTime = value.length === 16 ? `${value}:00` : value;
+  const requested = new Date(`${wallTime}Z`);
+  if (!Number.isFinite(requested.getTime()) || requested.toISOString().slice(0, 19) !== wallTime) return null;
+
+  // Corrija a diferença entre o horário local desejado e o exibido no fuso do evento.
+  // Uma hora inexistente por mudança de offset nunca passa na comparação final.
+  let candidate = requested;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const displayed = zonedDateTimeInputValue(candidate, timeZone);
+    if (displayed === wallTime) return candidate;
+    candidate = new Date(candidate.getTime() + requested.getTime() - Date.parse(`${displayed}Z`));
+  }
+  return null;
+}
+

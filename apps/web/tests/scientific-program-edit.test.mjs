@@ -12,6 +12,19 @@ const editSource = readFileSync(new URL('../lib/scientific-program-edit.ts', imp
 const { programActivityEditForm, programActivityEditPatch } = await import(moduleUrl(editSource.replace("'./event-time-zone'", JSON.stringify(timeUrl))));
 const activity = { id: 'activity-a', title: 'Mesa', activityType: 'Debate', startAt: '2026-10-10T12:10:15.123Z', endAt: '2026-10-10T13:10:15.456Z', spaceId: 'room-a' };
 
+test('programação usa o fuso do congresso para criar, exibir e reagendar a sessão', async () => {
+  const { instantFromZonedDateTime } = await import(timeUrl);
+  const zone = 'America/Sao_Paulo';
+  assert.equal(instantFromZonedDateTime('2027-03-18T09:00', zone)?.toISOString(), '2027-03-18T12:00:00.000Z');
+  const form = programActivityEditForm(activity, zone);
+  assert.equal(form.startAt, '2026-10-10T09:10:15');
+  assert.deepEqual(programActivityEditPatch(activity, form, zone), {});
+  assert.deepEqual(programActivityEditPatch(activity, { ...form, startAt: '2026-10-10T09:00:00' }, zone), {
+    startAt: '2026-10-10T12:00:00.000Z',
+  });
+  assert.equal(instantFromZonedDateTime('2026-03-08T02:30', 'America/New_York'), null);
+});
+
 for (const zone of ['UTC', 'America/Sao_Paulo', 'Asia/Kolkata', 'Pacific/Auckland']) {
   test(`editar em ${zone} preserva instantes, segundos e campos ocultos`, () => {
     const previous = process.env.TZ;
