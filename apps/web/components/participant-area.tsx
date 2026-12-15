@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { downloadCertificatePdf } from '../lib/certificate-pdf-download';
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import EvaScreenSupport from './eva-screen-support';
 import styles from './participant-area.module.css';
 import CredentialQr from './credential-qr';
@@ -14,9 +14,7 @@ import RegistrationRefundRequest from './registration-refund-request';
 import { paymentLabel, registrationLabel, sessionDelay } from './participant-status';
 import type { PaymentStatus, RegistrationStatus } from './participant-status';
 import {
-  publicParticipantAccessLead,
   publicParticipantCodeLabel,
-  publicParticipantHeading,
   publicParticipantStatusLead,
   publicPaymentReceiptHeading,
   publicRegistrationNoun,
@@ -70,7 +68,7 @@ const participantEva = [
 { question: 'Quando a carta aparece?', answer: 'Depois que a comissão aceita ou recusa o seu trabalho. Trabalho em avaliação ainda não tem carta.' },
 { question: 'A carta é um certificado?', answer: 'Não. Ela confirma a decisão do trabalho. Certificado e credencial de entrada são documentos diferentes.' },
 { question: 'A carta sai da plataforma?', answer: 'Não. Ela é gerada na hora com os dados desta inscrição e pode ser lida ou baixada aqui. A EVA não envia e-mail nem parecer.' },
-{ question: 'Onde acho o código?', answer: 'Use o código recebido quando a inscrição foi criada, junto do mesmo documento informado na ficha.' },
+{ question: 'Como acesso outro evento?', answer: 'Volte a Meus eventos e escolha outra inscrição da sua conta.' },
 { question: 'O certificado aparece aqui?', answer: 'Depois de entrar, se a organização tiver liberado e a presença estiver registrada. O download não é cobrado.' },
 ];
 
@@ -101,8 +99,6 @@ function ParticipantAreaView({
   onExit?: (message?: string) => void;
 }) {
   const requestEpoch = useRef(0);
-  const [protocol, setProtocol] = useState('');
-  const [document, setDocument] = useState('');
   const [token, setToken] = useState<string | null>(initialAccessToken ?? null);
   const [area, setArea] = useState<Area | null>(null);
   const [eventProfile, setEventProfile] = useState<{ profileCode: string | null; eventType: string | null }>({
@@ -173,24 +169,6 @@ function ParticipantAreaView({
     }, delay);
     return () => window.clearTimeout(timer);
   }, [area, onExit]);
-
-  async function enter(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true); setError('');
-    try {
-      const sessionResponse = await fetch(`/api/public/events/${encodeURIComponent(slug)}/participant/sessions`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ protocol, identityDocument: document }),
-      });
-      const session = await readJson<{ accessToken?: string; message?: string }>(sessionResponse, 'Não foi possível entrar.');
-      if (!sessionResponse.ok || !session.accessToken) throw new Error(session.message ?? 'Não foi possível entrar.');
-      const areaResponse = await fetch(`/api/public/events/${encodeURIComponent(slug)}/participant/me`, {
-        cache: 'no-store', headers: { authorization: `Bearer ${session.accessToken}` },
-      });
-      const payload = await readJson<Area & { message?: string }>(areaResponse, 'Não foi possível carregar sua inscrição.');
-      if (!areaResponse.ok) throw new Error(payload.message ?? 'Não foi possível carregar sua inscrição.');
-      setToken(session.accessToken); setArea(payload); setDocument('');
-    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Não foi possível entrar.'); }
-    finally { setBusy(false); }
-  }
 
   async function refresh() {
     if (!token || busy) return;
@@ -285,7 +263,7 @@ function ParticipantAreaView({
   async function leave() {
     const activeToken = token;
     requestEpoch.current += 1;
-    setToken(null); setArea(null); setProtocol(''); setDocument(''); setError(''); setBusy(false);
+    setToken(null); setArea(null); setError(''); setBusy(false);
     onExit?.();
     if (!activeToken) return;
     try {
@@ -381,20 +359,11 @@ function ParticipantAreaView({
 
   return <main className={styles.page}>
     <section className={styles.card} aria-labelledby="access-title">
-      <Link href={`/evento/${slug}`}>← Voltar ao evento</Link>
       <p className={styles.eyebrow}>ÁREA DO PARTICIPANTE</p>
-      <h1 id="access-title">{publicParticipantHeading(profileCode, eventType)}</h1>
-      <p>{publicParticipantAccessLead(profileCode, eventType)}</p>
-      <form onSubmit={enter} className={styles.form}>
-        <label>{publicParticipantCodeLabel(profileCode, eventType)}<input autoComplete="off" required maxLength={20} value={protocol} onChange={(event) => setProtocol(event.target.value.toUpperCase())} /></label>
-        <label>CPF ou documento estrangeiro<input autoComplete="off" required maxLength={50} value={document} onChange={(event) => setDocument(event.target.value)} /></label>
-        {error && <p role="alert" className={styles.error}>{error}</p>}
-        <button type="submit" disabled={busy}>{busy ? 'Validando…' : 'Entrar'}</button>
-      </form>
-      <p className={styles.privacy}>O documento é usado somente para validar o acesso e não é armazenado por esta tela.</p>
-      
+      <h1 id="access-title">Acesse seus eventos</h1>
+      <p>Entre na sua conta Evolvia com e-mail e senha e escolha o evento desejado.</p>
+      <Link href="/participante">Acessar meus eventos</Link>
+      {error && <p role="alert" className={styles.error}>{error}</p>}
     </section>
   </main>;
 }
-
-

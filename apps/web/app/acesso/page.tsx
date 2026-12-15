@@ -127,7 +127,7 @@ export default function AccessPage() {
           <span className={styles.icon} aria-hidden="true">01</span>
           <h2 id="participant-title">Área do participante</h2>
           <p>Veja suas inscrições ativas, pagamentos, credenciais de entrada e trabalhos científicos quando o evento oferecer essa função.</p>
-          {participant ? <p className={styles.detail}>{participant.linked ? `${participant.events.length} evento(s) ativo(s) na sua conta` : 'Confirme sua primeira inscrição para reunir seus eventos.'}</p> : <p className={styles.detail}>Não foi possível consultar suas inscrições agora.</p>}
+          {participant ? <p className={styles.detail}>{`${participant.events.length} evento(s) ativo(s) na sua conta`}</p> : <p className={styles.detail}>Não foi possível consultar suas inscrições agora.</p>}
           <Link className={styles.action} href="/participante">Acessar meus eventos</Link>
         </section>
         <section className={styles.card} aria-labelledby="organizer-title">

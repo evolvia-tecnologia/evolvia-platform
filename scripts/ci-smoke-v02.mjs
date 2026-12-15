@@ -1175,9 +1175,23 @@ const renderedParticipantEntry = await requestWeb('/participante');
 assert.match(renderedParticipantEntry.html, /Área do participante/u);
 assert.match(renderedParticipantEntry.html, /Carregando sua conta/u);
 
-const renderedParticipantLogin = await requestWeb(`/evento/${completedEvent.slug}/participante`);
-assert.match(renderedParticipantLogin.html, /Acompanhe sua inscrição/u);
-assert.match(renderedParticipantLogin.html, /Código da inscrição/u);
+// As rotas legadas devem convergir para a conta, sem segunda autenticação.
+for (const suffix of ['participante', 'participante/fila']) {
+  const legacyPath = `/evento/${completedEvent.slug}/${suffix}`;
+  const redirectResponse = await fetch(`${webBaseUrl}${legacyPath}`, {
+    headers: { accept: 'text/html' }, redirect: 'manual',
+  });
+  assert.equal(redirectResponse.status, 307, legacyPath);
+  const location = redirectResponse.headers.get('location');
+  assert.ok(location, legacyPath);
+  assert.equal(new URL(location, webBaseUrl).href, new URL('/participante', webBaseUrl).href, legacyPath);
+  const destination = await requestWeb(legacyPath);
+  assert.equal(new URL(destination.response.url).pathname, '/participante', legacyPath);
+  assert.match(destination.html, /id="participant-main"/u);
+  assert.match(destination.html, /Carregando sua conta/u);
+  assert.doesNotMatch(destination.html, /Acompanhe sua inscrição|Acompanhe seu ingresso|Código da inscrição|CPF ou documento estrangeiro/u);
+}
+console.log('CI_PARTICIPANT_ACCOUNT_REDIRECT_OK: 2/2 rotas legadas convergem para a conta');
 
 const renderedEvent = await requestWeb(`/evento/${completedEvent.slug}`);
 assert.match(renderedEvent.html, /Pular para o conteúdo principal/u);

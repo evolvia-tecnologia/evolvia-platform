@@ -43,7 +43,7 @@ export const EVA_SUPPORT_GUIDES: Record<EvaSupportGuideId, EvaSupportGuide> = {
     context: 'Área do participante',
     intro: 'Posso explicar como entrar, acompanhar a inscrição, usar a credencial e enviar um trabalho, sem olhar os dados de outra pessoa.',
     questions: [
-      { question: 'Como entro na minha inscrição?', answer: 'Na conta, abra o evento. Sem a conta, use o código da inscrição e o mesmo documento informado na ficha. A senha da conta não é pedida nesta conversa.' },
+      { question: 'Como entro na minha inscrição?', answer: 'Entre na sua conta Evolvia com e-mail e senha. Em Meus eventos, escolha o evento que deseja acessar. A EVA não pede sua senha.' },
       { question: 'Onde fica a credencial?', answer: 'Depois da inscrição confirmada, o QR aparece nesta área. Ele vale só para este evento e deve ser mostrado à equipe ou ao totem.' },
       { question: 'Posso corrigir um trabalho?', answer: 'Se o evento científico permitir correção, o botão fica no próprio trabalho. A versão anterior e os pareceres dela permanecem. A nova versão volta para submissão.' },
       { question: 'Você vê meu documento ou pagamento?', answer: keptHere },
