@@ -3,6 +3,8 @@ import {
   assertAbstractWithinEvent,
   assertAuthorRoster,
   AuthorSubmissionPolicyError,
+  authorSubmissionTextLimitError,
+  canAuthorCorrectSubmission,
   countAbstractUnits,
   normalizeAuthorSubmission,
   type AuthorRosterRules,
@@ -129,37 +131,27 @@ test.describe('Fronteiras do evento cientifico @cientifico', () => {
     expect(shouldHideAuthorIdentity('OPEN')).toBe(false);
   });
 
-  // ---- fronteiras que a #628 nomeia e o codigo NAO impoe ------------------
+  const regrasDeTexto = { titleMaxLength: 180, minKeywords: 3, maxKeywords: 5 };
 
-  test('titulo deveria ter limite de 180 caracteres', async ({}, testInfo) => {
-    testInfo.annotations.push({
-      type: 'divergencia-requisito-codigo',
-      description: 'A #628 pede titulo de 180 caracteres. '
-        + 'normalizeAuthorSubmission aceita de 5 a 1000. Nao existe 180 no codigo.',
-    });
-    // 181 caracteres: pelo requisito deveria recusar.
-    expect(
-      () => normalizeAuthorSubmission({ ...base, title: 'T'.repeat(181) }),
-      'Titulo de 181 caracteres foi ACEITO. O limite real e 1000, nao 180 '
-      + '(scientific-author-policy.ts: "O titulo deve ter entre 5 e 1000 caracteres"). '
-      + 'Decidir qual vale: se 180 e requisito, falta impor; se 1000 e o certo, '
-      + 'corrigir a #628. Nao alterei nenhum dos dois.',
-    ).toThrow(AuthorSubmissionPolicyError);
+  test('evento com título de até 180 caracteres recusa o caractere excedente', () => {
+    const limite = normalizeAuthorSubmission({ ...base, title: 'T'.repeat(180) });
+    const excedente = normalizeAuthorSubmission({ ...base, title: 'T'.repeat(181) });
+
+    expect(authorSubmissionTextLimitError(limite, regrasDeTexto)).toBeNull();
+    expect(authorSubmissionTextLimitError(excedente, regrasDeTexto)).toMatch(/título/i);
   });
 
-  test('palavras-chave deveriam exigir de 3 a 5', async ({}, testInfo) => {
-    testInfo.annotations.push({
-      type: 'divergencia-requisito-codigo',
-      description: 'A #628 pede de 3 a 5 palavras-chave. O codigo aceita de 0 a 20: '
-        + 'nao ha minimo nenhum, e o maximo e 20. Lista vazia passa.',
-    });
-    // Lista vazia: pelo requisito deveria recusar.
-    expect(
-      () => normalizeAuthorSubmission({ ...base, keywords: [] }),
-      'Submissao SEM nenhuma palavra-chave foi ACEITA. '
-      + 'A validacao e `keywords.length > 20`, sem minimo, logo [] passa e 20 tambem. '
-      + 'O requisito de 3 a 5 nao esta imposto em lugar nenhum desta politica.',
-    ).toThrow(AuthorSubmissionPolicyError);
+  test('evento com três a cinco palavras-chave respeita as duas fronteiras', () => {
+    for (const quantidade of [2, 3, 5, 6]) {
+      const keywords = Array.from({ length: quantidade }, (_, i) => `termo ${i + 1}`);
+      const submissao = normalizeAuthorSubmission({ ...base, keywords });
+      const erro = authorSubmissionTextLimitError(submissao, regrasDeTexto);
+      if (quantidade === 3 || quantidade === 5) {
+        expect(erro).toBeNull();
+      } else {
+        expect(erro).toMatch(/palavras-chave/i);
+      }
+    }
   });
 
   test('evento configurado para 10 coautores recusa o décimo primeiro', async () => {
@@ -181,24 +173,10 @@ test.describe('Fronteiras do evento cientifico @cientifico', () => {
     expect(() => validar(11)).toThrow(/no máximo 11 autores/iu);
   });
 
-  test('trabalho aceito com alteracoes deveria permitir correcao @gate-permissao', async ({}, testInfo) => {
-    testInfo.annotations.push({
-      type: 'lacuna-confirmada',
-      description: 'ALLOWED_TRANSITIONS define ACCEPTED_WITH_CHANGES: [] — estado '
-        + 'terminal, sem saida. A #628 pede o passo de correcoes depois da avaliacao. '
-        + 'Como esta, o autor nao tem para onde ir: nenhuma transicao sai de '
-        + 'ACCEPTED_WITH_CHANGES, e requiresImmutableSubmittedVersion congela a versao.',
-    });
-    const saidas = (['DRAFT', 'INCOMPLETE', 'SUBMITTED', 'UNDER_REVIEW', 'ACCEPTED', 'REJECTED'] as ScientificSubmissionStatus[])
-      .filter((destino) => canTransitionSubmission('ACCEPTED_WITH_CHANGES', destino));
-    expect(
-      saidas,
-      'ACCEPTED_WITH_CHANGES e terminal: nenhuma transicao sai dele. '
-      + 'O ciclo de correcao pedido pela #628 ("avaliacao, correcoes") nao e '
-      + 'alcancavel por esta maquina de estados. Faltaria algo como '
-      + 'ACCEPTED_WITH_CHANGES -> SUBMITTED (nova versao) ou um estado de revisao '
-      + 'do autor.\n\n'
-      + 'Esta falha e a evidencia da lacuna, nao defeito do teste.',
-    ).not.toEqual([]);
+  test('política do autor permite correção do aceite com alterações @gate-permissao', () => {
+    expect(canAuthorCorrectSubmission('ACCEPTED_WITH_CHANGES')).toBe(true);
+    expect(requiresImmutableSubmittedVersion('ACCEPTED_WITH_CHANGES')).toBe(true);
+    expect(canAuthorCorrectSubmission('ACCEPTED')).toBe(false);
+    expect(canAuthorCorrectSubmission('REJECTED')).toBe(false);
   });
 });

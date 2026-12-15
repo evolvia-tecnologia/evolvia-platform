@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { ParticipantAreaService } from './participant-area.service';
 import { PrismaService } from './prisma.service';
 import { decisionLetterDocument, type DecisionLetterStatus } from './acceptance-letter.policy';
-import { AuthorSubmissionPolicyError, assertAuthorRoster, assertModalityWindowOpen, composeModalityAbstract, normalizeAuthorDraft, normalizeAuthorSubmission, normalizeSubmissionKey, publicModalityWindow, type AuthorSubmissionInput } from './scientific-author-policy';
+import { AuthorSubmissionPolicyError, assertAuthorRoster, assertModalityWindowOpen, authorSubmissionTextLimitError, canAuthorCorrectSubmission, composeModalityAbstract, normalizeAuthorDraft, normalizeAuthorSubmission, normalizeSubmissionKey, publicModalityWindow, type AuthorSubmissionInput } from './scientific-author-policy';
 import { authorIdentitySnapshot, readAuthorIdentity } from './scientific-author-snapshot';
 import { ScientificFileStorage } from './scientific-file.storage';
 import { validateScientificPdf } from './registration-terms-document.policy';
@@ -13,11 +13,6 @@ import { DEFAULT_PRESENTATION_FORMATS, readPresentationFormats } from './scienti
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const SUBMISSION_ID = /^[a-z0-9]{10,40}$/u;
 const VERSION_NUMBER = /^[1-9][0-9]{0,9}$/u;
-const CORRECTABLE_STATUSES = new Set<ScientificSubmissionStatus>([
-  ScientificSubmissionStatus.SUBMITTED,
-  ScientificSubmissionStatus.UNDER_REVIEW,
-  ScientificSubmissionStatus.ACCEPTED_WITH_CHANGES,
-]);
 
 @Injectable()
 export class ScientificAuthorService {
@@ -339,10 +334,8 @@ export class ScientificAuthorService {
           });
           if (!config) throw new ConflictException('Submissões ainda não configuradas.');
           const file = this.submissionFile(config.requireFile, rawInput);
-          if (input.title.length > config.titleMaxLength) throw new BadRequestException('Título acima do limite deste evento.');
-          if (input.keywords.length < config.minKeywords || input.keywords.length > config.maxKeywords) {
-            throw new BadRequestException('A quantidade de palavras-chave não atende às regras do evento.');
-          }
+          const textLimitError = authorSubmissionTextLimitError(input, config);
+          if (textLimitError) throw new BadRequestException(textLimitError);
           const presentationFormats = readPresentationFormats(config.presentationFormats, DEFAULT_PRESENTATION_FORMATS);
           const presentation = presentationFormats.find((item) => item.code === input.presentationFormatCode);
           if (config.requirePresentationSuggestion) {
@@ -715,7 +708,7 @@ export class ScientificAuthorService {
             select: { id: true, status: true, currentVersion: true, modalityId: true },
           });
           if (!submission) throw new NotFoundException('Trabalho não encontrado.');
-          if (!CORRECTABLE_STATUSES.has(submission.status)) {
+          if (!canAuthorCorrectSubmission(submission.status)) {
             throw new ConflictException('Este trabalho já foi decidido e não aceita nova versão.');
           }
           const config = await tx.scientificSubmissionConfig.findUnique({
@@ -743,10 +736,8 @@ export class ScientificAuthorService {
           }
           this.assertWindow(modality.rules);
           const file = this.submissionFile(config.requireFile, rawInput);
-          if (input.title.length > config.titleMaxLength) throw new BadRequestException('Título acima do limite deste evento.');
-          if (input.keywords.length < config.minKeywords || input.keywords.length > config.maxKeywords) {
-            throw new BadRequestException('A quantidade de palavras-chave não atende às regras do evento.');
-          }
+          const textLimitError = authorSubmissionTextLimitError(input, config);
+          if (textLimitError) throw new BadRequestException(textLimitError);
           const presentationFormats = readPresentationFormats(config.presentationFormats, DEFAULT_PRESENTATION_FORMATS);
           const presentation = presentationFormats.find((item) => item.code === input.presentationFormatCode);
           if (config.requirePresentationSuggestion) {
