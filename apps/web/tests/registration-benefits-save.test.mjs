@@ -17,6 +17,7 @@ const modules = {
   '../lib/api': apiUrl,
   '../lib/benefit-api-feedback': data(compile('../lib/benefit-api-feedback.ts')),
   '../lib/benefit-save-lock': data(compile('../lib/benefit-save-lock.ts')),
+  './registration-coupon-batch': data('export default "coupon-batch";'),
   './registration-benefits-builder.module.css': data('export default new Proxy({},{get:(_,key)=>key})'),
 };
 const source = compile('../components/registration-benefits-builder.tsx').replace(/from ['"]([^'"]+)['"]/g, (_, key) => 'from ' + JSON.stringify(modules[key]));
@@ -69,6 +70,7 @@ test('o rodapé salva uma vez, recupera o erro e só confirma a lista devolvida'
   try {
     const marked = api.calls.length;
     let tree = await boot();
+    assert.ok(nodes(tree).some((node) => node.type === 'coupon-batch'));
     assert.match(text(tree), /Este código está esgotado/);
     assert.equal(footerSave(tree).props.disabled, true);
     nodes(tree).find((node) => node.props?.id === 'benefit-0-name').props.onChange({ target: { value: 'Convite da organização' } });
@@ -136,6 +138,7 @@ test('o rodapé salva uma vez, recupera o erro e só confirma a lista devolvida'
 test('evento gratuito oferece convite e não oferece desconto comercial', async () => {
   try {
     const tree = await boot('FREE');
+    assert.ok(nodes(tree).every((node) => node.type !== 'coupon-batch'));
     const add = nodes(tree).filter((node) => node.type === 'button' && node.props.type === 'button');
     const coupon = add.find((node) => text(node).includes('Cupom'));
     const invitationButton = add.find((node) => text(node).includes('Convite'));
