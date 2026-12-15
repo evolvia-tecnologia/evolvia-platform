@@ -32,7 +32,6 @@ test('páginas públicas e o sitemap usam o helper com timeout', async () => {
     '../app/sitemap.ts',
     '../app/evento/[slug]/inscricao/page.tsx',
     '../app/evento/[slug]/inscricao/fila/page.tsx',
-    '../app/evento/[slug]/participante/page.tsx',
   ];
   const sources = await Promise.all(files.map((path) => readFile(new URL(path, import.meta.url), 'utf8')));
   for (const [path, source] of files.map((path, index) => [path, sources[index]])) {
@@ -43,4 +42,12 @@ test('páginas públicas e o sitemap usam o helper com timeout', async () => {
   assert.match(sources[0], /publicApiSignal\(\)/u);
   assert.match(sources[1], /publicApiUrl\(`\/public\/events\?\$\{params\.toString\(\)\}`\)/u);
   assert.match(sources[2], /publicApiUrl\('\/public\/events\/meta\/sitemap'\)/u);
+});
+
+test('rotas legadas do participante redirecionam sem consultar a API pública', async () => {
+  for (const path of ['../app/evento/[slug]/participante/page.tsx', '../app/evento/[slug]/participante/fila/page.tsx']) {
+    const source = await readFile(new URL(path, import.meta.url), 'utf8');
+    assert.match(source, /redirect\('\/participante'\)/u);
+    assert.doesNotMatch(source, /public-api|fetch\(/u);
+  }
 });

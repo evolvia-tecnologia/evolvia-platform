@@ -41,12 +41,12 @@ test('rotas legadas do participante e da fila convergem para Meus eventos', asyn
   assert.match(helper, /EMPTY_PUBLIC_EVENT_PROFILE/u);
 });
 
-test('formulário e área do participante já oferecem retorno ao evento nos estados sem sessão', async () => {
+test('ficha pública retorna ao evento e área sem sessão retorna à conta', async () => {
   const [form, area] = await Promise.all([
     read('components/public-registration-form.tsx'),
     read('components/participant-area.tsx'),
   ]);
   assert.match(form, /Inscrição indisponível[\s\S]*Voltar ao evento/u);
   assert.match(form, /← Voltar ao evento/u);
-  assert.match(area, /← Voltar ao evento/u);
+  assert.match(area, /<Link href="\/participante">Acessar meus eventos<\/Link>/u);
 });
