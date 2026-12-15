@@ -17,6 +17,7 @@ import {
 import InternationalPhoneInput from './international-phone-input';
 import { updateRegistrationAnswer } from '../lib/registration-input';
 import CheckInConsole from './check-in-console';
+import { showsEntertainmentNavigation } from '../lib/event-flow';
 import CredentialLabel, { CredentialLabelData, credentialLabelLayout } from './credential-label';
 import CredentialLabelSettings, { LabelSettings } from './credential-label-settings';
 import CredentialCategoryTemplates, { type CategoryLabelTemplate } from './credential-category-templates';
@@ -864,7 +865,7 @@ function EventDeskSession({ eventId, initialMode }: { eventId: string; initialMo
 
       {mode === 'kit-report' && capabilities.has('material_delivery') && <KitReport eventId={eventId} organizer={organizer} />}
 
-      {mode === 'reader' && <CheckInConsole eventId={eventId} embedded />}
+      {mode === 'reader' && <CheckInConsole eventId={eventId} embedded showOperationsAvailable={organizer && showsEntertainmentNavigation(context.event.profileCode, context.event.eventType)} />}
 
       {(mode === 'report' || mode === 'print' || mode === 'raffle') && <CredentialOperations key={`${eventId}:${mode}`}
         eventId={eventId}

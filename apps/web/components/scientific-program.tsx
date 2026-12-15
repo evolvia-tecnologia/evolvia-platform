@@ -7,7 +7,8 @@ import { api, getToken } from '../lib/api';
 import { programActivityEditForm, programActivityEditPatch, type ProgramActivityEditForm } from '../lib/scientific-program-edit';
 import ScientificEvaHelp from './scientific-eva-help';
 import ScientificProgramAgenda from './scientific-program-agenda';
-import { agendaStatusLabel } from '../lib/scientific-program-agenda';
+import { agendaHour, agendaStatusLabel, agendaTimeZone } from '../lib/scientific-program-agenda';
+import { eventDateTimeInstant, formatEventDate } from '../lib/event-time-zone';
 import styles from './scientific-program.module.css';
 
 type Space = {
@@ -112,15 +113,10 @@ const participationTypes = [
   ['OTHER', 'Outra função'],
 ] as const;
 
-function dateTimeLabel(value: string): string {
-  return new Intl.DateTimeFormat('pt-BR', {
-    day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
-  }).format(new Date(value));
-}
-
 export default function ScientificProgram({ eventId }: { eventId: string }) {
   const router = useRouter();
   const [payload, setPayload] = useState<ProgramPayload | null>(null);
+  const timeZone = agendaTimeZone(payload?.event.timeZone);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState('');
   const [error, setError] = useState('');
@@ -149,7 +145,7 @@ export default function ScientificProgram({ eventId }: { eventId: string }) {
     if (!editing || saving) return;
     setEditError(''); setNotice('');
     try {
-      const changes = programActivityEditPatch(editing.activity, editing.form);
+      const changes = programActivityEditPatch(editing.activity, editing.form, timeZone);
       if (!Object.keys(changes).length) { closeEditor(); return; }
       setSaving(`edit:${editing.activity.id}`);
       const result = await api<ProgramPayload>(`/scientific-events/${eventId}/program/activities/${editing.activity.id}`, {
@@ -245,13 +241,13 @@ export default function ScientificProgram({ eventId }: { eventId: string }) {
   async function submitActivity(event: FormEvent) {
     event.preventDefault();
     setError('');
-    const startAt = new Date(activityForm.startAt);
-    const endAt = new Date(activityForm.endAt);
-    if (!activityForm.startAt || !activityForm.endAt || !Number.isFinite(startAt.getTime()) || !Number.isFinite(endAt.getTime())) {
-      setError('Informe datas e horários válidos para o início e o término da atividade.');
+    const startAt = eventDateTimeInstant(activityForm.startAt, timeZone);
+    const endAt = eventDateTimeInstant(activityForm.endAt, timeZone);
+    if (!startAt || !endAt) {
+      setError('Informe datas e horários válidos e inequívocos no fuso do evento.');
       return;
     }
-    if (endAt <= startAt) {
+    if (Date.parse(endAt) <= Date.parse(startAt)) {
       setError('O término da atividade deve ser posterior ao início.');
       return;
     }
@@ -262,8 +258,8 @@ export default function ScientificProgram({ eventId }: { eventId: string }) {
         body: JSON.stringify({
           title: activityForm.title,
           activityType: activityForm.activityType,
-          startAt: startAt.toISOString(),
-          endAt: endAt.toISOString(),
+          startAt,
+          endAt,
           spaceId: activityForm.spaceId || undefined,
           description: activityForm.description || undefined,
           taxonomyAreaId: activityForm.taxonomyAreaId || undefined,
@@ -357,7 +353,7 @@ export default function ScientificProgram({ eventId }: { eventId: string }) {
         const activity = payload.activities.find((item) => item.id === id);
         if (!activity) return;
         editOpener.current = opener; setEditError(''); setNotice('');
-        setEditing({ activity, form: programActivityEditForm(activity) });
+        setEditing({ activity, form: programActivityEditForm(activity, timeZone) });
       }} />
 
       <div className={styles.steps} aria-label="Etapas da programação">
@@ -381,6 +377,7 @@ export default function ScientificProgram({ eventId }: { eventId: string }) {
         <article className={styles.cardWide}>
           <div className={styles.cardHead}><div><span className={styles.step}>QUANDO + O QUE ACONTECE?</span><h2>Crie uma atividade</h2><p>Informe primeiro título, tipo, data/horário e espaço. Os detalhes científicos podem ficar para depois.</p></div></div>
           <form onSubmit={submitActivity} className={styles.form}>
+            <p>Horários no fuso do evento ({timeZone}).</p>
             <div className={styles.twoCols}>
               <label>Título da atividade <small>Ex.: Novas diretrizes em insuficiência cardíaca</small><input required value={activityForm.title} onChange={(e) => setActivityForm({ ...activityForm, title: e.target.value })} placeholder="Novas diretrizes em insuficiência cardíaca" /></label>
               <label>Tipo da atividade <small>Ex.: Mesa-redonda</small><input required value={activityForm.activityType} onChange={(e) => setActivityForm({ ...activityForm, activityType: e.target.value })} /></label>
@@ -424,7 +421,7 @@ export default function ScientificProgram({ eventId }: { eventId: string }) {
           {!payload.activities.length ? <div className={styles.empty}>Crie a primeira atividade para visualizar a grade.</div> : <div className={styles.activityList}>{payload.activities.map((activity) => {
             const related = payload.conflicts.filter((item) => item.entityIds?.includes(activity.id));
             return <article className={styles.activity} key={activity.id}>
-              <div className={styles.activityMain}><span>{dateTimeLabel(activity.startAt)}–{new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' }).format(new Date(activity.endAt))}</span><h3>{activity.title}</h3><p>{activity.activityType} · {activity.space?.name ?? 'Espaço ainda não definido'}</p><p className={styles.confirmedWork}>{activity.submission ? <>Trabalho confirmado: {activity.submission.title}{activity.submission.stationPublicCode != null && <> · código {activity.submission.stationPublicCode}</>}</> : 'Nenhum trabalho científico vinculado.'}</p><div className={styles.people}>{activity.participants.map((participant) => <span key={participant.id}>{participant.person.name}</span>)}</div>
+              <div className={styles.activityMain}><span>{formatEventDate(activity.startAt, timeZone, { day: '2-digit', month: '2-digit' })}, {agendaHour(activity.startAt, timeZone)}–{agendaHour(activity.endAt, timeZone)}</span><h3>{activity.title}</h3><p>{activity.activityType} · {activity.space?.name ?? 'Espaço ainda não definido'}</p><p className={styles.confirmedWork}>{activity.submission ? <>Trabalho confirmado: {activity.submission.title}{activity.submission.stationPublicCode != null && <> · código {activity.submission.stationPublicCode}</>}</> : 'Nenhum trabalho científico vinculado.'}</p><div className={styles.people}>{activity.participants.map((participant) => <span key={participant.id}>{participant.person.name}</span>)}</div>
                 <form key={`${activity.id}:${activity.submission?.id ?? 'none'}`} className={styles.workForm} aria-label={`Vínculo do trabalho científico de ${activity.title}`} onSubmit={(event) => saveWork(event, activity)}>
                   <label>Trabalho científico aceito
                     <select name="submissionId" defaultValue={activity.submission?.id ?? ''}>
@@ -448,7 +445,7 @@ export default function ScientificProgram({ eventId }: { eventId: string }) {
                     editOpener.current = event.currentTarget;
                     setEditError('');
                     setNotice('');
-                    setEditing({ activity, form: programActivityEditForm(activity) });
+                    setEditing({ activity, form: programActivityEditForm(activity, timeZone) });
                   }}
                 >Editar ou reagendar<span className={styles.srOnly}> {activity.title}</span></button>
                 <button
@@ -466,7 +463,7 @@ export default function ScientificProgram({ eventId }: { eventId: string }) {
               </div>
               {editing?.activity.id === activity.id && <form onSubmit={saveEdit} className={`${styles.form} ${styles.editForm}`} aria-labelledby={`edit-heading-${activity.id}`}>
                 <h4 id={`edit-heading-${activity.id}`}>Editar ou reagendar: {activity.title}</h4>
-                <p>Horários no fuso deste navegador ({Intl.DateTimeFormat().resolvedOptions().timeZone}). Ao salvar, a atividade volta a rascunho para nova revisão{activity.status === 'PUBLISHED' && ' e sai da página do evento até ser publicada de novo'}. Pessoas e detalhes científicos são preservados.</p>
+                <p>Horários no fuso do evento ({timeZone}). Ao salvar, a atividade volta a rascunho para nova revisão{activity.status === 'PUBLISHED' && ' e sai da página do evento até ser publicada de novo'}. Pessoas e detalhes científicos são preservados.</p>
                 {editError && <div className={styles.error} role="alert">{editError}</div>}
                 <fieldset disabled={Boolean(saving)} className={styles.editFields}>
                   <legend className={styles.srOnly}>Dados da atividade</legend>

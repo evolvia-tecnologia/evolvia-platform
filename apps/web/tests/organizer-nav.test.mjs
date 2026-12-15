@@ -92,3 +92,15 @@ test('posto omite kits e nova inscrição sem capacidade', () => {
   assert.equal(ids.includes('desk-register'), false);
   assert.equal(ids.includes('desk-kit'), false);
 });
+
+test('relatórios mostram um único destino para Visão consolidada', () => {
+  const groups = mod.buildOrganizerNav({
+    eventId: 'demo',
+    capabilities: ['registration', 'credential'],
+    profileCode: 'SCIENTIFIC_EVENT',
+    isShow: false,
+  });
+  const reports = groups.find((group) => group.id === 'relatorios');
+  const links = [reports.hub, ...reports.items].filter(Boolean);
+  assert.equal(links.filter((link) => link.href.endsWith('/relatorios/visao-geral')).length, 1);
+});

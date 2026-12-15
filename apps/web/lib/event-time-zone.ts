@@ -100,3 +100,35 @@ export function localDateTimeInputValue(value: string | null): string {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
 }
 
+
+/** Civil time for datetime-local controls, independent of the browser's zone. */
+export function eventDateTimeInputValue(value: Date | string, timeZone: string | null): string {
+  const date = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(date.getTime())) return '';
+  const parts = formatterWithFallback('en-CA', timeZone, {
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(date);
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value ?? '';
+  return `${part('year').padStart(4, '0')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}:${part('second')}`;
+}
+
+/** Resolve a civil time in the event zone. Missing or repeated DST times need correction. */
+export function eventDateTimeInstant(value: string, timeZone: string | null): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/u.test(value)) return null;
+  const civil = value.length === 16 ? `${value}:00` : value;
+  const naive = Date.parse(`${civil}Z`);
+  if (!Number.isFinite(naive)) return null;
+
+  const day = 24 * 60 * 60_000;
+  const candidates = new Set<number>();
+  // Sample both sides of a possible offset change, then verify each round trip.
+  for (const probe of [naive - day, naive, naive + day]) {
+    const zoned = Date.parse(`${eventDateTimeInputValue(new Date(probe), timeZone)}Z`);
+    const instant = naive - (zoned - probe);
+    if (eventDateTimeInputValue(new Date(instant), timeZone) === civil) candidates.add(instant);
+  }
+  if (candidates.size !== 1) return null;
+  const [instant] = candidates;
+  return new Date(instant).toISOString();
+}

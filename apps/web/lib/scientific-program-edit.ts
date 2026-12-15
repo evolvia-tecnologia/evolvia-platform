@@ -1,4 +1,4 @@
-import { localDateTimeInputValue } from './event-time-zone';
+import { eventDateTimeInputValue, eventDateTimeInstant } from './event-time-zone';
 
 export type EditableProgramActivity = {
   id: string;
@@ -9,12 +9,12 @@ export type EditableProgramActivity = {
   spaceId: string | null;
 };
 
-export function programActivityEditForm(activity: EditableProgramActivity) {
+export function programActivityEditForm(activity: EditableProgramActivity, timeZone: string | null) {
   return {
     title: activity.title,
     activityType: activity.activityType,
-    startAt: localDateTimeInputValue(activity.startAt),
-    endAt: localDateTimeInputValue(activity.endAt),
+    startAt: eventDateTimeInputValue(activity.startAt, timeZone),
+    endAt: eventDateTimeInputValue(activity.endAt, timeZone),
     spaceId: activity.spaceId ?? '',
   };
 }
@@ -22,15 +22,13 @@ export function programActivityEditForm(activity: EditableProgramActivity) {
 export type ProgramActivityEditForm = ReturnType<typeof programActivityEditForm>;
 
 /** Send only changes; preserve original instants (including fractions) on no-op. */
-export function programActivityEditPatch(activity: EditableProgramActivity, form: ProgramActivityEditForm) {
-  const original = programActivityEditForm(activity);
+export function programActivityEditPatch(activity: EditableProgramActivity, form: ProgramActivityEditForm, timeZone: string | null) {
+  const original = programActivityEditForm(activity, timeZone);
   const instant = (value: string, previous: string, displayed: string) => {
     if (value === displayed) return previous;
-    const parsed = new Date(value);
-    if (!value || !Number.isFinite(parsed.getTime()) || localDateTimeInputValue(parsed.toISOString()) !== value) {
-      throw new Error('Informe datas e horários válidos para o início e o término da atividade.');
-    }
-    return parsed.toISOString();
+    const parsed = eventDateTimeInstant(value, timeZone);
+    if (!parsed) throw new Error('Informe datas e horários válidos e inequívocos no fuso do evento.');
+    return parsed;
   };
   const startAt = instant(form.startAt, activity.startAt, original.startAt);
   const endAt = instant(form.endAt, activity.endAt, original.endAt);

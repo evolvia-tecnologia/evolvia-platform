@@ -455,15 +455,6 @@ export function buildOrganizerNav(ctx: OrganizerNavContext): OrganizerNavGroup[]
   groups.push({
     id: 'relatorios',
     label: 'Relatórios',
-    hub: {
-      id: 'reports-hub',
-      label: 'Visão consolidada',
-      description: 'Indicadores, recortes e exportações',
-      href: reportHref(eventId, 'visao-geral'),
-      // Destaque aria-current fica no item de submenu com o mesmo destino.
-      match: () => false,
-      icon: '▥',
-    },
     items: reportItems,
   });
 

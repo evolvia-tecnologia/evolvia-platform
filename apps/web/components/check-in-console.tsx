@@ -17,7 +17,7 @@ function formatWhen(value: string) {
   return date.toLocaleString('pt-BR');
 }
 
-export default function CheckInConsole({ eventId, embedded = false }: { eventId: string; embedded?: boolean }) {
+export default function CheckInConsole({ eventId, embedded = false, showOperationsAvailable = false }: { eventId: string; embedded?: boolean; showOperationsAvailable?: boolean }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -233,7 +233,7 @@ export default function CheckInConsole({ eventId, embedded = false }: { eventId:
           <li>Siga para a próxima pessoa. Quem não tiver a etiqueta pode ser encontrado na busca do posto.</li>
         </ol>
         {eventId && <Link href={`/eventos/${eventId}/painel/inscricoes`}>Consultar inscrições recebidas</Link>}
-        {eventId && <Link href={`/eventos/${eventId}/painel/show`}>Ver relatórios de ingressos, acessos e catracas</Link>}
+        {eventId && showOperationsAvailable && <Link href={`/eventos/${eventId}/painel/show`}>Ver relatórios de ingressos, acessos e catracas</Link>}
       </aside>
     </div>
   </main>;

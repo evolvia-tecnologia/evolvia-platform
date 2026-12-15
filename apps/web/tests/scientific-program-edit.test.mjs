@@ -9,7 +9,11 @@ const moduleUrl = (source) => `data:text/javascript;base64,${Buffer.from(ts.tran
 }).outputText).toString('base64')}`;
 const timeUrl = moduleUrl(readFileSync(new URL('../lib/event-time-zone.ts', import.meta.url), 'utf8'));
 const editSource = readFileSync(new URL('../lib/scientific-program-edit.ts', import.meta.url), 'utf8');
-const { programActivityEditForm, programActivityEditPatch } = await import(moduleUrl(editSource.replace("'./event-time-zone'", JSON.stringify(timeUrl))));
+const { eventDateTimeInstant } = await import(timeUrl);
+const { programActivityEditForm: editForm, programActivityEditPatch: editPatch } = await import(moduleUrl(editSource.replace("'./event-time-zone'", JSON.stringify(timeUrl))));
+const eventZone = 'America/Sao_Paulo';
+const programActivityEditForm = (activity) => editForm(activity, eventZone);
+const programActivityEditPatch = (activity, form) => editPatch(activity, form, eventZone);
 const activity = { id: 'activity-a', title: 'Mesa', activityType: 'Debate', startAt: '2026-10-10T12:10:15.123Z', endAt: '2026-10-10T13:10:15.456Z', spaceId: 'room-a' };
 
 for (const zone of ['UTC', 'America/Sao_Paulo', 'Asia/Kolkata', 'Pacific/Auckland']) {
@@ -18,6 +22,7 @@ for (const zone of ['UTC', 'America/Sao_Paulo', 'Asia/Kolkata', 'Pacific/Aucklan
     process.env.TZ = zone;
     try {
       const form = programActivityEditForm(activity);
+      assert.equal(form.startAt, '2026-10-10T09:10:15');
       assert.deepEqual(programActivityEditPatch(activity, form), {});
       assert.deepEqual(programActivityEditPatch(activity, { ...form, title: 'Novo título' }), { title: 'Novo título' });
       const changedStart = new Date(new Date(activity.startAt).getTime() + 60_000).toISOString();
@@ -44,12 +49,16 @@ test('recusa intervalo inválido e título vazio sem mutar a atividade', () => {
   assert.deepEqual(activity, snapshot);
 });
 
-test('preserva horário ambíguo original e recusa horário inexistente na mudança de verão', () => {
-  const previous = process.env.TZ;
-  process.env.TZ = 'America/New_York';
-  try {
-    const repeated = { ...activity, startAt: '2026-11-01T06:30:00.123Z', endAt: '2026-11-01T07:30:00.456Z' };
-    assert.deepEqual(programActivityEditPatch(repeated, programActivityEditForm(repeated)), {});
-    assert.throws(() => programActivityEditPatch(activity, { ...programActivityEditForm(activity), startAt: '2026-03-08T02:30:00' }), /datas e horários válidos/);
-  } finally { if (previous === undefined) delete process.env.TZ; else process.env.TZ = previous; }
+test('preserva o instante original em hora repetida e recusa reagendamento ambíguo ou inexistente', () => {
+  const zone = 'America/New_York';
+  const repeated = { ...activity, startAt: '2026-11-01T06:30:00.123Z', endAt: '2026-11-01T07:30:00.456Z' };
+  assert.deepEqual(editPatch(repeated, editForm(repeated, zone), zone), {});
+  assert.throws(() => editPatch(repeated, { ...editForm(repeated, zone), startAt: '2026-11-01T01:31:00' }, zone), /horários válidos/);
+  assert.equal(eventDateTimeInstant('2026-03-08T02:30', zone), null);
+});
+
+test('criar e reagendar usam a hora do congresso', () => {
+  assert.equal(eventDateTimeInstant('2027-03-18T09:00', eventZone), '2027-03-18T12:00:00.000Z');
+  assert.equal(eventDateTimeInstant('2027-03-18T09:00', 'Asia/Kolkata'), '2027-03-18T03:30:00.000Z');
+  assert.equal(eventDateTimeInstant('2027-02-31T09:00', eventZone), null);
 });

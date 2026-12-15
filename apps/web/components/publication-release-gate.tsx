@@ -108,6 +108,11 @@ export default function PublicationReleaseGate({
       <li data-active={normalizedStatus === 'PUBLISHED'} aria-current={normalizedStatus === 'PUBLISHED' ? 'step' : undefined}>4. Publicação</li>
     </ol>
 
+    {normalizedStatus !== 'PUBLISHED' && <p className={styles.explanation}>
+      Para receber inscrições, anexe o PDF dos termos e preserve a versão da ficha antes de publicar.
+      {' '}<Link href={`/eventos/${eventId}/painel/inscricoes/ficha`}>Revisar ficha e termos da inscrição</Link>.
+    </p>}
+
     <div className={styles.checklist}>
       <div>
         <h3>Checklist verificável</h3>
