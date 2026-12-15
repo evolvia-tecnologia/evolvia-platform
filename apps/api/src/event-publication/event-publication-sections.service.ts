@@ -290,7 +290,7 @@ export class EventPublicationSectionsService {
 
   private requireSectionsMutationAllowed(role: MembershipRole, eventStatus: EventStatus): void {
     if (!canMutateEventPublication({ role, eventStatus, mutation: 'UPDATE_SECTIONS' })) {
-      throw new ConflictException('As seções da Divulgação estão congeladas neste estado do evento.');
+      throw new ConflictException('A edição das seções exige um estado de evento válido e um papel autorizado.');
     }
   }
 

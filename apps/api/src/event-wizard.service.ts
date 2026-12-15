@@ -121,13 +121,14 @@ export class EventWizardService {
       : {};
     // Datas/local/fuso e áreas vêm do Event quando gravados: o rascunho parcial
     // na sessão não pode apagar o que o organizador já confirmou no banco.
+    const published = event.status === EventStatus.PUBLISHED;
     const answers = normalizeWizardAnswers({
       ...stored,
-      startDate: event.startDate?.toISOString() ?? stored.startDate ?? null,
-      endDate: event.endDate?.toISOString() ?? stored.endDate ?? null,
-      timeZone: event.timeZone ?? stored.timeZone,
+      startDate: event.startDate?.toISOString() ?? (published ? null : stored.startDate ?? null),
+      endDate: event.endDate?.toISOString() ?? (published ? null : stored.endDate ?? null),
+      timeZone: event.timeZone ?? (published ? undefined : stored.timeZone),
       datesPending: event.startDate ? false : stored.datesPending,
-      venue: event.venue ?? stored.venue ?? null,
+      venue: event.venue ?? (published ? null : stored.venue ?? null),
       venuePending: event.venue ? false : stored.venuePending,
       subjectAreas: event.subjectAreas.length > 0 ? event.subjectAreas : stored.subjectAreas,
     });
@@ -166,13 +167,13 @@ export class EventWizardService {
     this.mutationPolicy.assertFoundationMutable(event.status);
     const answers = this.normalizeAnswersForEvent(event, dto.answers);
     // Corpo parcial: validar e gravar o intervalo RESULTANTE, não só o pedido.
-    const agenda = agendaResultante(answers, event);
+    const agenda = this.resolveWizardAgenda(event, answers);
     const saveIssues = getAgendaSaveIssues(agenda);
     if (saveIssues.length > 0) throw new BadRequestException(saveIssues);
 
     await this.prisma.$transaction(async (tx) => {
-      const sessionAnswers = await this.persistEventData(tx, event.id, answers, agenda);
-      await this.auditTimeZoneChange(tx, userId, event, answers);
+      const sessionAnswers = await this.persistEventData(tx, event, answers, agenda);
+      if (event.status !== EventStatus.PUBLISHED) await this.auditTimeZoneChange(tx, userId, event, answers);
       await this.syncCapabilities(tx, event.id, answers.capabilities ?? []);
 
       const updated = await tx.eventWizardSession.updateMany({
@@ -186,7 +187,9 @@ export class EventWizardService {
           currentStep: dto.currentStep,
           answers: sessionAnswers as Prisma.InputJsonValue,
           completionPercent: getWizardCompletion(sessionAnswers),
-          status: WizardSessionStatus.ACTIVE,
+          ...(event.status === EventStatus.DRAFT || event.status === EventStatus.SETUP
+            ? { status: WizardSessionStatus.ACTIVE }
+            : {}),
           lastSavedAt: new Date(),
           revision: { increment: 1 },
         },
@@ -207,7 +210,7 @@ export class EventWizardService {
     const event = await this.requireReadableEvent(userId, eventId);
     const nextStatus = this.mutationPolicy.statusAfterFoundationCompletion(event.status);
     const answers = this.normalizeAnswersForEvent(event, dto.answers);
-    const agenda = agendaResultante(answers, event);
+    const agenda = this.resolveWizardAgenda(event, answers);
     const issues = [...new Set([
       ...getWizardCompletionIssues(answers),
       ...getWizardSaveIssues(agenda),
@@ -215,8 +218,8 @@ export class EventWizardService {
     if (issues.length > 0) throw new BadRequestException(issues);
 
     await this.prisma.$transaction(async (tx) => {
-      const sessionAnswers = await this.persistEventData(tx, event.id, answers, agenda, true);
-      await this.auditTimeZoneChange(tx, userId, event, answers);
+      const sessionAnswers = await this.persistEventData(tx, event, answers, agenda, true);
+      if (event.status !== EventStatus.PUBLISHED) await this.auditTimeZoneChange(tx, userId, event, answers);
       await this.syncCapabilities(tx, event.id, answers.capabilities ?? []);
 
       const updated = await tx.eventWizardSession.updateMany({
@@ -368,7 +371,7 @@ export class EventWizardService {
     return this.prisma.$transaction(async (tx) => {
       // A leitura de um evento legado pode criar apenas a sessão de apoio do Wizard.
       // Capabilities nunca são alteradas por GET, especialmente em eventos publicados
-      // ou encerrados; a persistência ocorre somente em save/complete com estado mutável.
+      // ou encerrados; a persistência ocorre somente em save/complete por um editor autorizado.
       const session = await tx.eventWizardSession.upsert({
         where: { eventId_flowVersion: { eventId: event.id, flowVersion: WIZARD_FLOW_VERSION } },
         create: {
@@ -399,13 +402,34 @@ export class EventWizardService {
     });
   }
 
+  private resolveWizardAgenda(
+    event: Awaited<ReturnType<EventWizardService['requireReadableEvent']>>,
+    answers: WizardAnswers,
+  ): AgendaResultante {
+    const agenda = agendaResultante(answers, event);
+    if (event.status !== EventStatus.PUBLISHED) return agenda;
+
+    const asIso = (date: Date | string | null | undefined) => date ? new Date(date).toISOString() : null;
+    const venue = answers.venue !== undefined || answers.venuePending ? answers.venue ?? null : event.venue;
+    if (
+      asIso(agenda.startDate) !== asIso(event.startDate)
+      || asIso(agenda.endDate) !== asIso(event.endDate)
+      || (answers.timeZone !== undefined && answers.timeZone !== event.timeZone)
+      || venue !== event.venue
+    ) {
+      throw new BadRequestException('Use a alteração de agenda para salvar datas, fuso ou local de um evento publicado.');
+    }
+    return agendaResultante({}, event);
+  }
+
   private async persistEventData(
     tx: Prisma.TransactionClient,
-    eventId: string,
+    event: Awaited<ReturnType<EventWizardService['requireReadableEvent']>>,
     answers: WizardAnswers,
     agenda: AgendaResultante,
     publishSlug = false,
   ): Promise<WizardAnswers> {
+    const eventId = event.id;
     const data: Prisma.EventUpdateInput = {};
     if (answers.eventType) data.eventType = answers.eventType;
     if (answers.profileCode) data.profileCode = answers.profileCode;
@@ -421,8 +445,10 @@ export class EventWizardService {
     }
     if (agenda.gravaStartDate) data.startDate = agenda.startDate ? new Date(agenda.startDate) : null;
     if (agenda.gravaEndDate) data.endDate = agenda.endDate ? new Date(agenda.endDate) : null;
-    if (answers.timeZone) data.timeZone = answers.timeZone;
-    if (answers.venue !== undefined || answers.venuePending) data.venue = answers.venue ?? null;
+    if (event.status !== EventStatus.PUBLISHED) {
+      if (answers.timeZone) data.timeZone = answers.timeZone;
+      if (answers.venue !== undefined || answers.venuePending) data.venue = answers.venue ?? null;
+    }
     if (answers.estimatedAudience !== undefined || answers.audiencePending) {
       data.estimatedAudience = answers.estimatedAudience ?? null;
     }
@@ -430,15 +456,29 @@ export class EventWizardService {
     data.subjectAreas = answers.subjectAreas ?? [];
     // Sessão Wizard deve espelhar as datas efetivas do Event (omitir no PATCH não apaga o JSON).
     const effective = await tx.event.update({
-      where: { id: eventId },
+      where: { id: eventId, status: event.status },
       data,
-      select: { startDate: true, endDate: true },
+      select: { startDate: true, endDate: true, timeZone: true, venue: true },
+    }).catch((error: unknown) => {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new ConflictException({
+          code: 'VERSION_CONFLICT',
+          message: 'O estado do evento mudou em outra sessão. Recarregue para editar.',
+        });
+      }
+      throw error;
     });
     return {
       ...answers,
       startDate: effective.startDate?.toISOString() ?? null,
       endDate: effective.endDate?.toISOString() ?? null,
       datesPending: answers.datesPending === true,
+      ...(event.status === EventStatus.PUBLISHED ? {
+        datesPending: !effective.startDate && answers.datesPending === true,
+        timeZone: effective.timeZone ?? undefined,
+        venue: effective.venue,
+        venuePending: !effective.venue && answers.venuePending === true,
+      } : {}),
     };
   }
 

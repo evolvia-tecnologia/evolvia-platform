@@ -1,10 +1,7 @@
 import { ConflictException, Injectable } from '@nestjs/common';
 import { EventStatus } from '@prisma/client';
 
-const FOUNDATION_MUTABLE_STATUSES = new Set<EventStatus>([
-  EventStatus.DRAFT,
-  EventStatus.SETUP,
-]);
+const FOUNDATION_MUTABLE_STATUSES = new Set<EventStatus>(Object.values(EventStatus));
 
 @Injectable()
 export class EventMutationPolicy {
@@ -13,7 +10,7 @@ export class EventMutationPolicy {
 
     throw new ConflictException({
       code: 'INVALID_EVENT_STATE',
-      message: 'A fundação não pode ser alterada no estado atual do evento.',
+      message: 'O estado do evento é inválido.',
       context: { eventStatus: status },
     });
   }

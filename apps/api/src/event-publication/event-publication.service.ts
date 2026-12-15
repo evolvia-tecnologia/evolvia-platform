@@ -329,7 +329,7 @@ export class EventPublicationService {
 
   private requireMutationAllowed(role: MembershipRole, eventStatus: EventStatus): void {
     if (!canMutateEventPublication({ role, eventStatus, mutation: 'UPDATE_EDITORIAL' })) {
-      throw new ConflictException('O conteúdo da Divulgação está congelado neste estado do evento.');
+      throw new ConflictException('A edição da Divulgação exige um estado de evento válido e um papel autorizado.');
     }
   }
 
