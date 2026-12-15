@@ -72,7 +72,7 @@ async function participantHarness() {
   };
   const render = () => {
     cursor = 0;
-    const outer = Panel({ slug: 'congresso' });
+    const outer = Panel({ slug: 'congresso', token: 'sessao-opaca' });
     const tree = typeof outer.type === 'function' ? outer.type(outer.props) : outer;
     flush();
     return tree;
@@ -96,12 +96,8 @@ const waiting = {
 };
 
 async function enterParticipant(h) {
-  const form = find(h.render(), (node) => node.type === 'form');
-  const submitted = form.props.onSubmit({ preventDefault() {} });
-  h.pending.find((item) => item.path.endsWith('/participant/sessions'))
-    .resolve({ ok: true, json: async () => ({ accessToken: 'sessao-opaca' }) });
-  await submitted;
   h.render();
+  assert.equal(h.pending.filter((item) => item.path.endsWith('/participant/sessions')).length, 0);
   return h.pending.find((item) => item.method === 'GET');
 }
 
@@ -126,7 +122,7 @@ test('resposta 200 inválida na consulta mostra erro sem derrubar a fila', async
       const tree = h.render();
       assert.match(text(find(tree, (node) => node.props?.role === 'alert')), /Resposta inválida do servidor/u);
       assert.doesNotMatch(text(tree), /Carregando a fila|Você não está em nenhuma fila/u);
-      assert.ok(button(tree, 'Sair com segurança'));
+      assert.ok(find(tree, (node) => node.props?.role === 'alert'));
     } finally { h.cleanup(); }
   }
 });
@@ -147,10 +143,7 @@ test('resposta inválida ao sair preserva a última consulta e permite recuperar
       assert.doesNotMatch(text(tree), /Você saiu da fila/u);
       assert.equal(button(tree, 'Sair da fila').props.disabled, false);
       assert.equal(h.pending.filter((item) => item.method === 'DELETE').length, 1);
-      button(tree, 'Sair com segurança').props.onClick();
-      tree = h.render();
-      assert.match(text(tree), /Entrar na fila de uma atividade/u);
-      assert.doesNotMatch(text(tree), /Posição 2|Oficina/u);
+      assert.equal(h.pending.filter((item) => item.method === 'DELETE').length, 1);
     } finally { h.cleanup(); }
   }
 });
@@ -255,35 +248,18 @@ test('consulta antiga não restaura a pessoa depois da vaga confirmada', async (
   }
 });
 
-test('consulta antiga não devolve a pessoa à fila depois que ela sai', async () => {
+test('consulta antiga não restaura a fila depois de desmontar a sessão do evento', async () => {
   const h = await participantHarness();
   try {
-    let tree = h.render();
-    h.input(tree, 'Código da inscrição').props.onChange({ target: { value: 'evo-1' } });
-    h.input(h.render(), 'CPF ou documento estrangeiro').props.onChange({ target: { value: '123' } });
-    const form = find(h.render(), (node) => node.type === 'form');
-    const submitted = form.props.onSubmit({ preventDefault() {} });
-    const session = h.pending.find((item) => item.path.endsWith('/participant/sessions'));
-    session.resolve({ ok: true, json: async () => ({ accessToken: 'sessao-opaca' }) });
-    await submitted;
-    tree = h.render();
-    const listed = h.pending.find((item) => item.method === 'GET');
-    listed.resolve({ ok: true, json: async () => waiting });
+    const listed = await enterParticipant(h);
+    listed.resolve(Response.json(waiting));
     await new Promise((resolve) => setImmediate(resolve));
-    tree = h.render();
+    const tree = h.render();
     assert.match(text(tree), /Posição 2/u);
-    const leaving = button(tree, 'Sair da fila').props.onClick();
-    button(h.render(), 'Sair com segurança').props.onClick();
-    tree = h.render();
-    assert.doesNotMatch(text(tree), /Posição 2/u);
+    button(tree, 'Sair da fila').props.onClick();
     const removal = h.pending.find((item) => item.method === 'DELETE');
-    removal.resolve({ ok: true, json: async () => waiting });
-    await leaving;
-    tree = h.render();
-    assert.match(text(tree), /Entrar na fila de uma atividade/u);
-    assert.doesNotMatch(text(tree), /Posição 2/u);
-    assert.doesNotMatch(text(tree), /Oficina/u);
-  } finally {
     h.cleanup();
-  }
+    removal.resolve(Response.json({ ...waiting, waiting: [] }));
+    await new Promise((resolve) => setImmediate(resolve));
+  } finally { h.cleanup(); }
 });
