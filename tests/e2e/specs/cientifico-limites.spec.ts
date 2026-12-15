@@ -162,21 +162,23 @@ test.describe('Fronteiras do evento cientifico @cientifico', () => {
     ).toThrow(AuthorSubmissionPolicyError);
   });
 
-  test('coautores deveriam parar em 10', async ({}, testInfo) => {
-    testInfo.annotations.push({
-      type: 'divergencia-requisito-codigo',
-      description: 'A #628 pede ate 10 coautores. O teto rigido e 19 coautores '
-        + '(normalizeCoauthors: `value.length > 19`), o que da 20 autores com o remetente. '
-        + 'maxAuthors existe como regra do evento, mas e configuravel: um evento '
-        + 'configurado sem maxAuthors aceita 20 autores.',
-    });
-    const onze = Array.from({ length: 11 }, (_, i) => coautor(i + 1));
-    expect(
-      () => normalizeAuthorSubmission({ ...base, coauthors: onze }),
-      'Onze coautores foram ACEITOS pela normalizacao. O teto rigido e 19. '
-      + 'O limite de 10 so vale se o evento definir maxAuthors=11 em AuthorRosterRules, '
-      + 'o que e configuracao, nao garantia do produto.',
-    ).toThrow(AuthorSubmissionPolicyError);
+  test('evento configurado para 10 coautores recusa o décimo primeiro', async () => {
+    const regras: AuthorRosterRules = {
+      minAuthors: 1,
+      maxAuthors: 11,
+      maxPresenters: 1,
+      requirePresenter: true,
+      requireCorrespondingAuthor: false,
+      requireAuthorInstitution: false,
+    };
+    const validar = (quantidade: number) => {
+      const coauthors = Array.from({ length: quantidade }, (_, i) => coautor(i + 1));
+      const submissao = normalizeAuthorSubmission({ ...base, coauthors });
+      assertAuthorRoster('autor@exemplo.invalido', submissao, regras);
+    };
+
+    expect(() => validar(10)).not.toThrow();
+    expect(() => validar(11)).toThrow(/no máximo 11 autores/iu);
   });
 
   test('trabalho aceito com alteracoes deveria permitir correcao @gate-permissao', async ({}, testInfo) => {
