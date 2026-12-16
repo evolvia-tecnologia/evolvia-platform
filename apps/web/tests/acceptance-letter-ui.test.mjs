@@ -28,7 +28,7 @@ test('a carta fica na área do autor aceito ou recusado e a EVA não promete e-m
   const openStill = [...open.matchAll(/if \(!stillCurrent\(context\)\) return;/gu)];
   assert.equal(openStill.length, 2);
   assert.ok(open.indexOf('if (!stillCurrent(context)) return;') < open.indexOf('setLetter({'));
-  assert.match(open, /payload\.message === 'string' \? payload\.message : 'Não foi possível abrir a carta\.'/u);
+  assert.match(open, /participantFailure\(response, payload, 'Não foi possível abrir a carta\.'\)/u);
   assert.match(open, /catch \(caught\)[\s\S]*setLetter\(null\)[\s\S]*setLetterReceipt\(''\)/u);
   const download = panel.slice(panel.indexOf('async function downloadLetter('), panel.indexOf('async function uploadEposter('));
   assert.match(download, /new Blob\(\[payload\.text\]/u);
