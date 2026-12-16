@@ -62,3 +62,20 @@
   white-space: pre-wrap;
   max-width: 68ch;
 }
+
+/* Área autenticada: identidade canônica, navegação por capacidade e reflow. */
+.workspaceHeader { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-12); padding: var(--space-16) var(--space-24); border-radius: var(--radius-card); background: var(--color-brand-navy-950); color: var(--color-on-dark); }
+.workspace { display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 1fr); gap: var(--space-24); align-items: start; }
+.navigation { display: grid; gap: var(--space-4); padding: var(--space-16); border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); min-width: 0; }
+.navigation button { min-height: var(--space-44); padding: var(--space-12); text-align: start; border: 1px solid transparent; border-radius: var(--radius-control); background: var(--color-surface); color: var(--color-text); font: inherit; cursor: pointer; }
+.navigation button[aria-current="page"] { background: var(--color-surface-soft); color: var(--color-brand-blue-700); font-weight: var(--font-weight-semibold); border-color: var(--color-border); }
+.navigation button:focus-visible { outline: 3px solid var(--color-focus-on-light); outline-offset: var(--space-2); }
+.workspaceContent { min-width: 0; display: grid; gap: var(--space-12); }
+.breadcrumb { margin: 0; color: var(--color-text-muted); font-size: var(--font-size-sm); }
+.quickLinks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-12); }
+.card .quickLinks button { display: grid; gap: var(--space-4); text-align: start; background: var(--color-surface-soft); color: var(--color-brand-blue-700); border: 1px solid var(--color-border); }
+.quickLinks small { font-weight: var(--font-weight-regular); }
+.workspaceContent [hidden] { display: none !important; }
+@media (max-width: 700px) { .workspace { grid-template-columns: minmax(0, 1fr); gap: var(--space-12); } .navigation { grid-template-columns: repeat(2, minmax(0, 1fr)); } .navigation .eyebrow { grid-column: 1 / -1; } }
+@media (max-width: 360px) { .navigation, .quickLinks { grid-template-columns: minmax(0, 1fr); } }
+@media (forced-colors: active) { .navigation button[aria-current="page"] { border: 2px solid Highlight; } }

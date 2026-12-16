@@ -250,7 +250,7 @@ export class ParticipantAreaService {
     if (reservation.status !== RegistrationReservationStatus.PENDING_PAYMENT && reservation.status !== RegistrationReservationStatus.CONFIRMED) {
       throw new ForbiddenException('Esta inscrição não pode ser corrigida no estado atual.');
     }
-    if (reservation.expiresAt && reservation.expiresAt.getTime() < Date.now()) {
+    if (reservation.status === RegistrationReservationStatus.PENDING_PAYMENT && reservation.expiresAt && reservation.expiresAt.getTime() <= Date.now()) {
       throw new ForbiddenException('A reserva expirou e não pode mais ser corrigida.');
     }
     if (reservation.event.endDate && reservation.event.endDate.getTime() < Date.now()) {
@@ -300,7 +300,7 @@ export class ParticipantAreaService {
         if (reservation.status !== RegistrationReservationStatus.PENDING_PAYMENT && reservation.status !== RegistrationReservationStatus.CONFIRMED) {
           throw new ForbiddenException('Esta inscrição não pode ser corrigida no estado atual.');
         }
-        if (reservation.expiresAt && reservation.expiresAt.getTime() < Date.now()) {
+        if (reservation.status === RegistrationReservationStatus.PENDING_PAYMENT && reservation.expiresAt && reservation.expiresAt.getTime() <= Date.now()) {
           throw new ForbiddenException('A reserva expirou e não pode mais ser corrigida.');
         }
         if (reservation.event.endDate && reservation.event.endDate.getTime() < Date.now()) {
@@ -334,7 +334,7 @@ export class ParticipantAreaService {
             ...scope,
             registrationRevision: patch.expectedRevision,
             status: { in: [RegistrationReservationStatus.PENDING_PAYMENT, RegistrationReservationStatus.CONFIRMED] },
-            OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+            OR: [{ status: RegistrationReservationStatus.CONFIRMED }, { expiresAt: null }, { expiresAt: { gt: new Date() } }],
           },
           data: { registrationData: nextData as Prisma.InputJsonObject, registrationRevision: { increment: 1 } },
         });
@@ -376,7 +376,7 @@ export class ParticipantAreaService {
     if (session.reservation.status !== RegistrationReservationStatus.PENDING_PAYMENT && session.reservation.status !== RegistrationReservationStatus.CONFIRMED) {
       throw new ForbiddenException('Esta inscrição não pode ser corrigida no estado atual.');
     }
-    if (session.reservation.expiresAt && session.reservation.expiresAt.getTime() < Date.now()) {
+    if (session.reservation.status === RegistrationReservationStatus.PENDING_PAYMENT && session.reservation.expiresAt && session.reservation.expiresAt.getTime() <= Date.now()) {
       throw new ForbiddenException('A reserva expirou e não pode mais ser corrigida.');
     }
     if (session.reservation.event.endDate && session.reservation.event.endDate.getTime() < Date.now()) {

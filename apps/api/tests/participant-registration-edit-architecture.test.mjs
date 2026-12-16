@@ -42,3 +42,10 @@ test('migration é aditiva, idempotente e preserva histórico escopado', () => {
   assert.match(migration, /FOREIGN KEY \("reservationId", "eventId", "organizationId"\)/u);
   assert.doesNotMatch(migration, /DROP TABLE|DROP COLUMN|TRUNCATE/u);
 });
+
+ test('expiração da reserva temporária não bloqueia inscrição confirmada', () => {
+  assert.equal((service.match(/reservation\.status === RegistrationReservationStatus\.PENDING_PAYMENT && reservation\.expiresAt/g) ?? []).length, 2);
+  assert.match(service, /session\.reservation\.status === RegistrationReservationStatus\.PENDING_PAYMENT && session\.reservation\.expiresAt/u);
+  assert.match(service, /OR: \[\{ status: RegistrationReservationStatus\.CONFIRMED \}, \{ expiresAt: null \}/u);
+  assert.match(service, /O período de correção desta inscrição terminou/u);
+});

@@ -35,3 +35,12 @@ test('comprovante aparece apenas quando a API o disponibiliza e distingue nota f
   assert.match(component, /Baixar comprovante/u);
   assert.match(component, /Este comprovante não é uma nota fiscal/u);
 });
+
+ test('workspace do participante limita menus às capacidades e conserva formulários montados', () => {
+  assert.match(component, /aria-label="Navegação do participante"/u);
+  assert.match(component, /aria-current=\{current\.id === item\.id/u);
+  assert.match(component, /filter\(item => item\.available\)/u);
+  assert.match(component, /hidden=\{current\.id !== 'works'\}/u);
+  assert.match(component, /hidden=\{current\.id !== 'data'\}/u);
+  assert.match(css, /\.workspaceContent \[hidden\] \{ display: none !important; \}/u);
+});
