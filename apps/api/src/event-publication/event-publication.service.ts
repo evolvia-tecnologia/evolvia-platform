@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { EventFormat, EventMediaAssetState, EventStatus, MembershipRole, Prisma } from '@prisma/client';
+import { EventFormat, EventMediaAssetState, EventStatus, MembershipRole, Prisma, RegistrationTermsDocumentState } from '@prisma/client';
 import { AuthorizationService } from '../authorization.service';
 import { EVENT_EDITOR_ROLES } from '../membership-policy';
 import { PrismaService } from '../prisma.service';
@@ -199,6 +199,7 @@ export class EventPublicationService {
           currentPublication,
           currentSections,
           membership.role,
+          tx,
         );
       }
 
@@ -302,6 +303,7 @@ export class EventPublicationService {
         publication,
         sections,
         membership.role,
+        tx,
       );
     });
   }
@@ -493,13 +495,22 @@ export class EventPublicationService {
     });
   }
 
-  private adminPayload(
+  private async adminPayload(
     event: EventScope,
     publication: EventPublicationRow | null,
     sections: EventPublicationSectionRow[],
     role: MembershipRole,
+    db: Pick<Prisma.TransactionClient, 'eventRegistrationTermsDocument'> = this.prisma,
   ) {
     const checklist = this.buildChecklist(event, publication);
+    const registrationTerms = await db.eventRegistrationTermsDocument.findFirst({
+      where: {
+        eventId: event.id,
+        organizationId: event.organizationId,
+        state: RegistrationTermsDocumentState.ACTIVE,
+      },
+      select: { id: true },
+    });
     const permissions = {
       canEdit: canMutateEventPublication({
         role,
@@ -597,6 +608,7 @@ export class EventPublicationService {
       })),
       permissions,
       checklist: checklistPayload,
+      registrationTermsReady: Boolean(registrationTerms),
       evaGuidance: buildPublicationEvaGuidance({
         status: event.status,
         checklist,

@@ -131,3 +131,8 @@ Status: ACEITAS em 25/08/2026, na PR [#81](https://github.com/evolvia-tecnologia
 **Medição.** Esta integração é documental e não move percentual. EVO-018 e as 93 unidades seguem preservadas, `globalPercent` continua sendo o número que vale, e nenhum critério é creditado por descrição. `GATES_STATUS.json`, `PROJECT_STATE.md` e `BACKLOG.md` não foram tocados.
 
 **Rollback.** Reverter é remover `docs/governance/PRODUCT_MEMORY.md`, as três linhas da tabela e esta seção, e desfazer as referências no `AGENTS.md`. Sem schema, sem dados, sem runtime.
+
+
+## Registro executivo complementar à EVO-018 — 15/12/2026
+
+Aprovação executiva do Founder em 15/12/2026: implementação considerada concluída; prova externa dispensada como pré-condição dos testes humanos, não realizada nem presumida; F permanece falso. I/T/D fundamentados em código integrado e CI/deploy acima, não em mera autorização. Pesos e 93 critérios preservados. Aceite humano e Go de produção separados. Fonte 69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d.

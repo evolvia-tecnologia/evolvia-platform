@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { api, getToken } from '../lib/api';
+import { showsEntertainmentNavigation } from '../lib/event-flow';
 import { CONFIRMATION_UNKNOWN, confirmationAccepted, confirmationFailureGuidance, deskResultStillVisible, emissionSequence, labelWithoutEmission, openLabelPrint, type PrintIssue } from '../lib/credential-print-confirmation';
 import {
   publicDeskFreeConfirmLabel,
@@ -864,7 +865,11 @@ function EventDeskSession({ eventId, initialMode }: { eventId: string; initialMo
 
       {mode === 'kit-report' && capabilities.has('material_delivery') && <KitReport eventId={eventId} organizer={organizer} />}
 
-      {mode === 'reader' && <CheckInConsole eventId={eventId} embedded />}
+      {mode === 'reader' && <CheckInConsole
+        eventId={eventId}
+        embedded
+        showTurnstiles={organizer && showsEntertainmentNavigation(context.event.profileCode, context.event.eventType)}
+      />}
 
       {(mode === 'report' || mode === 'print' || mode === 'raffle') && <CredentialOperations key={`${eventId}:${mode}`}
         eventId={eventId}

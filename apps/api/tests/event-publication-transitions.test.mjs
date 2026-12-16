@@ -44,6 +44,7 @@ function makeHarness({ role = 'OWNER', event = baseEvent, publication = basePubl
     event: { findUnique: async () => event },
     $transaction: async (callback) => callback({
       event: { findUnique: async () => event },
+      eventRegistrationTermsDocument: { findFirst: async () => null },
       eventFinancialResponsibility: { findUnique: async () => responsibility },
       organizationLegalProfile: { findUnique: async () => seller },
       auditLog: { create: async (entry) => { audits.push(entry); return entry; } },

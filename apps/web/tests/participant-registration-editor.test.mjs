@@ -52,3 +52,9 @@ test('preserva alvos, foco, reflow e cores forçadas do componente', () => {
   assert.match(css, /max-width: 360px/u);
   assert.match(css, /forced-colors/u);
 });
+
+ test('correção respeita o envelope da API e não divulga detalhes internos de 5xx', () => {
+  assert.match(editor, /payload\.error/u);
+  assert.match(editor, /response\.status >= 500/u);
+  assert.match(editor, /participantFailure\(response, data/u);
+});
