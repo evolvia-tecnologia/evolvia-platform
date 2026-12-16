@@ -23,6 +23,13 @@ test('programação usa o fuso do congresso para criar, exibir e reagendar a ses
     startAt: '2026-10-10T12:00:00.000Z',
   });
   assert.equal(instantFromZonedDateTime('2026-03-08T02:30', 'America/New_York'), null);
+  assert.equal(instantFromZonedDateTime('2026-11-01T01:30', 'America/New_York'), null);
+  assert.equal(instantFromZonedDateTime('2027-02-31T09:00', zone), null);
+  assert.equal(instantFromZonedDateTime('2027-03-18T09:00', 'Asia/Kolkata')?.toISOString(), '2027-03-18T03:30:00.000Z');
+  const repeated = { ...activity, startAt: '2026-11-01T06:30:00.123Z', endAt: '2026-11-01T07:30:00.456Z' };
+  const repeatedForm = programActivityEditForm(repeated, 'America/New_York');
+  assert.deepEqual(programActivityEditPatch(repeated, repeatedForm, 'America/New_York'), {});
+  assert.throws(() => programActivityEditPatch(repeated, { ...repeatedForm, startAt: '2026-11-01T01:31:00' }, 'America/New_York'), /datas e horários válidos/);
 });
 
 for (const zone of ['UTC', 'America/Sao_Paulo', 'Asia/Kolkata', 'Pacific/Auckland']) {
@@ -31,6 +38,9 @@ for (const zone of ['UTC', 'America/Sao_Paulo', 'Asia/Kolkata', 'Pacific/Aucklan
     process.env.TZ = zone;
     try {
       const form = programActivityEditForm(activity);
+      const eventForm = programActivityEditForm(activity, 'America/Sao_Paulo');
+      assert.equal(eventForm.startAt, '2026-10-10T09:10:15');
+      assert.deepEqual(programActivityEditPatch(activity, eventForm, 'America/Sao_Paulo'), {});
       assert.deepEqual(programActivityEditPatch(activity, form), {});
       assert.deepEqual(programActivityEditPatch(activity, { ...form, title: 'Novo título' }), { title: 'Novo título' });
       const changedStart = new Date(new Date(activity.startAt).getTime() + 60_000).toISOString();

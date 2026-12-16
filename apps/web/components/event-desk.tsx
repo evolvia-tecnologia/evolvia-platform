@@ -868,7 +868,7 @@ function EventDeskSession({ eventId, initialMode }: { eventId: string; initialMo
       {mode === 'reader' && <CheckInConsole
         eventId={eventId}
         embedded
-        showTurnstiles={showsEntertainmentNavigation(context.event.profileCode, context.event.eventType)}
+        showTurnstiles={organizer && showsEntertainmentNavigation(context.event.profileCode, context.event.eventType)}
       />}
 
       {(mode === 'report' || mode === 'print' || mode === 'raffle') && <CredentialOperations key={`${eventId}:${mode}`}

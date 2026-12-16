@@ -9,7 +9,7 @@ const hooksUrl=data(`let slots=[],cursor=0,effects=[];export const reset=()=>{cu
 const apiUrl=data(`export const calls=[];export const getToken=()=> 'fixture';export const api=(path,options)=>new Promise((resolve,reject)=>calls.push({path,options,resolve,reject}));`);
 const compile=path=>ts.transpileModule(readFileSync(new URL(path,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const modules={react:hooksUrl,'react/jsx-runtime':data('export const jsx=(type,props)=>({type,props});export const jsxs=jsx;export const Fragment=\"fragment\";'),'next/navigation':data('export const usePathname=()=>"/eventos/event-a/painel/check-in";export const useRouter=()=>({replace(){},push(){}});'),'../lib/api':apiUrl,'../lib/public-registration-cta':data(compile('../lib/public-registration-cta.ts')),'../lib/registration-input':data(compile('../lib/registration-input.ts')),'../lib/credential-print-confirmation':data(compile('../lib/credential-print-confirmation.ts')),'../lib/desk-routes':data(compile('../lib/desk-routes.ts')),'../lib/eva-support-guides':data('export const evaGuideForDeskMode=()=>"desk";'),'./event-desk.module.css':data('export default new Proxy({},{get:(_,key)=>key})')};
-modules['../lib/event-flow']=data('export const showsEntertainmentNavigation=()=>false;');
+modules['../lib/event-flow']=data(compile('../lib/event-flow.ts'));
 for(const name of ['international-phone-input','check-in-console','credential-label','credential-label-settings','credential-category-templates','credential-operations','eva-screen-support','kit-report','kit-stock-panel','print-surface'])modules['./'+name]=data('export default '+JSON.stringify(name));
 modules['./credential-label']=data('export default "credential-label";export const credentialLabelLayout=()=>({fitWarning:Boolean(globalThis.__labelFitWarning)});');
 const {default:View}=await import(data(compile('../components/event-desk.tsx').replace(/from ['"]([^'"]+)['"]/g,(_,key)=>{if(!modules[key])throw new Error('Módulo de teste ausente: '+key);return 'from '+JSON.stringify(modules[key]);})));
@@ -748,4 +748,10 @@ test('saldo atualizado no painel tem precedência sobre a leitura inicial do pos
     hooks.unmount();
     delete globalThis.window;
   }
+});
+
+
+test('atalho de catracas exige organizador e perfil de entretenimento', () => {
+  const source = readFileSync(new URL('../components/event-desk.tsx', import.meta.url), 'utf8');
+  assert.match(source, /showTurnstiles=\{organizer && showsEntertainmentNavigation\(context\.event\.profileCode, context\.event\.eventType\)\}/u);
 });

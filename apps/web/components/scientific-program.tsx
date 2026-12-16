@@ -251,7 +251,7 @@ export default function ScientificProgram({ eventId }: { eventId: string }) {
     const startAt = instantFromZonedDateTime(activityForm.startAt, programTimeZone);
     const endAt = instantFromZonedDateTime(activityForm.endAt, programTimeZone);
     if (!startAt || !endAt) {
-      setError('Informe datas e horários válidos para o início e o término da atividade.');
+      setError('Informe datas e horários válidos e inequívocos no fuso do evento.');
       return;
     }
     if (endAt <= startAt) {

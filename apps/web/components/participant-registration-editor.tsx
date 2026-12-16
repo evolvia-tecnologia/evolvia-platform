@@ -37,6 +37,25 @@ async function payload<T>(response: Response): Promise<T & { message?: string }>
   catch { throw new Error('Não foi possível interpretar a resposta do servidor.'); }
 }
 
+
+// A sessão do participante usa bearer próprio; não substituí-lo pelo token da conta.
+function participantFailure(response: Response, payload: Record<string, unknown>, fallback: string): string {
+  const envelope = payload.error && typeof payload.error === 'object' && !Array.isArray(payload.error)
+    ? payload.error as Record<string, unknown> : {};
+  if (response.status >= 500) {
+    const trace = typeof envelope.traceId === 'string' && /^trc_[A-Za-z0-9._:-]{1,64}$/u.test(envelope.traceId)
+      && envelope.traceId !== 'trc_unavailable' ? envelope.traceId : '';
+    return 'Não foi possível confirmar a conclusão da operação.' + (trace ? ' Referência para suporte: ' + trace + '.' : ' Procure o suporte se o problema persistir.');
+  }
+  const message = envelope.message ?? payload.message;
+  if (typeof message === 'string' && message.trim()) return message;
+  if (Array.isArray(message)) {
+    const safe = message.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()));
+    if (safe.length) return safe.join(' ');
+  }
+  return fallback;
+}
+
 export default function ParticipantRegistrationEditor({ slug, token }: { slug: string; token: string }) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [values, setValues] = useState<Record<string, Answer>>({});
@@ -51,7 +70,7 @@ export default function ParticipantRegistrationEditor({ slug, token }: { slug: s
         cache: 'no-store', headers: { authorization: `Bearer ${token}` },
       });
       const data = await payload<Editor>(response);
-      if (!response.ok) throw new Error(data.message ?? 'Não foi possível carregar os dados editáveis.');
+      if (!response.ok) throw new Error(participantFailure(response, data as unknown as Record<string, unknown>, 'Não foi possível carregar os dados editáveis.'));
       setEditor(data);
       submission.current = null;
       setValues(Object.fromEntries(data.fields.map((field) => [field.code, field.value ?? (field.type === 'CHECKBOX' ? [] : field.type === 'CONSENT' ? false : '')])));
@@ -91,7 +110,7 @@ export default function ParticipantRegistrationEditor({ slug, token }: { slug: s
         body: JSON.stringify({ expectedRevision: editor.revision, updates: values }),
       });
       const data = await payload<Editor>(response);
-      if (!response.ok) throw new Error(data.message ?? 'Não foi possível salvar as correções.');
+      if (!response.ok) throw new Error(participantFailure(response, data as unknown as Record<string, unknown>, 'Não foi possível salvar as correções.'));
       setEditor(data);
       submission.current = null;
       setValues(Object.fromEntries(data.fields.map((field) => [field.code, field.value ?? (field.type === 'CHECKBOX' ? [] : field.type === 'CONSENT' ? false : '')])));

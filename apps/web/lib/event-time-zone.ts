@@ -115,14 +115,16 @@ export function instantFromZonedDateTime(value: string, timeZone: string): Date 
   const requested = new Date(`${wallTime}Z`);
   if (!Number.isFinite(requested.getTime()) || requested.toISOString().slice(0, 19) !== wallTime) return null;
 
-  // Corrija a diferença entre o horário local desejado e o exibido no fuso do evento.
-  // Uma hora inexistente por mudança de offset nunca passa na comparação final.
-  let candidate = requested;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const displayed = zonedDateTimeInputValue(candidate, timeZone);
-    if (displayed === wallTime) return candidate;
-    candidate = new Date(candidate.getTime() + requested.getTime() - Date.parse(`${displayed}Z`));
+  // Examine os offsets dos dois lados de uma transição e valide cada candidato.
+  // Horas inexistentes ou repetidas exigem escolha de outro horário.
+  const day = 24 * 60 * 60_000;
+  const naive = requested.getTime();
+  const candidates = new Set<number>();
+  for (const probe of [naive - day, naive, naive + day]) {
+    const displayed = Date.parse(`${zonedDateTimeInputValue(new Date(probe), timeZone)}Z`);
+    const instant = naive - (displayed - probe);
+    if (zonedDateTimeInputValue(new Date(instant), timeZone) === wallTime) candidates.add(instant);
   }
-  return null;
+  return candidates.size === 1 ? new Date([...candidates][0]) : null;
 }
 
