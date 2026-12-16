@@ -1,0 +1,79 @@
+name: Gemini Reviewer — auditoria independente
+on:
+  issue_comment:
+    types: [created]
+permissions: {}
+concurrency:
+  group: gemini-reviewer-${{ github.event.issue.number }}
+  cancel-in-progress: false
+jobs:
+  review:
+    if: >-
+      github.event.issue.pull_request != null &&
+      github.event.comment.body == '@gemini-dev /review' &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+      github.event.comment.user.type == 'User'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      result: ${{ steps.review.outputs.result }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Revisar somente dados, sem executar código da PR
+        id: review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+        run: python3 .github/scripts/gemini-reviewer.py
+  publish:
+    needs: review
+    if: needs.review.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Registrar parecer apenas no SHA analisado
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.review.outputs.result }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python3 - <<'PY'
+          import json, os, re, urllib.request
+          result = json.loads(os.environ["RESULT"])
+          number = int(os.environ["PR_NUMBER"])
+          assert result["number"] == number
+          assert re.fullmatch(r"[0-9a-f]{40}", result["head"])
+          assert re.fullmatch(r"[0-9a-f]{40}", result["base"])
+          root = "https://api.github.com/repos/" + os.environ["GITHUB_REPOSITORY"]
+          headers = {"Authorization": "Bearer " + os.environ["GH_TOKEN"], "Accept": "application/vnd.github+json", "Content-Type": "application/json"}
+          def api(path, data=None):
+              with urllib.request.urlopen(urllib.request.Request(root + path, headers=headers, data=data), timeout=30) as response:
+                  return json.load(response)
+          pr = api(f"/pulls/{number}")
+          if pr["state"] != "open" or pr["head"]["sha"] != result["head"] or pr["base"]["sha"] != result["base"]:
+              raise SystemExit("Parecer obsoleto: PR mudou.")
+          review = result["review"]
+          assert review["verdict"] in {"APROVADO","APROVADO COM RESSALVAS NÃO IMPEDITIVAS","REPROVADO","INCONCLUSIVO"}
+          # Render model text as quoted inert text; neutralize mentions and HTML.
+          def clean(value):
+              return str(value).replace("@", "@\u200b").replace("<", "&lt;").replace(">", "&gt;")
+          lines = ["## Gemini Reviewer — parecer técnico assistido", "HEAD: `" + result["head"] + "`", "Base: `" + result["base"] + "`", "**Parecer: " + review["verdict"] + "**", "", "> " + clean(review["summary"]).replace("\n", "\n> "), "", "**Achados**"]
+          for item in review["findings"]:
+              lines.append("> " + clean(item["severity"] + " — " + item["file"] + ": " + item["description"]).replace("\n", "\n> "))
+          lines += ["", "**Limitações:**", "> " + clean(review["limitations"]).replace("\n", "\n> "), "", "Revisão estática assistida; não substitui CI, aceite humano ou autorização de merge/produção.", "Execução: https://github.com/" + os.environ["GITHUB_REPOSITORY"] + "/actions/runs/" + os.environ["GITHUB_RUN_ID"]]
+          # COMMENT only; no native approval or merge.
+          api(f"/pulls/{number}/reviews", json.dumps({"commit_id": result["head"], "event": "COMMENT", "body": "\n".join(lines)}).encode())
+          PY
