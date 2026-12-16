@@ -130,6 +130,25 @@ async function parseResponse(response: Response): Promise<Record<string, unknown
   } catch { return {}; }
 }
 
+
+// A sessão do participante usa bearer próprio; não substituí-lo pelo token da conta.
+function participantFailure(response: Response, payload: Record<string, unknown>, fallback: string): string {
+  const envelope = payload.error && typeof payload.error === 'object' && !Array.isArray(payload.error)
+    ? payload.error as Record<string, unknown> : {};
+  if (response.status >= 500) {
+    const trace = typeof envelope.traceId === 'string' && /^trc_[A-Za-z0-9._:-]{1,64}$/u.test(envelope.traceId)
+      && envelope.traceId !== 'trc_unavailable' ? envelope.traceId : '';
+    return 'Não foi possível confirmar a conclusão da operação.' + (trace ? ' Referência para suporte: ' + trace + '.' : ' Procure o suporte se o problema persistir.');
+  }
+  const message = envelope.message ?? payload.message;
+  if (typeof message === 'string' && message.trim()) return message;
+  if (Array.isArray(message)) {
+    const safe = message.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()));
+    if (safe.length) return safe.join(' ');
+  }
+  return fallback;
+}
+
 function createRequestKey() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
@@ -212,7 +231,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
     fetch(url, { cache: 'no-store', headers: { authorization: `Bearer ${token}` }, signal: controller.signal })
       .then(async (response) => {
         const payload = await parseResponse(response);
-        if (!response.ok) throw new Error(typeof payload.message === 'string' ? payload.message : 'Não foi possível carregar trabalhos.');
+        if (!response.ok) throw new Error(participantFailure(response, payload, 'Não foi possível carregar trabalhos.'));
         if (!controller.signal.aborted) setArea(payload as unknown as AuthorArea);
       })
       .catch((caught) => { if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : 'Não foi possível carregar trabalhos.'); });
@@ -347,7 +366,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
       if (!stillCurrent(context, epoch)) return;
       const payload = await parseResponse(response);
       if (!stillCurrent(context, epoch)) return;
-      if (!response.ok) throw new Error(typeof payload.message === 'string' ? payload.message : 'Não foi possível guardar o rascunho.');
+      if (!response.ok) throw new Error(participantFailure(response, payload, 'Não foi possível guardar o rascunho.'));
       if (typeof payload.id !== 'string') throw new Error('Não foi possível confirmar o rascunho.');
       setDraftId(payload.id);
       setDraftNotice('Rascunho guardado nesta inscrição.');
@@ -372,7 +391,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
         headers: { authorization: `Bearer ${token}` },
       });
       const payload = await parseResponse(response);
-      if (!response.ok) throw new Error(typeof payload.message === 'string' ? payload.message : 'Não foi possível excluir o rascunho.');
+      if (!response.ok) throw new Error(participantFailure(response, payload, 'Não foi possível excluir o rascunho.'));
       if (!stillCurrent(context)) return;
       invalidateTarget();
       clearForm();
@@ -458,7 +477,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
       if (!stillCurrent(context, epoch)) return;
       const payload = await parseResponse(response);
       if (!stillCurrent(context, epoch)) return;
-      if (!response.ok) throw new Error(typeof payload.message === 'string' ? payload.message : 'Não foi possível enviar o trabalho.');
+      if (!response.ok) throw new Error(participantFailure(response, payload, 'Não foi possível enviar o trabalho.'));
       if (typeof payload.id !== 'string' || typeof payload.status !== 'string') {
         throw new Error('Não foi possível confirmar a resposta do envio. Consulte seus trabalhos antes de tentar novamente.');
       }
@@ -507,7 +526,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
       if (!stillCurrent(context)) return;
       if (!response.ok) {
         const payload = await parseResponse(response);
-        throw new Error(typeof payload.message === 'string' ? payload.message : 'Não foi possível baixar o PDF.');
+        throw new Error(participantFailure(response, payload, 'Não foi possível baixar o PDF.'));
       }
       const bytes = await response.blob();
       if (!stillCurrent(context)) return;
@@ -545,7 +564,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
       if (!stillCurrent(context)) return;
       const kind = payload.kind === 'rejection' ? 'rejection' : payload.kind === 'acceptance' ? 'acceptance' : null;
       if (!response.ok || !kind || typeof payload.headline !== 'string' || typeof payload.text !== 'string') {
-        throw new Error(typeof payload.message === 'string' ? payload.message : 'Não foi possível abrir a carta.');
+        throw new Error(participantFailure(response, payload, 'Não foi possível abrir a carta.'));
       }
       setLetter({ id: submissionId, kind, headline: payload.headline, text: payload.text });
       setLetterReceipt('Carta aberta nesta inscrição. A entrega fica registrada aqui. Não enviamos e-mail.');
@@ -576,7 +595,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
         : null;
       if (!response.ok || action !== 'DOWNLOADED' || typeof payload.text !== 'string'
         || (payload.kind !== 'acceptance' && payload.kind !== 'rejection')) {
-        throw new Error(typeof payload.message === 'string' ? payload.message : 'Não foi possível obter a carta para download.');
+        throw new Error(participantFailure(response, payload, 'Não foi possível obter a carta para download.'));
       }
       const file = URL.createObjectURL(new Blob([payload.text], { type: 'text/plain;charset=utf-8' }));
       const link = window.document.createElement('a');
@@ -624,7 +643,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
       if (!stillCurrent(context)) return;
       const payload = await parseResponse(response);
       if (!stillCurrent(context)) return;
-      if (!response.ok) throw new Error(typeof payload.message === 'string' ? payload.message : 'Não foi possível enviar o ePoster.');
+      if (!response.ok) throw new Error(participantFailure(response, payload, 'Não foi possível enviar o ePoster.'));
       setArea((previous) => previous ? {
         ...previous, submissions: previous.submissions.map((item) => item.id === submissionId ? { ...item, hasEposter: true } : item),
       } : previous);
@@ -670,7 +689,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
       if (!stillCurrent(context)) return;
       const payload = await parseResponse(response);
       if (!stillCurrent(context)) return;
-      if (!response.ok) throw new Error(typeof payload.message === 'string' ? payload.message : failure);
+      if (!response.ok) throw new Error(participantFailure(response, payload, failure));
       form.reset();
       setArea((previous) => previous ? {
         ...previous,
@@ -694,8 +713,8 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
   const enabledFormats = area?.config?.presentationFormats.filter((item) => item.submissionEnabled) ?? [];
   const formatCodes = new Set(enabledFormats.map((item) => item.code));
   const formatChoices = area?.modalities.filter((item) => item.code && formatCodes.has(item.code)) ?? [];
-  const modalityChoices = formatChoices.length ? formatChoices : area?.modalities ?? [];
-  const modalityIsFormat = formatChoices.length > 0;
+  const modalityChoices = revisionId || draftId ? area?.modalities ?? [] : formatChoices.length ? formatChoices : area?.modalities ?? [];
+  const modalityIsFormat = formatChoices.some((item) => item.id === modalityId);
   const asksCoauthors = !!area?.config && area.config.collectAdditionalAuthors !== false && (area.config.maxAuthors == null || area.config.maxAuthors > 1);
   const maxAdditionalAuthors = Math.max(0, Math.min(19, (area?.config?.maxAuthors ?? 20) - 1));
   const asksInstitution = area?.config?.collectAuthorInstitution !== false;
@@ -813,7 +832,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
         </fieldset>}
         {area.config.collectReferences && <label>Referências bibliográficas<textarea required minLength={2} maxLength={8000} rows={4} value={referencesText} onChange={(event) => edited(setReferencesText, event.target.value)} /></label>}
         <label>Palavras-chave (separe por vírgula; {area.config.minKeywords} a {area.config.maxKeywords})
-          <input required value={keywords} onChange={(event) => edited(setKeywords, event.target.value)} />
+          <input required={area.config.minKeywords > 0} value={keywords} onChange={(event) => edited(setKeywords, event.target.value)} />
         </label>
         </section>
         <section className={styles.scientificGroup} aria-labelledby="scientific-details"><h4 id="scientific-details">04 — Informações complementares</h4>
