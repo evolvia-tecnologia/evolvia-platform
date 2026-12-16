@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "baseline": "Gates v1 — 93 unidades e pesos preservados; reconciliação do Git em 08/10/2026",
-  "sourceSha": "69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d",
-  "ciRun": 49598399204,
-  "deployJob": 152743059139,
+  "sourceSha": "f9be5508ed315ed186c738763e5f40e730454827",
+  "ciRun": 49873759114,
+  "deployJob": 153698599717,
   "gateStatus": "0/11 encerrados; sem Go de produção",
   "publicAcceptance": {
     "passed": 1,
@@ -382,11 +382,11 @@
           "ci": true,
           "deployed": true,
           "accepted": false,
-          "evidence": "#366; participant-registration-editor Teste humano 15/12: dados editáveis não carregaram. Implementação histórica preservada; regressão/adequação aberta, sem F.",
+          "evidence": "#366; participant-registration-editor Teste humano 15/12: dados editáveis não carregaram. Implementação histórica preservada; regressão/adequação aberta, sem F.\n16/12: #807 corrige inscrição CONFIRMED e #808 feedback de API; retestar dados editáveis e concorrência na conta do titular. Publicação #807–809: run 49873759114, f9be5508ed315ed186c738763e5f40e730454827.",
           "next": "Corrigir e retestar em homologação; Concorrência e campos bloqueados no navegador",
-          "deployedSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2",
+          "deployedSourceSha": "f9be5508ed315ed186c738763e5f40e730454827",
           "implementationState": "Integrado",
-          "ciSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2"
+          "ciSourceSha": "f9be5508ed315ed186c738763e5f40e730454827"
         },
         {
           "id": "G3.6",
@@ -496,11 +496,11 @@
           "ci": true,
           "deployed": true,
           "accepted": false,
-          "evidence": "#406; scientific-author-policy Teste humano 15/12: resumo sem editor solicitado. Implementação histórica preservada; regressão/adequação aberta, sem F.",
+          "evidence": "#406; scientific-author-policy Teste humano 15/12: resumo sem editor solicitado. Implementação histórica preservada; regressão/adequação aberta, sem F.\n16/12: #809 reorganiza a apresentação científica; #810 limita tamanho agregado de rascunho (CI PR verde; pós-merge em andamento). Editor rico/CKEditor não habilitado. Publicação #807–809: run 49873759114, f9be5508ed315ed186c738763e5f40e730454827.",
           "next": "Corrigir e retestar em homologação; 2800 caracteres, alternativas e limites",
-          "deployedSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2",
+          "deployedSourceSha": "f9be5508ed315ed186c738763e5f40e730454827",
           "implementationState": "Integrado",
-          "ciSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2"
+          "ciSourceSha": "f9be5508ed315ed186c738763e5f40e730454827"
         },
         {
           "id": "G4.6",
@@ -636,11 +636,11 @@
           "ci": true,
           "deployed": true,
           "accepted": false,
-          "evidence": "#567 integrado em fb8f991e5775de5e7810414f4484f4331cc28cbf; HEAD c45f4a7a3b902b5bb31754682b62a9aa9ff3a062; CI #1678/run39418005077 aprovado em qualidade, API/Web, PostgreSQL/fluxo funcional, migration idempotente, hidratação/acessibilidade runtime e ARM64 API/Web. Rascunhos persistentes, retomada/exclusão escopada, snapshots de autoria e trilha de versões; retry P2034 limitado na exclusão. Publicação do merge e aceite autenticado ainda sem comprovação. Deploy herdado comprovado no descendente c92853d6bcb463b1bbb24d3c40b933c53752ff34: run39705487242/job119587988438, Commit 22/10/2026 01:39:07 UTC, readiness API/PostgreSQL/HTTPS200 01:39:09 UTC. Compare GitHub ahead4/behind0 desde fb8f991e. Gate público falhou por Nginx/alias; F pendente. Teste humano 15/12: correção de trabalho não concluída. Implementação histórica preservada; regressão/adequação aberta, sem F.",
+          "evidence": "#567 integrado em fb8f991e5775de5e7810414f4484f4331cc28cbf; HEAD c45f4a7a3b902b5bb31754682b62a9aa9ff3a062; CI #1678/run39418005077 aprovado em qualidade, API/Web, PostgreSQL/fluxo funcional, migration idempotente, hidratação/acessibilidade runtime e ARM64 API/Web. Rascunhos persistentes, retomada/exclusão escopada, snapshots de autoria e trilha de versões; retry P2034 limitado na exclusão. Publicação do merge e aceite autenticado ainda sem comprovação. Deploy herdado comprovado no descendente c92853d6bcb463b1bbb24d3c40b933c53752ff34: run39705487242/job119587988438, Commit 22/10/2026 01:39:07 UTC, readiness API/PostgreSQL/HTTPS200 01:39:09 UTC. Compare GitHub ahead4/behind0 desde fb8f991e. Gate público falhou por Nginx/alias; F pendente. Teste humano 15/12: correção de trabalho não concluída. Implementação histórica preservada; regressão/adequação aberta, sem F.\n16/12: #808 preserva modalidade na correção/rascunho; #809 reorganiza jornada; #810 protege limite agregado antes de gravar (CI PR verde; pós-merge em andamento). Retestar fluxo de correção e versões. Publicação #807–809: run 49873759114, f9be5508ed315ed186c738763e5f40e730454827.",
           "next": "Corrigir e retestar em homologação; Ensaiar salvar, retomar, excluir, submeter e corrigir com duas contas/eventos em desktop/mobile e teclado/leitor; aceite pendente.",
           "implementationState": "Integrado",
-          "ciSourceSha": "c45f4a7a3b902b5bb31754682b62a9aa9ff3a062",
-          "deployedSourceSha": "c92853d6bcb463b1bbb24d3c40b933c53752ff34"
+          "ciSourceSha": "f9be5508ed315ed186c738763e5f40e730454827",
+          "deployedSourceSha": "f9be5508ed315ed186c738763e5f40e730454827"
         },
         {
           "id": "G5.8",
@@ -1335,11 +1335,11 @@
   ],
   "globalPercent": 75.2840909090909,
   "globalImplementationPercent": 100,
-  "ciSourceSha": "69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d",
-  "sourceTreeSha": "6c60d0d7a7f36b5940127b26c07a2058a3acd8bf",
-  "auditedAtUtc": "2026-12-15T23:50:00Z",
+  "ciSourceSha": "f9be5508ed315ed186c738763e5f40e730454827",
+  "sourceTreeSha": "f0d8f6837b1528d781dfb03837712b6b85b71d6b",
+  "auditedAtUtc": "2026-12-16T18:49:53Z",
   "deploymentOfCurrentSourceConfirmed": true,
-  "deployRun": 49598399204,
+  "deployRun": 49873759114,
   "previousSnapshot": {
     "sourceSha": "469c0fecf4353a370fd73c58770e792eee2fc3fa",
     "ciRun": 46803100550,
@@ -1348,19 +1348,19 @@
   },
   "integratedCriteria": 93,
   "criteriaCount": 93,
-  "methodNote": "Reconciliação de 19/11 validada novamente após a integração #680 em 20/11. G2.10 (#471) e G10.10 (#642) sustentam I/T/D. #680 melhora UX e declara que não conclui G2.11; #694 somente simulação (moneyReturned:false). Não dar novo crédito a G2.11/G2.13/G2.14/G5.8/G6.8 nem a refinamentos de critérios existentes; para G7.4 vale a reconciliação pontual comprovada após #518. Revisão do HEAD develop e evidências não equivale a homologação/Go de produção.\nReconciliação pontual após merge #518: G7.4 recebeu SOMENTE I e T por código integrado + CI PostgreSQL/ARM64. D=0/F=0 porque gate público #108 falhou após publicação e não há jornada autenticada/aceite do autor. Evidências PR #518 e workflows 44958147485 / 45086466534. 0/11 Gates encerrados; sem Go.\nReconciliação de 23/11 após merge da #708: a restrição histórica de NÃO creditar G5.8 foi superada exclusivamente para I/T. O serviço de avisos científicos e claim durável PostgreSQL de #610/#708 passaram no CI 45105953160; D/F continuam sem evidência de entrega real ou aceite. Permanecem sem crédito adicional G2.11, G2.13, G2.14, G6.8. Histórico acima mantido.\nReconciliação de 27/11: publicação histórica de G5.8 e G7.4 confirmada na tentativa 2 de 45259500761. Os dois critérios receberam D e seguem com aceite funcional pendente. O registro lastConfirmedDeployment preserva a publicação posterior de ab02d8d8.\nReconciliação G6.8 baseada na publicação da #754. Aceite humano pendente.\nCorreção da reconciliação G6.8: a #754 é entrega parcial publicada; I/T/D/F integrais permanecem falsos enquanto públicos científicos de autores não puderem ser enviados sob base legal e consentimento específicos. G6.7 mantém I/T/D e aceite pendente.\nEscopo da auditoria de 03/12: reconciliação pontual de G6.7/G6.8 e registro da publicação de 02/12, não auditoria integral do sourceSha 469c0fec. Os demais critérios e seus marcos são herdados do snapshot histórico previousSnapshot (sourceSha 99a041a128ac6d8d3cd35c908d5e6e5bf01b1204), com as evidências individuais preservadas. Os percentuais foram recalculados sobre esse conjunto de 93 critérios e 11 Gates, sem crédito integral adicional. Entregas posteriores ainda exigem reconciliação própria; a publicação permanece separada em lastConfirmedDeployment.\nReconciliação pontual de 09/12: API de consentimento e despacho de autores da #764 integrada, testada e publicada. O recorte auditado ainda não permite preparar lote científico pelo painel. A evidência parcial e o receipt de deploy foram atualizados, sem novo crédito integral para G6.8.\nReconciliação pontual pós-#770 em 09/12: ligação Web integrada e publicada em 71f68312, com readiness e HTTPS 200; G6.8 permanece sem crédito integral até a prova funcional prevista. Sem mudança de pontuação ou auditoria global.\n15/12: aprovação executiva explícita separa integração funcional, CI controlado e deploy da prova externa real. I/T/D dos quatro critérios reconhecidos pela implementação integrada, CI do SHA e publicação; F permanece falso. Não implica operação externa, Go/No-Go, nem correção das regressões reportadas. As demais evidências históricas são herdadas, não reexecutadas.",
+  "methodNote": "Reconciliação de 19/11 validada novamente após a integração #680 em 20/11. G2.10 (#471) e G10.10 (#642) sustentam I/T/D. #680 melhora UX e declara que não conclui G2.11; #694 somente simulação (moneyReturned:false). Não dar novo crédito a G2.11/G2.13/G2.14/G5.8/G6.8 nem a refinamentos de critérios existentes; para G7.4 vale a reconciliação pontual comprovada após #518. Revisão do HEAD develop e evidências não equivale a homologação/Go de produção.\nReconciliação pontual após merge #518: G7.4 recebeu SOMENTE I e T por código integrado + CI PostgreSQL/ARM64. D=0/F=0 porque gate público #108 falhou após publicação e não há jornada autenticada/aceite do autor. Evidências PR #518 e workflows 44958147485 / 45086466534. 0/11 Gates encerrados; sem Go.\nReconciliação de 23/11 após merge da #708: a restrição histórica de NÃO creditar G5.8 foi superada exclusivamente para I/T. O serviço de avisos científicos e claim durável PostgreSQL de #610/#708 passaram no CI 45105953160; D/F continuam sem evidência de entrega real ou aceite. Permanecem sem crédito adicional G2.11, G2.13, G2.14, G6.8. Histórico acima mantido.\nReconciliação de 27/11: publicação histórica de G5.8 e G7.4 confirmada na tentativa 2 de 45259500761. Os dois critérios receberam D e seguem com aceite funcional pendente. O registro lastConfirmedDeployment preserva a publicação posterior de ab02d8d8.\nReconciliação G6.8 baseada na publicação da #754. Aceite humano pendente.\nCorreção da reconciliação G6.8: a #754 é entrega parcial publicada; I/T/D/F integrais permanecem falsos enquanto públicos científicos de autores não puderem ser enviados sob base legal e consentimento específicos. G6.7 mantém I/T/D e aceite pendente.\nEscopo da auditoria de 03/12: reconciliação pontual de G6.7/G6.8 e registro da publicação de 02/12, não auditoria integral do sourceSha 469c0fec. Os demais critérios e seus marcos são herdados do snapshot histórico previousSnapshot (sourceSha 99a041a128ac6d8d3cd35c908d5e6e5bf01b1204), com as evidências individuais preservadas. Os percentuais foram recalculados sobre esse conjunto de 93 critérios e 11 Gates, sem crédito integral adicional. Entregas posteriores ainda exigem reconciliação própria; a publicação permanece separada em lastConfirmedDeployment.\nReconciliação pontual de 09/12: API de consentimento e despacho de autores da #764 integrada, testada e publicada. O recorte auditado ainda não permite preparar lote científico pelo painel. A evidência parcial e o receipt de deploy foram atualizados, sem novo crédito integral para G6.8.\nReconciliação pontual pós-#770 em 09/12: ligação Web integrada e publicada em 71f68312, com readiness e HTTPS 200; G6.8 permanece sem crédito integral até a prova funcional prevista. Sem mudança de pontuação ou auditoria global.\n15/12: aprovação executiva explícita separa integração funcional, CI controlado e deploy da prova externa real. I/T/D dos quatro critérios reconhecidos pela implementação integrada, CI do SHA e publicação; F permanece falso. Não implica operação externa, Go/No-Go, nem correção das regressões reportadas. As demais evidências históricas são herdadas, não reexecutadas.\n16/12: #807–#809 integradas e publicadas no descendente f9be5508ed315ed186c738763e5f40e730454827 (run 49873759114, job 153698599717; HTTPS 200, readiness API/PostgreSQL e evidência registrados). #810 integrada em 0d3cc056bab7d4f87fc56fd06a098655412d0349 após CI 49873844568; publicação subsequente pendente (run 49878205328). Correções de critérios existentes não geram crédito adicional; F permanece falso. CKEditor/HTML não habilitado; reteste humano pendente.",
   "lastCrossCheck": {
-    "localDate": "2026-12-15",
-    "developSha": "69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d",
-    "latestMergeNumber": 804,
+    "localDate": "2026-12-16",
+    "developSha": "0d3cc056bab7d4f87fc56fd06a098655412d0349",
+    "latestMergeNumber": 810,
     "integratedCriteria": 93,
     "criteriaCount": 93,
     "implementationPercent": 100,
     "verifiedPercent": 75.2840909090909,
     "gateClosure": "0/11",
-    "limitation": "Aceite humano e provas externas não executadas. Seis PRs abertas no corte; regressões G3.5/G5.7 e UX/editor pendentes."
+    "limitation": "16/12: #807–#809 integradas e publicadas no descendente f9be5508ed315ed186c738763e5f40e730454827 (run 49873759114, job 153698599717; HTTPS 200, readiness API/PostgreSQL e evidência registrados). #810 integrada em 0d3cc056bab7d4f87fc56fd06a098655412d0349 após CI 49873844568; publicação subsequente pendente (run 49878205328). Correções de critérios existentes não geram crédito adicional; F permanece falso. CKEditor/HTML não habilitado; reteste humano pendente."
   },
-  "integrationCiRun": 49598399204,
+  "integrationCiRun": 49873759114,
   "technicalValidation": {
     "sourceSha": "877ee94e4236580f99376f9399c1513b70b3c2af",
     "ciRun": 40475151905,
@@ -1452,15 +1452,26 @@
     797,
     798,
     801,
-    804
+    804,
+    807,
+    808,
+    809,
+    810
   ],
   "openPullRequests": [
+    {
+      "number": 811,
+      "title": "EVO-AI-REVIEW-01: Gemini Reviewer com leitura restrita e parecer por SHA",
+      "base": "main",
+      "draft": true,
+      "headSha": "54206e0541b5a5edadde8b3b87049771f44b5c9c"
+    },
     {
       "number": 805,
       "title": "fix(eventos): permitir editar a configuração após publicar",
       "base": "develop",
       "draft": false,
-      "headSha": "5c535be2a105a869a0a54fcc3e3c01580fbf3e6a"
+      "headSha": "12011ec3e0ab3a5478696c363b0d160a4261102a"
     },
     {
       "number": 803,
@@ -1474,7 +1485,7 @@
       "title": "Corrigir fuso da agenda científica e navegação do organizador",
       "base": "develop",
       "draft": false,
-      "headSha": "eece713901ae0c90843ee6f8c2ad8c89ac6b863d"
+      "headSha": "22986b7cfafaa925b2d69046f66059bc753d34a1"
     },
     {
       "number": 757,
@@ -1499,14 +1510,14 @@
     }
   ],
   "lastConfirmedDeployment": {
-    "sourceSha": "69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d",
-    "run": 49598399204,
-    "job": 152743059139,
-    "commitAtUtc": "2026-12-15T17:22:21.512Z",
-    "readinessAtUtc": "2026-12-15T17:22:22.836Z",
+    "sourceSha": "f9be5508ed315ed186c738763e5f40e730454827",
+    "run": 49873759114,
+    "job": 153698599717,
+    "commitAtUtc": "2026-12-16T18:49:50.7316707Z",
+    "readinessAtUtc": "2026-12-16T18:49:52.0355334Z",
     "httpsStatus": 200,
     "publicGatePassed": true,
-    "note": "Gateway e status GitHub comprovam publicação; SHA do binário ainda não exposto pela API. Aceite autenticado parcial."
+    "note": "Publicação #809 e registro de evidência aprovados; #810 integrada depois, run pós-merge em andamento no corte. Aceite autenticado e identificação independente do binário não presumidos."
   },
   "executiveAcceptance": {
     "date": "2026-12-15",

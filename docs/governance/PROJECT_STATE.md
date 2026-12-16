@@ -1,12 +1,19 @@
 ---
-snapshot_at_utc: 2026-12-15T23:50:00Z
+snapshot_at_utc: 2026-12-16T18:49:53Z
 repository: evolvia-tecnologia/evolvia-platform
 stable_branch: main
 integration_branch: develop
-integration_sha_at_snapshot: 69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d
+integration_sha_at_snapshot: 0d3cc056bab7d4f87fc56fd06a098655412d0349
 delivery_mode: "Modo Lançamento — EVO-015"
 active_phase: "Operação de inscrição e aceitação pública em homologação"
 ---
+## Atualização do lote #806–810 — 16/12/2026
+
+16/12: #807–#809 integradas e publicadas no descendente f9be5508ed315ed186c738763e5f40e730454827 (run 49873759114, job 153698599717; HTTPS 200, readiness API/PostgreSQL e evidência registrados). #810 integrada em 0d3cc056bab7d4f87fc56fd06a098655412d0349 após CI 49873844568; publicação subsequente pendente (run 49878205328). Correções de critérios existentes não geram crédito adicional; F permanece falso. CKEditor/HTML não habilitado; reteste humano pendente.
+
+PRs #807, #808, #809 e #810 encerradas por merge. #806 é esta reconciliação documental; não representa novo aceite. A lista de demais PRs abertas no corte está no JSON (inclui #811, Draft contra main, fora deste lote). Métricas preservadas: 100,0% implementação; 75,2841% conclusão comprovada; 93/93 unidades; 0/11 Gates encerrados. Produção sem Go.
+
+
 
 ## Reconciliação executiva — 15/12/2026 (preparação dos testes humanos de 16/12)
 
