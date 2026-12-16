@@ -1,0 +1,23 @@
+name: Validação Gemini Reviewer
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/gemini-reviewer.yml'
+      - '.github/workflows/validacao-gemini-reviewer.yml'
+      - '.github/scripts/gemini-reviewer.py'
+      - '.github/scripts/test-gemini-reviewer.py'
+permissions:
+  contents: read
+jobs:
+  validate:
+    name: Qualidade, tipos, segurança e build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/test-gemini-reviewer.py
+      - run: python3 -m py_compile .github/scripts/gemini-reviewer.py
+      - run: ruby -e 'require "yaml"; YAML.parse_file(ARGV.fetch(0))' .github/workflows/gemini-reviewer.yml
