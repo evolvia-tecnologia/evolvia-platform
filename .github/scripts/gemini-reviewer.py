@@ -44,6 +44,32 @@ def validate_review(raw):
         raise ValueError("Parecer contraditório")
     return raw
 
+def authorized_requester():
+    login = os.environ["REQUESTER"]
+    if not re.fullmatch(r"[A-Za-z0-9-]{1,39}", login):
+        raise ValueError("Solicitante inválido")
+    permission = github(f"/collaborators/{login}/permission")["permission"]
+    if permission not in {"admin", "write", "maintain"}:
+        raise ValueError("Solicitante sem permissão de escrita")
+
+def already_reviewed(number, head, base):
+    marker = f"<!-- evolvia-gemini-review:{head}:{base} -->"
+    for page in range(1, 11):
+        batch = github(f"/pulls/{number}/reviews?per_page=100&page={page}")
+        for review in batch:
+            if (review.get("user", {}).get("login") == "github-actions[bot]"
+                    and review.get("commit_id") == head
+                    and marker in (review.get("body") or "")
+                    and review.get("state") == "COMMENTED"):
+                return True
+        if len(batch) < 100:
+            return False
+    raise ValueError("Histórico de revisão excede limite seguro")
+
+def required_ci_ok(checks):
+    matching = [c for c in checks if c["name"] == REQUIRED]
+    return bool(matching) and all(c["status"] == "completed" and c["conclusion"] == "success" for c in matching)
+
 def collect(number):
     pr = github(f"/pulls/{number}")
     sha = pr["head"]["sha"]
@@ -107,10 +133,16 @@ def main():
     number = int(os.environ["PR_NUMBER"])
     if number <= 0:
         raise ValueError("PR inválida")
+    authorized_requester()
     payload = collect(number)
+    if already_reviewed(number, payload['head'], payload['base']):
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
+            f.write('duplicate=true\n')
+        print('Parecer já registrado para este HEAD e base.')
+        return
     review = model_review(payload)
     # A model verdict cannot override absent/failed CI.
-    if review["verdict"].startswith("APROVADO") and not any(c["name"] == REQUIRED and c["conclusion"] == "success" for c in payload["checks"]):
+    if review["verdict"].startswith("APROVADO") and not required_ci_ok(payload["checks"]):
         review["verdict"] = "INCONCLUSIVO"
         review["limitations"] = "Check obrigatório no HEAD não comprovado. " + review["limitations"]
     output = {"number": number, "head": payload["head"], "base": payload["base"], "review": review, "checks": payload["checks"]}

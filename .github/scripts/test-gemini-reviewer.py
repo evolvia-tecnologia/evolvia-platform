@@ -27,5 +27,30 @@ class Contract(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"fork"):
                 mod.collect(1)
 
+    def test_permission_read_rejected(self):
+        with patch.dict("os.environ", {"REQUESTER":"reader"}), patch.object(mod,"github",return_value={"permission":"read"}):
+            with self.assertRaisesRegex(ValueError,"permissão"):
+                mod.authorized_requester()
+
+    def test_permission_write_allowed(self):
+        with patch.dict("os.environ", {"REQUESTER":"maintainer"}), patch.object(mod,"github",return_value={"permission":"write"}):
+            mod.authorized_requester()
+
+    def test_duplicate_only_bot_exact_sha_and_base(self):
+        head, base = "a"*40, "b"*40
+        review = {"user":{"login":"github-actions[bot]"},"commit_id":head,"state":"COMMENTED","body":f"<!-- evolvia-gemini-review:{head}:{base} -->"}
+        with patch.object(mod,"github",return_value=[review]):
+            self.assertTrue(mod.already_reviewed(1,head,base))
+            self.assertFalse(mod.already_reviewed(1,head,"c"*40))
+        with patch.object(mod,"github",return_value=[{**review,"user":{"login":"human"}}]):
+            self.assertFalse(mod.already_reviewed(1,head,base))
+
+    def test_required_ci_fail_closed(self):
+        good = {"name":mod.REQUIRED,"status":"completed","conclusion":"success"}
+        self.assertTrue(mod.required_ci_ok([good]))
+        self.assertFalse(mod.required_ci_ok([]))
+        self.assertFalse(mod.required_ci_ok([good,{**good,"status":"in_progress","conclusion":None}]))
+        self.assertFalse(mod.required_ci_ok([good,{**good,"conclusion":"failure"}]))
+
 if __name__ == "__main__":
     unittest.main()
