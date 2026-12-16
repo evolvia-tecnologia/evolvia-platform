@@ -75,7 +75,8 @@ test('MANAGER envia SETUP para HOMOLOGATION com checklist pronto e auditoria', a
   });
 
   assert.equal(result.event.status, 'HOMOLOGATION');
-  assert.equal(result.permissions.canEdit, false);
+  assert.equal(result.permissions.canEdit, true);
+  assert.equal(result.permissions.canEditSections, true);
   assert.equal(result.permissions.canReturnToSetup, true);
   assert.equal(harness.transitionCalls, 1);
   assert.equal(harness.audits.length, 1);

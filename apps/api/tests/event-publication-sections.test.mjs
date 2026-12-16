@@ -365,29 +365,7 @@ test('auditoria de criação registra metadados mínimos sem conteúdo editorial
   assert.equal(serializedMetadata.includes('content'), false);
 });
 
-test('HOMOLOGATION congela mutação das seções antes da transação', async () => {
-  let transactionCalled = false;
-  const prisma = makePrisma({ event: { findUnique: async () => ({ ...event, status: 'HOMOLOGATION' }) } });
-  prisma.$transaction = async () => {
-    transactionCalled = true;
-    throw new Error('não deveria abrir transação');
-  };
-  const service = new EventPublicationSectionsService(prisma, makeAuthorization(), makeRepository());
-
-  await assert.rejects(
-    () =>
-      service.create('user_1', event.id, {
-        kind: 'TEXT',
-        enabled: true,
-        sortOrder: 0,
-        content: { text: 'Teste' },
-      }),
-    /congeladas/,
-  );
-  assert.equal(transactionCalled, false);
-});
-
-for (const status of ['PUBLISHED', 'SUSPENDED', 'FINISHED', 'CANCELLED']) {
+for (const status of ['HOMOLOGATION', 'READY_TO_PUBLISH', 'PUBLISHED', 'SUSPENDED', 'FINISHED', 'CANCELLED']) {
   test(`organizador cria seção editorial em ${status}`, async () => {
     const prisma = makePrisma({ event: { findUnique: async () => ({ ...event, status }) } });
     const service = new EventPublicationSectionsService(prisma, makeAuthorization(), makeRepository({ lockEventScope: async () => ({ status }) }));

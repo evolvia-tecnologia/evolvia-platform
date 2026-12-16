@@ -22,8 +22,8 @@ type LifecyclePermissions = {
 };
 
 const SUCCESS_MESSAGES: Record<TargetStatus, string> = {
-  SETUP: 'A Divulgação voltou para ajustes. O conteúdo pode ser editado novamente.',
-  HOMOLOGATION: 'A Divulgação entrou em homologação e ficou congelada para revisão.',
+  SETUP: 'A Divulgação voltou à etapa de configuração.',
+  HOMOLOGATION: 'A Divulgação entrou em homologação para revisão.',
   READY_TO_PUBLISH: 'A homologação foi aprovada. A página aguarda a confirmação final de publicação.',
   PUBLISHED: 'A página foi publicada explicitamente e já pode ser consultada pelo endereço público.',
 };
@@ -168,7 +168,7 @@ export default function PublicationReleaseGate({
 
     {normalizedStatus === 'PUBLISHED' && <div className={styles.published} role="status">
       <strong>Página publicada</strong>
-      <p>Alterações editoriais exigem um fluxo futuro de revisão; nada será modificado silenciosamente.</p>
+      <p>Organizadores autorizados podem atualizar a Divulgação durante o evento.</p>
       <Link href={`/${encodeURIComponent(eventSlug)}`} target="_blank" rel="noreferrer">
         Abrir página pública
       </Link>
@@ -186,7 +186,7 @@ export default function PublicationReleaseGate({
         <p className={styles.eyebrow}>CONFIRMAÇÃO EXPLÍCITA</p>
         <h2 id="publication-confirm-title">Publicar esta página agora?</h2>
         <p id="publication-confirm-description">
-          A página ficará disponível no endereço público. Depois de publicar, a fundação do evento deixa de aceitar alterações, inclusive a grade científica. Esta ação não abre sozinha a cobrança.
+          A página ficará disponível no endereço público. A organização poderá atualizar os dados do evento e a grade científica após a publicação. A cobrança tem ativação própria.
         </p>
         <label htmlFor="publication-confirmation">
           Digite <strong>PUBLICAR</strong> para confirmar

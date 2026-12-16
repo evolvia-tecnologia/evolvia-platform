@@ -429,7 +429,7 @@ test('Salvar e sair com data recusada permanece na tela e mostra o motivo', asyn
   assert.match(exit, /saveCurrentDraftBeforeExit\(/);
   assert.match(exit, /setError\(wizardBlockedExitMessage\(reason\)\)/);
   assert.match(exit, /resumeOnStale:\s*false/);
-  assert.match(exit, /isPublishedEventStatus\(eventStatusRef\.current\)/);
+  assert.match(exit, /queueSave\(stepId, snapshot/);
   const dates = source.slice(source.indexOf('async function saveDates'), source.indexOf('async function saveVenue'));
   assert.ok(dates.indexOf('saveCurrentDraftBeforeExit') < dates.indexOf("setDateNotice('Datas salvas."));
   assert.match(dates, /resumeOnStale:\s*false/);
@@ -437,7 +437,7 @@ test('Salvar e sair com data recusada permanece na tela e mostra o motivo', asyn
   assert.ok(venue.indexOf('saveCurrentDraftBeforeExit') < venue.indexOf("setVenueNotice('Local salvo."));
   assert.match(venue, /resumeOnStale:\s*false/);
   const goTo = source.slice(source.indexOf('async function goTo'), source.indexOf('async function finish'));
-  assert.match(goTo, /isPublishedEventStatus\(eventStatusRef\.current\)/);
+  assert.match(goTo, /queueSave\(target, snapshot/);
   assert.match(goTo, /saveCurrentDraftBeforeExit/);
   assert.match(goTo, /resumeOnStale:\s*false/);
   assert.match(exit, /return;/);
@@ -464,11 +464,12 @@ test('Alterar datas: rascunho usa Wizard; publicado usa PATCH /schedule com moti
   assert.match(wizard, /Informe o motivo da alteração de agenda do evento publicado/u);
   assert.match(wizard, /publishedScheduleUnavailableMessage/u);
   assert.match(wizard, /code === 'VERSION_CONFLICT'/u);
-  assert.match(wizard, /isPublishedEventStatus\(eventStatus\)\) return;/u);
+  assert.match(wizard, /wizardScheduleRejection\(snapshot, savedDraftRef\.current\)/u);
+  assert.match(wizard, /if \(!currentEventId \|\| !dirty \|\| loading \|\| completed \|\| hasPendingAgenda\) return;/u);
   assert.match(schedule, /expectedUpdatedAt/u);
   assert.match(schedule, /motivo/u);
   assert.match(schedule, /trim\(\)\.replace\(/u);
-  assert.match(policy, /FOUNDATION_MUTABLE_STATUSES[\s\S]*DRAFT[\s\S]*SETUP/u);
+  assert.match(policy, /new Set<EventStatus>\(Object\.values\(EventStatus\)\)/u);
   assert.match(policy, /INVALID_EVENT_STATE/u);
 });
 

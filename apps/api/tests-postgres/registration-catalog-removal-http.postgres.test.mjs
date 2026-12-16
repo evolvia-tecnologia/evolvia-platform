@@ -175,9 +175,8 @@ async function cenario(rotulo, { mode = 'FREE', priceCents = 0, capacity = 1 } =
     ],
   });
 
-  // Publicado para os vínculos poderem nascer. O salvamento do catálogo exige
-  // estado mutável, então os testes voltam para SETUP antes do PUT — que é
-  // exatamente a jornada real de quem despublica para reeditar.
+  // Publicado para os vínculos poderem nascer. Casos históricos exercitam SETUP;
+  // a regressão publicada abaixo verifica edição sem despublicar.
   const evento = await db.event.create({
     data: {
       ownerId: dono.id, organizationId: organizacao.id,
@@ -436,13 +435,24 @@ test('revisão velha é conflito, e não remove nada', LIMITE, async () => {
   assert.deepEqual(await c.estado(), antes);
 });
 
-test('evento publicado não tem catálogo editável por esta rota', LIMITE, async () => {
+test('evento publicado permite editar catálogo sem remover lote vinculado nem mudar estado', LIMITE, async () => {
   const c = await cenario('publicado');
+  const participante = await pessoa('publicado-part');
+  await reservations.reserve(c.evento.slug, c.ficha(c.lote1, participante), randomUUID());
   const antes = await c.estado();
-  // Sem voltar para SETUP de propósito: `assertFoundationMutable` tem de barrar.
-  const r = await c.salvar(c.corpoCom(antes.revision, ['lote1']));
-  assert.ok(r.status === 409 || r.status === 400, `esperava recusa de estado, veio ${r.status}: ${r.texto}`);
+  const blocked = await c.salvar(c.corpoCom(antes.revision, ['lote2']));
+  assert.equal(blocked.status, 409);
+  assert.match(blocked.texto, /lote1 \(inscrição\)/u);
   assert.deepEqual(await c.estado(), antes);
+  const r = await c.salvar(c.corpoCom(antes.revision, ['lote1']));
+  assert.equal(r.status, 200, r.texto);
+  assert.equal(r.json.event.status, 'PUBLISHED');
+  const depois = await c.estado();
+  assert.deepEqual(depois.lotes.map(l => l.code), ['lote1']);
+  assert.equal(depois.revision, antes.revision + 1);
+  assert.equal(depois.auditorias, antes.auditorias + 1);
+  assert.equal(await db.eventRegistrationReservation.count({ where: { lotId: c.lote1.id } }), 1);
+  assert.equal((await db.event.findUniqueOrThrow({ where: { id: c.evento.id } })).status, 'PUBLISHED');
 });
 
 test('operador, ator externo e sem token não removem lote nenhum', LIMITE, async () => {

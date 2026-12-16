@@ -88,14 +88,22 @@ test('outra organização não grava prazo nem blocos; o dono grava e preserva a
   assert.equal(await prisma.auditLog.count({ where: { eventId: ctx.event.id, action: 'scientific.modality_window_updated' } }), 1);
 });
 
-test('dentro do prazo o resumo é composto pelos blocos; publicado, o prazo não muda pela API e o trabalho enviado fica intacto', async () => {
+test('dentro do prazo o resumo é composto pelos blocos; publicado, o prazo pode mudar pela API e o trabalho enviado fica intacto', async () => {
   await prisma.event.update({ where: { id: ctx.event.id }, data: { status: 'PUBLISHED' } });
   current = ctx.scope;
   const created = await authors.submit(ctx.event.slug, 'Bearer ficticio', authorBody(['Contexto fictício.', 'Coorte fictícia.']), randomUUID());
   const before = await prisma.scientificSubmission.findUniqueOrThrow({ where: { id: created.id }, select: { abstractText: true, submissionPayloadHash: true, updatedAt: true } });
   assert.equal(before.abstractText, 'Introdução\nContexto fictício.\n\nMétodo\nCoorte fictícia.');
 
-  await rejects(submissions.setModalityWindow(people.owner.id, ctx.event.id, ctx.modality.id, { opensAt: null, closesAt: null, blocks: [] }), 409);
+  const opensAt = new Date(Date.now() - 120_000).toISOString();
+  const closesAt = new Date(Date.now() + 7_200_000).toISOString();
+  const management = await submissions.setModalityWindow(people.owner.id, ctx.event.id, ctx.modality.id, { opensAt, closesAt, blocks });
+  const saved = management.modalities.find(item => item.id === ctx.modality.id).window;
+  assert.equal(saved.opensAt, opensAt);
+  assert.equal(saved.closesAt, closesAt);
+  assert.deepEqual(saved.blocks.map(block => block.code), ['introducao', 'metodo']);
+  assert.equal((await prisma.event.findUniqueOrThrow({ where: { id: ctx.event.id } })).status, 'PUBLISHED');
+  assert.equal(await prisma.auditLog.count({ where: { eventId: ctx.event.id, action: 'scientific.modality_window_updated' } }), 2);
   const after = await prisma.scientificSubmission.findUniqueOrThrow({ where: { id: created.id }, select: { abstractText: true, submissionPayloadHash: true, updatedAt: true } });
   assert.deepEqual(after, before);
 });

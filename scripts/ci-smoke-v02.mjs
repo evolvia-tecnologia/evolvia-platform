@@ -644,35 +644,49 @@ const inHomologation = await request(`/events/${wizardEventId}/publication/statu
   body: { targetStatus: 'HOMOLOGATION', publicationRevision: 2 },
 });
 assert.equal(inHomologation.event.status, 'HOMOLOGATION');
-assert.equal(inHomologation.permissions.canEdit, false);
-
-await request(`/events/${wizardEventId}/publication`, {
-  method: 'PATCH',
-  token: ownerToken,
-  expected: 409,
-  body: { revision: 1, shortDescription: 'Alteração proibida durante a homologação.' },
+assert.equal(inHomologation.permissions.canEdit, true);
+const publicationPath = `/events/${wizardEventId}/publication`;
+const editedInHomologation = await request(publicationPath, {
+  method: 'PATCH', token: ownerToken,
+  body: { revision: inHomologation.publication.revision, shortDescription: 'Descrição revisada durante a homologação.' },
 });
-
+assert.equal(editedInHomologation.event.status, 'HOMOLOGATION');
+assert.equal(editedInHomologation.publication.revision, inHomologation.publication.revision + 1);
+assert.equal(editedInHomologation.publication.shortDescription, 'Descrição revisada durante a homologação.');
+await request(publicationPath, {
+  method: 'PATCH', token: ownerToken, expected: 409,
+  body: { revision: inHomologation.publication.revision, shortDescription: 'Revisão obsoleta.' },
+});
+await request(`/public/events/${completedEvent.slug}`, { expected: 404 });
+await request(`/events/${wizardEventId}/publication/status`, {
+  method: 'POST', token: ownerToken, expected: 409,
+  body: { targetStatus: 'READY_TO_PUBLISH', publicationRevision: inHomologation.publication.revision },
+});
 const readyToPublish = await request(`/events/${wizardEventId}/publication/status`, {
-  method: 'POST',
-  token: ownerToken,
-  expected: 201,
-  body: { targetStatus: 'READY_TO_PUBLISH', publicationRevision: 2 },
+  method: 'POST', token: ownerToken, expected: 201,
+  body: { targetStatus: 'READY_TO_PUBLISH', publicationRevision: editedInHomologation.publication.revision },
 });
 assert.equal(readyToPublish.event.status, 'READY_TO_PUBLISH');
-
-await request(`/events/${wizardEventId}/publication/status`, {
-  method: 'POST',
-  token: ownerToken,
-  expected: 400,
-  body: { targetStatus: 'PUBLISHED', publicationRevision: 2 },
+assert.equal(readyToPublish.permissions.canEdit, true);
+const editedWhenReady = await request(publicationPath, {
+  method: 'PATCH', token: ownerToken,
+  body: { revision: readyToPublish.publication.revision, shortDescription: 'Descrição revisada antes de publicar.' },
 });
-
+assert.equal(editedWhenReady.event.status, 'READY_TO_PUBLISH');
+assert.equal(editedWhenReady.publication.revision, readyToPublish.publication.revision + 1);
+assert.equal(editedWhenReady.publication.shortDescription, 'Descrição revisada antes de publicar.');
+await request(`/public/events/${completedEvent.slug}`, { expected: 404 });
+await request(`/events/${wizardEventId}/publication/status`, {
+  method: 'POST', token: ownerToken, expected: 409,
+  body: { targetStatus: 'PUBLISHED', publicationRevision: readyToPublish.publication.revision, confirmation: 'PUBLICAR' },
+});
+await request(`/events/${wizardEventId}/publication/status`, {
+  method: 'POST', token: ownerToken, expected: 400,
+  body: { targetStatus: 'PUBLISHED', publicationRevision: editedWhenReady.publication.revision },
+});
 const published = await request(`/events/${wizardEventId}/publication/status`, {
-  method: 'POST',
-  token: ownerToken,
-  expected: 201,
-  body: { targetStatus: 'PUBLISHED', publicationRevision: 2, confirmation: 'PUBLICAR' },
+  method: 'POST', token: ownerToken, expected: 201,
+  body: { targetStatus: 'PUBLISHED', publicationRevision: editedWhenReady.publication.revision, confirmation: 'PUBLICAR' },
 });
 assert.equal(published.event.status, 'PUBLISHED');
 const publicTerms = await requestBinary(`/public/events/${completedEvent.slug}/registration/terms`);

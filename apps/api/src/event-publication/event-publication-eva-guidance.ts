@@ -73,16 +73,10 @@ function editExplanation(status: EventStatus, canEdit: boolean): string {
     if (LIFECYCLE_EDIT_STATUSES.includes(status)) return 'Seu acesso permite atualizar a Divulgação sem mudar o estado do evento.';
     return 'Seu acesso atual permite editar a Divulgação. Salve as mudanças antes de usar o Gate.';
   }
-  if (status === EventStatus.HOMOLOGATION) {
-    return 'O conteúdo está congelado durante a homologação. Para corrigir dados, uma pessoa autorizada precisa devolver a Divulgação para ajustes.';
-  }
-  if (status === EventStatus.READY_TO_PUBLISH) {
-    return 'O conteúdo está congelado porque a homologação já foi aprovada. Correções exigem retorno explícito para ajustes.';
-  }
   if (LIFECYCLE_EDIT_STATUSES.includes(status)) {
     return 'Seu acesso atual não permite editar a Divulgação. Solicite apoio a uma pessoa autorizada da organização.';
   }
-  return 'Seu acesso atual ou o estado do evento não permite editar a Divulgação.';
+  return 'Solicite a edição a uma pessoa autorizada da organização.';
 }
 
 function publicationExplanation(
@@ -103,7 +97,7 @@ function publicationExplanation(
   }
   if (status === EventStatus.HOMOLOGATION) {
     return permissions.canApproveHomologation
-      ? 'A Divulgação está congelada para revisão e seu acesso atual permite aprovar a homologação.'
+      ? 'A Divulgação está em revisão e seu acesso permite aprovar a homologação.'
       : 'A Divulgação está em homologação. A aprovação depende de uma pessoa com a permissão necessária.';
   }
   if (status === EventStatus.READY_TO_PUBLISH) {
@@ -143,7 +137,7 @@ function nextStep(
     return {
       code: 'RETURN_TO_SETUP',
       label: 'Voltar para ajustes',
-      description: 'O checklist encontrou bloqueios na versão congelada. Use o Gate para voltar a ajustes antes de corrigir o conteúdo.',
+      description: 'O checklist encontrou bloqueios na versão atual. Use o Gate para devolver a Divulgação à configuração.',
       targetId: 'publication-release-title',
     };
   }
@@ -167,7 +161,7 @@ function nextStep(
     return {
       code: 'SEND_TO_HOMOLOGATION',
       label: 'Enviar para homologação',
-      description: 'Revise a prévia e use o Gate para congelar esta versão para homologação.',
+      description: 'Revise a prévia e envie a Divulgação para homologação pelo Gate.',
       targetId: 'publication-release-title',
     };
   }
@@ -175,7 +169,7 @@ function nextStep(
     return {
       code: 'APPROVE_HOMOLOGATION',
       label: 'Aprovar homologação',
-      description: 'Confira a versão congelada e aprove somente se ela estiver pronta para a confirmação final.',
+      description: 'Confira a versão salva e aprove quando ela estiver pronta para a confirmação final.',
       targetId: 'publication-release-title',
     };
   }
@@ -183,7 +177,7 @@ function nextStep(
     return {
       code: 'WAIT_FOR_APPROVAL',
       label: 'Acompanhar a homologação',
-      description: 'A versão está congelada e aguarda uma pessoa com permissão para aprovar ou devolver para ajustes.',
+      description: 'A Divulgação aguarda a revisão de uma pessoa com permissão para aprovar a homologação.',
       targetId: 'publication-release-title',
     };
   }

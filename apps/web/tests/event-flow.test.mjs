@@ -185,14 +185,14 @@ test('o acesso operacional não reutiliza a navegação de configuração', asyn
   }
 });
 
-test('publicação bloqueia a fundação e a grade, e o check-in não entrega a credencial', async () => {
+test('grade segue editável após publicação e o check-in não entrega a credencial', async () => {
   const [gate, checkIn, central] = await Promise.all([
     readFile(new URL('../components/publication-release-gate.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../components/check-in-console.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../components/scientific-event-central.tsx', import.meta.url), 'utf8'),
   ]);
-  assert.match(gate, /a fundação do evento deixa de aceitar alterações, inclusive a grade científica/u);
-  assert.match(central, /a fundação e a grade científica deixam de aceitar alterações/u);
+  assert.match(gate, /atualizar os dados do evento e a grade científica após a publicação/u);
+  assert.match(central, /atualizar a grade científica durante todo o ciclo do evento/u);
   assert.match(central, /type ScientificFlow = 'entry' \| 'works' \| 'program'/u);
   assert.match(central, /cientifico\/trabalhos/u);
   assert.match(central, /cientifico\/grade/u);
