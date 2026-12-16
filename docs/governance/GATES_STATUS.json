@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "baseline": "Gates v1 — 93 unidades e pesos preservados; reconciliação do Git em 08/10/2026",
-  "sourceSha": "469c0fecf4353a370fd73c58770e792eee2fc3fa",
-  "ciRun": 46803100550,
-  "deployJob": 143197827613,
+  "sourceSha": "f9be5508ed315ed186c738763e5f40e730454827",
+  "ciRun": 49873759114,
+  "deployJob": 153698599717,
   "gateStatus": "0/11 encerrados; sem Go de produção",
   "publicAcceptance": {
     "passed": 1,
@@ -264,14 +264,15 @@
         {
           "id": "G2.11",
           "criterion": "Regra de reembolso visível e fluxo correspondente",
-          "integrated": false,
-          "ci": false,
-          "deployed": false,
+          "integrated": true,
+          "ci": true,
+          "deployed": true,
           "accepted": false,
-          "evidence": "A #747 foi integrada em 913483d2 com processamento Pix restrito ao Sandbox e verificador de conciliação. A suíte PostgreSQL confirmou estorno integral/parcial, replay e recuperação com transporte local. A #769 integrou o acionamento pelo painel do organizador.",
-          "next": "Executar estorno integral e parcial na organização autorizada no Asaas Sandbox. Registrar replay, recuperação, conciliação com extrato e hashes sanitizados.",
-          "implementationState": "Entrega parcial publicada",
-          "ciSourceSha": null
+          "evidence": "A #747 foi integrada em 913483d2 com processamento Pix restrito ao Sandbox e verificador de conciliação. A suíte PostgreSQL confirmou estorno integral/parcial, replay e recuperação com transporte local. A #769 integrou o acionamento pelo painel do organizador. CI pós-merge 49598399204 (414 PostgreSQL; transportes controlados) e publicação do SHA 69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d. Aprovação executiva do Founder em 15/12/2026: implementação considerada concluída; prova externa dispensada como pré-condição dos testes humanos, não realizada nem presumida; F permanece falso.",
+          "next": "Homologação operacional não impeditiva para testes humanos: Executar estorno integral e parcial na organização autorizada no Asaas Sandbox. Registrar replay, recuperação, conciliação com extrato e hashes sanitizados.",
+          "implementationState": "Implementado, testado e publicado; prova externa não realizada",
+          "ciSourceSha": "69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d",
+          "deployedSourceSha": "69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d"
         },
         {
           "id": "G2.12",
@@ -289,32 +290,34 @@
         {
           "id": "G2.13",
           "criterion": "E-mail transacional entregue com confirmação/credencial",
-          "integrated": false,
-          "ci": false,
-          "deployed": false,
+          "integrated": true,
+          "ci": true,
+          "deployed": true,
           "accepted": false,
-          "evidence": "A #747 foi integrada em 913483d2 com o verificador JMAP na imagem da API. O teste PostgreSQL comprovou correlação da inscrição e persistência idempotente com transporte simulado.",
-          "next": "Comprovar em caixa JMAP autorizada o recebimento da confirmação e credencial, correlacionando a mensagem com a inscrição de teste.",
-          "implementationState": "Entrega parcial publicada",
-          "ciSourceSha": null
+          "evidence": "A #747 foi integrada em 913483d2 com o verificador JMAP na imagem da API. O teste PostgreSQL comprovou correlação da inscrição e persistência idempotente com transporte simulado. CI pós-merge 49598399204 (414 PostgreSQL; transportes controlados) e publicação do SHA 69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d. Aprovação executiva do Founder em 15/12/2026: implementação considerada concluída; prova externa dispensada como pré-condição dos testes humanos, não realizada nem presumida; F permanece falso.",
+          "next": "Homologação operacional não impeditiva para testes humanos: Comprovar em caixa JMAP autorizada o recebimento da confirmação e credencial, correlacionando a mensagem com a inscrição de teste.",
+          "implementationState": "Implementado, testado e publicado; prova externa não realizada",
+          "ciSourceSha": "69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d",
+          "deployedSourceSha": "69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d"
         },
         {
           "id": "G2.14",
           "criterion": "Emissão fiscal NFS-e",
-          "integrated": false,
-          "ci": false,
-          "deployed": false,
+          "integrated": true,
+          "ci": true,
+          "deployed": true,
           "accepted": false,
-          "evidence": "A #613 foi integrada em ec8d7fb4. Testes HTTP/PostgreSQL comprovaram prévia idempotente, escopo, autorização e reconciliação interna. Emissão fiscal real desabilitada. As #773–#778 integraram verificador, painel Sandbox, recibo por inscrição em pedidos agrupados e controles de configuração e autorização do transporte.",
-          "next": "Validar eNotas, empresa e município de homologação na organização autorizada, mantendo emissão real desabilitada. Registrar estado ISSUED no Sandbox e hash da evidência.",
-          "implementationState": "Orquestração interna publicada",
-          "ciSourceSha": null
+          "evidence": "A #613 foi integrada em ec8d7fb4. Testes HTTP/PostgreSQL comprovaram prévia idempotente, escopo, autorização e reconciliação interna. Emissão fiscal real desabilitada. As #773–#778 integraram verificador, painel Sandbox, recibo por inscrição em pedidos agrupados e controles de configuração e autorização do transporte. #772 integrou adaptador eNotas Sandbox e rotas protegidas. CI pós-merge 49598399204 (414 PostgreSQL; transportes controlados) e publicação do SHA 69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d. Aprovação executiva do Founder em 15/12/2026: implementação considerada concluída; prova externa dispensada como pré-condição dos testes humanos, não realizada nem presumida; F permanece falso.",
+          "next": "Homologação operacional não impeditiva para testes humanos: Validar eNotas, empresa e município de homologação na organização autorizada, mantendo emissão real desabilitada. Registrar estado ISSUED no Sandbox e hash da evidência.",
+          "implementationState": "Implementado, testado e publicado; prova externa não realizada",
+          "ciSourceSha": "69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d",
+          "deployedSourceSha": "69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d"
         }
       ],
-      "points": 33,
+      "points": 42,
       "total": 56,
-      "percent": 58.92857142857143,
-      "implementationPercent": 78.57142857142857
+      "percent": 75,
+      "implementationPercent": 100
     },
     {
       "id": 3,
@@ -327,11 +330,11 @@
           "ci": true,
           "deployed": true,
           "accepted": false,
-          "evidence": "#335/#346/#350/#355; participant-dashboard",
+          "evidence": "#335/#346/#350/#355; participant-dashboard #804 integrada e publicada em 69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d; CI 49598399204 verificou dois redirecionamentos e seis perfis. Founder confirmou acesso à área em 15/12; aceite completo permanece pendente.",
           "next": "Confirmar e-mail e acessar com identidade válida",
-          "deployedSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2",
+          "deployedSourceSha": "69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d",
           "implementationState": "Integrado",
-          "ciSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2"
+          "ciSourceSha": "69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d"
         },
         {
           "id": "G3.2",
@@ -340,11 +343,11 @@
           "ci": true,
           "deployed": true,
           "accepted": false,
-          "evidence": "#346; participant-dashboard.service.ts",
+          "evidence": "#346; participant-dashboard.service.ts #804 integrada e publicada em 69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d; CI 49598399204 verificou dois redirecionamentos e seis perfis. Founder confirmou acesso à área em 15/12; aceite completo permanece pendente.",
           "next": "Listagem e isolamento com contas distintas",
-          "deployedSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2",
+          "deployedSourceSha": "69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d",
           "implementationState": "Integrado",
-          "ciSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2"
+          "ciSourceSha": "69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d"
         },
         {
           "id": "G3.3",
@@ -379,11 +382,11 @@
           "ci": true,
           "deployed": true,
           "accepted": false,
-          "evidence": "#366; participant-registration-editor",
-          "next": "Concorrência e campos bloqueados no navegador",
-          "deployedSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2",
+          "evidence": "#366; participant-registration-editor Teste humano 15/12: dados editáveis não carregaram. Implementação histórica preservada; regressão/adequação aberta, sem F.\n16/12: #807 corrige inscrição CONFIRMED e #808 feedback de API; retestar dados editáveis e concorrência na conta do titular. Publicação #807–809: run 49873759114, f9be5508ed315ed186c738763e5f40e730454827.",
+          "next": "Corrigir e retestar em homologação; Concorrência e campos bloqueados no navegador",
+          "deployedSourceSha": "f9be5508ed315ed186c738763e5f40e730454827",
           "implementationState": "Integrado",
-          "ciSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2"
+          "ciSourceSha": "f9be5508ed315ed186c738763e5f40e730454827"
         },
         {
           "id": "G3.6",
@@ -418,11 +421,11 @@
           "ci": true,
           "deployed": true,
           "accepted": false,
-          "evidence": "#457/#447; participant-agenda.service.ts e participant-agenda.tsx",
+          "evidence": "#457/#447; participant-agenda.service.ts e participant-agenda.tsx #804 integrada e publicada em 69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d; CI 49598399204 verificou dois redirecionamentos e seis perfis. Founder confirmou acesso à área em 15/12; aceite completo permanece pendente.",
           "next": "Ensaiar reserva, cancelamento, lotação e conflitos em homologação",
           "implementationState": "Integrado",
-          "deployedSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2",
-          "ciSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2"
+          "deployedSourceSha": "69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d",
+          "ciSourceSha": "69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d"
         }
       ],
       "points": 24,
@@ -493,11 +496,11 @@
           "ci": true,
           "deployed": true,
           "accepted": false,
-          "evidence": "#406; scientific-author-policy",
-          "next": "2800 caracteres, alternativas e limites",
-          "deployedSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2",
+          "evidence": "#406; scientific-author-policy Teste humano 15/12: resumo sem editor solicitado. Implementação histórica preservada; regressão/adequação aberta, sem F.\n16/12: #809 reorganiza a apresentação científica; #810 limita tamanho agregado de rascunho (CI PR verde; pós-merge em andamento). Editor rico/CKEditor não habilitado. Publicação #807–809: run 49873759114, f9be5508ed315ed186c738763e5f40e730454827.",
+          "next": "Corrigir e retestar em homologação; 2800 caracteres, alternativas e limites",
+          "deployedSourceSha": "f9be5508ed315ed186c738763e5f40e730454827",
           "implementationState": "Integrado",
-          "ciSourceSha": "3c97223ee389eaff0a6a9934f1cc55ea9b2f8dc2"
+          "ciSourceSha": "f9be5508ed315ed186c738763e5f40e730454827"
         },
         {
           "id": "G4.6",
@@ -633,11 +636,11 @@
           "ci": true,
           "deployed": true,
           "accepted": false,
-          "evidence": "#567 integrado em fb8f991e5775de5e7810414f4484f4331cc28cbf; HEAD c45f4a7a3b902b5bb31754682b62a9aa9ff3a062; CI #1678/run39418005077 aprovado em qualidade, API/Web, PostgreSQL/fluxo funcional, migration idempotente, hidratação/acessibilidade runtime e ARM64 API/Web. Rascunhos persistentes, retomada/exclusão escopada, snapshots de autoria e trilha de versões; retry P2034 limitado na exclusão. Publicação do merge e aceite autenticado ainda sem comprovação. Deploy herdado comprovado no descendente c92853d6bcb463b1bbb24d3c40b933c53752ff34: run39705487242/job119587988438, Commit 22/10/2026 01:39:07 UTC, readiness API/PostgreSQL/HTTPS200 01:39:09 UTC. Compare GitHub ahead4/behind0 desde fb8f991e. Gate público falhou por Nginx/alias; F pendente.",
-          "next": "Ensaiar salvar, retomar, excluir, submeter e corrigir com duas contas/eventos em desktop/mobile e teclado/leitor; aceite pendente.",
+          "evidence": "#567 integrado em fb8f991e5775de5e7810414f4484f4331cc28cbf; HEAD c45f4a7a3b902b5bb31754682b62a9aa9ff3a062; CI #1678/run39418005077 aprovado em qualidade, API/Web, PostgreSQL/fluxo funcional, migration idempotente, hidratação/acessibilidade runtime e ARM64 API/Web. Rascunhos persistentes, retomada/exclusão escopada, snapshots de autoria e trilha de versões; retry P2034 limitado na exclusão. Publicação do merge e aceite autenticado ainda sem comprovação. Deploy herdado comprovado no descendente c92853d6bcb463b1bbb24d3c40b933c53752ff34: run39705487242/job119587988438, Commit 22/10/2026 01:39:07 UTC, readiness API/PostgreSQL/HTTPS200 01:39:09 UTC. Compare GitHub ahead4/behind0 desde fb8f991e. Gate público falhou por Nginx/alias; F pendente. Teste humano 15/12: correção de trabalho não concluída. Implementação histórica preservada; regressão/adequação aberta, sem F.\n16/12: #808 preserva modalidade na correção/rascunho; #809 reorganiza jornada; #810 protege limite agregado antes de gravar (CI PR verde; pós-merge em andamento). Retestar fluxo de correção e versões. Publicação #807–809: run 49873759114, f9be5508ed315ed186c738763e5f40e730454827.",
+          "next": "Corrigir e retestar em homologação; Ensaiar salvar, retomar, excluir, submeter e corrigir com duas contas/eventos em desktop/mobile e teclado/leitor; aceite pendente.",
           "implementationState": "Integrado",
-          "ciSourceSha": "c45f4a7a3b902b5bb31754682b62a9aa9ff3a062",
-          "deployedSourceSha": "c92853d6bcb463b1bbb24d3c40b933c53752ff34"
+          "ciSourceSha": "f9be5508ed315ed186c738763e5f40e730454827",
+          "deployedSourceSha": "f9be5508ed315ed186c738763e5f40e730454827"
         },
         {
           "id": "G5.8",
@@ -756,19 +759,21 @@
         {
           "id": "G6.8",
           "criterion": "Avisos, distribuição assistida e operação em lote",
-          "integrated": false,
-          "ci": false,
-          "deployed": false,
+          "integrated": true,
+          "ci": true,
+          "deployed": true,
           "accepted": false,
-          "evidence": "#551: distribuição assistida integrada em 8bea955c; #754: lote de inscrições confirmadas integrado em 3218a395 e publicado. #764 integrou consentimento e despacho controlado de autores em 5700e77e2669206384d56f62cd7c835a15121510. CI 48309621406 validou 349 testes PostgreSQL, incluindo revogação, isolamento e cotitular sem consentimento. Deploy 48311869550/job 148336770483 confirmou o SHA auditado, readiness e HTTPS. #770 integrou a preparação de lotes de autores pelo painel em 71f68312a08f8299349917f78532c975de26793c; CI 48324868124 e publicação 48326883790/job 148391367297 SUCCESS, com readiness API/PostgreSQL e HTTPS 200. Sem aceite externo de recebimento. O CI 49294931377 reafirmou os testes PostgreSQL de consentimento, isolamento e revalidação no despacho.",
-          "next": "Usar evento e caixa de teste autorizados para comprovar segmentação, consentimento, despacho, trilha e recebimento do lote.",
-          "implementationState": "Entrega parcial publicada"
+          "evidence": "#551: distribuição assistida integrada em 8bea955c; #754: lote de inscrições confirmadas integrado em 3218a395 e publicado. #764 integrou consentimento e despacho controlado de autores em 5700e77e2669206384d56f62cd7c835a15121510. CI 48309621406 validou 349 testes PostgreSQL, incluindo revogação, isolamento e cotitular sem consentimento. Deploy 48311869550/job 148336770483 confirmou o SHA auditado, readiness e HTTPS. #770 integrou a preparação de lotes de autores pelo painel em 71f68312a08f8299349917f78532c975de26793c; CI 48324868124 e publicação 48326883790/job 148391367297 SUCCESS, com readiness API/PostgreSQL e HTTPS 200. Sem aceite externo de recebimento. O CI 49294931377 reafirmou os testes PostgreSQL de consentimento, isolamento e revalidação no despacho. CI pós-merge 49598399204 (414 PostgreSQL; transportes controlados) e publicação do SHA 69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d. Aprovação executiva do Founder em 15/12/2026: implementação considerada concluída; prova externa dispensada como pré-condição dos testes humanos, não realizada nem presumida; F permanece falso.",
+          "next": "Homologação operacional não impeditiva para testes humanos: Usar evento e caixa de teste autorizados para comprovar segmentação, consentimento, despacho, trilha e recebimento do lote.",
+          "implementationState": "Implementado, testado e publicado; prova externa não realizada",
+          "ciSourceSha": "69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d",
+          "deployedSourceSha": "69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d"
         }
       ],
-      "points": 21,
+      "points": 24,
       "total": 32,
-      "percent": 65.625,
-      "implementationPercent": 87.5
+      "percent": 75,
+      "implementationPercent": 100
     },
     {
       "id": 7,
@@ -1328,44 +1333,34 @@
       "implementationPercent": 100
     }
   ],
-  "globalPercent": 72.97077922077922,
-  "globalImplementationPercent": 96.9155844155844,
-  "ciSourceSha": "469c0fecf4353a370fd73c58770e792eee2fc3fa",
-  "sourceTreeSha": "029dbb69a28a53f4ac9497b1460afb58b462cf5f",
-  "auditedAtUtc": "2026-12-03T10:00:19.523Z",
+  "globalPercent": 75.2840909090909,
+  "globalImplementationPercent": 100,
+  "ciSourceSha": "f9be5508ed315ed186c738763e5f40e730454827",
+  "sourceTreeSha": "f0d8f6837b1528d781dfb03837712b6b85b71d6b",
+  "auditedAtUtc": "2026-12-16T18:49:53Z",
   "deploymentOfCurrentSourceConfirmed": true,
-  "deployRun": 46803100550,
+  "deployRun": 49873759114,
   "previousSnapshot": {
-    "sourceSha": "99a041a128ac6d8d3cd35c908d5e6e5bf01b1204",
-    "ciRun": 45259500761,
+    "sourceSha": "469c0fecf4353a370fd73c58770e792eee2fc3fa",
+    "ciRun": 46803100550,
     "globalPercent": 72.97077922077922,
-    "path": "docs/governance/history/GATES_STATUS_pre_G68_2026-12-03.json"
+    "path": "docs/governance/history/GATES_STATUS_pre_reconciliacao_2026-12-15.json"
   },
-  "integratedCriteria": 89,
+  "integratedCriteria": 93,
   "criteriaCount": 93,
-  "methodNote": "Reconciliação de 19/11 validada novamente após a integração #680 em 20/11. G2.10 (#471) e G10.10 (#642) sustentam I/T/D. #680 melhora UX e declara que não conclui G2.11; #694 somente simulação (moneyReturned:false). Não dar novo crédito a G2.11/G2.13/G2.14/G5.8/G6.8 nem a refinamentos de critérios existentes; para G7.4 vale a reconciliação pontual comprovada após #518. Revisão do HEAD develop e evidências não equivale a homologação/Go de produção.\nReconciliação pontual após merge #518: G7.4 recebeu SOMENTE I e T por código integrado + CI PostgreSQL/ARM64. D=0/F=0 porque gate público #108 falhou após publicação e não há jornada autenticada/aceite do autor. Evidências PR #518 e workflows 44958147485 / 45086466534. 0/11 Gates encerrados; sem Go.\nReconciliação de 23/11 após merge da #708: a restrição histórica de NÃO creditar G5.8 foi superada exclusivamente para I/T. O serviço de avisos científicos e claim durável PostgreSQL de #610/#708 passaram no CI 45105953160; D/F continuam sem evidência de entrega real ou aceite. Permanecem sem crédito adicional G2.11, G2.13, G2.14, G6.8. Histórico acima mantido.\nReconciliação de 27/11: publicação histórica de G5.8 e G7.4 confirmada na tentativa 2 de 45259500761. Os dois critérios receberam D e seguem com aceite funcional pendente. O registro lastConfirmedDeployment preserva a publicação posterior de ab02d8d8.\nReconciliação G6.8 baseada na publicação da #754. Aceite humano pendente.\nCorreção da reconciliação G6.8: a #754 é entrega parcial publicada; I/T/D/F integrais permanecem falsos enquanto públicos científicos de autores não puderem ser enviados sob base legal e consentimento específicos. G6.7 mantém I/T/D e aceite pendente.\nEscopo da auditoria de 03/12: reconciliação pontual de G6.7/G6.8 e registro da publicação de 02/12, não auditoria integral do sourceSha 469c0fec. Os demais critérios e seus marcos são herdados do snapshot histórico previousSnapshot (sourceSha 99a041a128ac6d8d3cd35c908d5e6e5bf01b1204), com as evidências individuais preservadas. Os percentuais foram recalculados sobre esse conjunto de 93 critérios e 11 Gates, sem crédito integral adicional. Entregas posteriores ainda exigem reconciliação própria; a publicação permanece separada em lastConfirmedDeployment.\nReconciliação pontual de 09/12: API de consentimento e despacho de autores da #764 integrada, testada e publicada. O recorte auditado ainda não permite preparar lote científico pelo painel. A evidência parcial e o receipt de deploy foram atualizados, sem novo crédito integral para G6.8.\nReconciliação pontual pós-#770 em 09/12: ligação Web integrada e publicada em 71f68312, com readiness e HTTPS 200; G6.8 permanece sem crédito integral até a prova funcional prevista. Sem mudança de pontuação ou auditoria global.",
+  "methodNote": "Reconciliação de 19/11 validada novamente após a integração #680 em 20/11. G2.10 (#471) e G10.10 (#642) sustentam I/T/D. #680 melhora UX e declara que não conclui G2.11; #694 somente simulação (moneyReturned:false). Não dar novo crédito a G2.11/G2.13/G2.14/G5.8/G6.8 nem a refinamentos de critérios existentes; para G7.4 vale a reconciliação pontual comprovada após #518. Revisão do HEAD develop e evidências não equivale a homologação/Go de produção.\nReconciliação pontual após merge #518: G7.4 recebeu SOMENTE I e T por código integrado + CI PostgreSQL/ARM64. D=0/F=0 porque gate público #108 falhou após publicação e não há jornada autenticada/aceite do autor. Evidências PR #518 e workflows 44958147485 / 45086466534. 0/11 Gates encerrados; sem Go.\nReconciliação de 23/11 após merge da #708: a restrição histórica de NÃO creditar G5.8 foi superada exclusivamente para I/T. O serviço de avisos científicos e claim durável PostgreSQL de #610/#708 passaram no CI 45105953160; D/F continuam sem evidência de entrega real ou aceite. Permanecem sem crédito adicional G2.11, G2.13, G2.14, G6.8. Histórico acima mantido.\nReconciliação de 27/11: publicação histórica de G5.8 e G7.4 confirmada na tentativa 2 de 45259500761. Os dois critérios receberam D e seguem com aceite funcional pendente. O registro lastConfirmedDeployment preserva a publicação posterior de ab02d8d8.\nReconciliação G6.8 baseada na publicação da #754. Aceite humano pendente.\nCorreção da reconciliação G6.8: a #754 é entrega parcial publicada; I/T/D/F integrais permanecem falsos enquanto públicos científicos de autores não puderem ser enviados sob base legal e consentimento específicos. G6.7 mantém I/T/D e aceite pendente.\nEscopo da auditoria de 03/12: reconciliação pontual de G6.7/G6.8 e registro da publicação de 02/12, não auditoria integral do sourceSha 469c0fec. Os demais critérios e seus marcos são herdados do snapshot histórico previousSnapshot (sourceSha 99a041a128ac6d8d3cd35c908d5e6e5bf01b1204), com as evidências individuais preservadas. Os percentuais foram recalculados sobre esse conjunto de 93 critérios e 11 Gates, sem crédito integral adicional. Entregas posteriores ainda exigem reconciliação própria; a publicação permanece separada em lastConfirmedDeployment.\nReconciliação pontual de 09/12: API de consentimento e despacho de autores da #764 integrada, testada e publicada. O recorte auditado ainda não permite preparar lote científico pelo painel. A evidência parcial e o receipt de deploy foram atualizados, sem novo crédito integral para G6.8.\nReconciliação pontual pós-#770 em 09/12: ligação Web integrada e publicada em 71f68312, com readiness e HTTPS 200; G6.8 permanece sem crédito integral até a prova funcional prevista. Sem mudança de pontuação ou auditoria global.\n15/12: aprovação executiva explícita separa integração funcional, CI controlado e deploy da prova externa real. I/T/D dos quatro critérios reconhecidos pela implementação integrada, CI do SHA e publicação; F permanece falso. Não implica operação externa, Go/No-Go, nem correção das regressões reportadas. As demais evidências históricas são herdadas, não reexecutadas.\n16/12: #807–#809 integradas e publicadas no descendente f9be5508ed315ed186c738763e5f40e730454827 (run 49873759114, job 153698599717; HTTPS 200, readiness API/PostgreSQL e evidência registrados). #810 integrada em 0d3cc056bab7d4f87fc56fd06a098655412d0349 após CI 49873844568; publicação subsequente pendente (run 49878205328). Correções de critérios existentes não geram crédito adicional; F permanece falso. CKEditor/HTML não habilitado; reteste humano pendente.",
   "lastCrossCheck": {
-    "localDate": "2026-11-23",
-    "developSha": "99a041a128ac6d8d3cd35c908d5e6e5bf01b1204",
-    "latestMergeNumber": 700,
-    "integratedCriteria": 89,
+    "localDate": "2026-12-16",
+    "developSha": "0d3cc056bab7d4f87fc56fd06a098655412d0349",
+    "latestMergeNumber": 810,
+    "integratedCriteria": 93,
     "criteriaCount": 93,
-    "implementationPercent": 96.9155844155844,
-    "verifiedPercent": 72.97077922077922,
+    "implementationPercent": 100,
+    "verifiedPercent": 75.2840909090909,
     "gateClosure": "0/11",
-    "noAdditionalCredit": [
-      680,
-      694,
-      693,
-      675,
-      678,
-      696,
-      689,
-      706
-    ],
-    "limitation": "D confirmado para G5.8 e G7.4. Recebimento controlado e jornada autenticada da carta com aceite permanecem pendentes."
+    "limitation": "16/12: #807–#809 integradas e publicadas no descendente f9be5508ed315ed186c738763e5f40e730454827 (run 49873759114, job 153698599717; HTTPS 200, readiness API/PostgreSQL e evidência registrados). #810 integrada em 0d3cc056bab7d4f87fc56fd06a098655412d0349 após CI 49873844568; publicação subsequente pendente (run 49878205328). Correções de critérios existentes não geram crédito adicional; F permanece falso. CKEditor/HTML não habilitado; reteste humano pendente."
   },
-  "integrationCiRun": null,
+  "integrationCiRun": 49873759114,
   "technicalValidation": {
     "sourceSha": "877ee94e4236580f99376f9399c1513b70b3c2af",
     "ciRun": 40475151905,
@@ -1437,606 +1432,102 @@
     642,
     688,
     764,
-    770
+    770,
+    747,
+    769,
+    613,
+    772,
+    773,
+    774,
+    775,
+    776,
+    777,
+    778,
+    780,
+    781,
+    789,
+    790,
+    791,
+    793,
+    797,
+    798,
+    801,
+    804,
+    807,
+    808,
+    809,
+    810
   ],
   "openPullRequests": [
     {
-      "number": 582,
-      "title": "Inscrição: botões de categoria, lote e salvar no fluxo da tela",
-      "base": "develop",
-      "draft": false
-    },
-    {
-      "number": 568,
-      "title": "Fila de espera da atividade",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 585,
-      "title": "docs: reconciliar certificados e prontidão de lançamento",
-      "base": "develop",
-      "draft": false
-    },
-    {
-      "number": 583,
-      "title": "Divulgação: tipografia alinhada à escala do painel",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 581,
-      "title": "Aviso operacional para inscrições confirmadas",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 580,
-      "title": "Contas do evento: quinze somas sem identificar pessoas",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 494,
-      "title": "Acessibilidade global: leitura no dispositivo e modo de leitura",
-      "base": "develop",
-      "draft": false
-    },
-    {
-      "number": 477,
-      "title": "Segurança: sanitizar respostas e logs de erros internos",
-      "base": "develop",
-      "draft": false
-    },
-    {
-      "number": 572,
-      "title": "Foto https do palestrante na programação pública",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 561,
-      "title": "Limite e confirmação de atividades",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 560,
-      "title": "Quinze contas operacionais do evento",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 559,
-      "title": "Leitura eliminatória e classificatória dos trabalhos",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 558,
-      "title": "Aviso operacional para inscrições confirmadas",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 557,
-      "title": "E-mail de confirmação da inscrição, só com entrega aceita",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 556,
-      "title": "Prazo configurável da reserva paga",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 555,
-      "title": "Inscrição: cupons em quantidade para um patrocinador",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 554,
-      "title": "Inscrição: lote atual ou escada de preços com hora",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 553,
-      "title": "feat(transmissão): link visível por atividade para o inscrito confirmado",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 552,
-      "title": "feat(ciencia): pacote zip dos PDFs enviados, sem nome de autor",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 550,
-      "title": "feat(inscricoes): planilha dos confirmados, um campo por coluna",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 515,
-      "title": "Ciência: prazo e blocos de resumo por modalidade",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 516,
-      "title": "Ciência: rascunho persistente e trilha de versões enviadas",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 546,
-      "title": "Totem: exigir o link quando ele estiver configurado",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 524,
-      "title": "Inscrição: trocar categoria só quando o preço pago é o mesmo",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 518,
-      "title": "Ciência: registrar a entrega da carta na área do autor",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 471,
-      "title": "Gate 2 G2.10: compra múltipla com identidade por entrada",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 368,
-      "title": "feat(credenciamento): estação de check-in e busca assistida por operador",
-      "base": "develop",
-      "draft": false
-    },
-    {
-      "number": 526,
-      "title": "Divulgação: evento publicado só pelo link direto",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 519,
-      "title": "Ciência: paginar a estação pública de ePosters",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 498,
-      "title": "Acessibilidade: controles locais em todas as páginas",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 514,
-      "title": "Histórico do documento só depois da prova",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 491,
-      "title": "Política de reembolso visível e pedido rastreável",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 408,
-      "title": "Abrir a central e a área do expositor",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 472,
-      "title": "Ajustar o campo único de CPF ou passaporte no totem",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 466,
-      "title": "Alinhar título do fluxo de Trabalhos à sequência configuração, submissão, avaliação e decisão",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 151,
-      "title": "Integrações I1.1: descoberta por objetivo e receitas gatilho → ação",
-      "base": "cursor/integracoes-i1-catalogo-ee39",
-      "draft": true
-    },
-    {
-      "number": 359,
-      "title": "chore(env): add Cloud Agent development environment",
+      "number": 811,
+      "title": "EVO-AI-REVIEW-01: Gemini Reviewer com leitura restrita e parecer por SHA",
       "base": "main",
-      "draft": true
+      "draft": true,
+      "headSha": "54206e0541b5a5edadde8b3b87049771f44b5c9c"
     },
     {
-      "number": 300,
-      "title": "Gate 1: agregar evidências públicas de liberação",
+      "number": 805,
+      "title": "fix(eventos): permitir editar a configuração após publicar",
       "base": "develop",
-      "draft": true
+      "draft": false,
+      "headSha": "12011ec3e0ab3a5478696c363b0d160a4261102a"
     },
     {
-      "number": 287,
-      "title": "test(security): verificar contrato público do Gate 1",
+      "number": 803,
+      "title": "fix(eventos): corrigir regressões da homologação do congresso com feira",
       "base": "develop",
-      "draft": true
+      "draft": false,
+      "headSha": "f53d9166672515f47402ad50704d7a97db74ee74"
     },
     {
-      "number": 284,
-      "title": "Gate 1: contrato anti-duplicação para revisão do Gemini",
+      "number": 802,
+      "title": "Corrigir fuso da agenda científica e navegação do organizador",
       "base": "develop",
-      "draft": true
+      "draft": false,
+      "headSha": "22986b7cfafaa925b2d69046f66059bc753d34a1"
     },
     {
-      "number": 291,
-      "title": "fix(web): atualizar Next.js contra advisory crítico",
+      "number": 757,
+      "title": "Draft: isolamento dedicado do proxy Master por socket Unix (#740)",
+      "base": "work/master-primeiro-acesso-integracao-20261125",
+      "draft": true,
+      "headSha": "272f7a709d13323708c51356a71b9d7f3a5b8669"
+    },
+    {
+      "number": 740,
+      "title": "Área Master: primeiro acesso WebAuthn com autorização temporária e consumo transacional",
       "base": "develop",
-      "draft": true
+      "draft": false,
+      "headSha": "4b470e34077c91b04b6479c853d17502a1d10ffc"
     },
     {
-      "number": 288,
-      "title": "fix(ops): restaurar HTTPS exclusivo de dev",
+      "number": 625,
+      "title": "test(qa): suíte E2E Playwright, acessibilidade axe e auditoria de CSS",
       "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 276,
-      "title": "Gate 1: planejador local de palestrantes",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 275,
-      "title": "Gate 1: planejador local de expositores",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 273,
-      "title": "Gate 1: planejador local de certificados",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 271,
-      "title": "Gate 1: planejador local de atendimento",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 269,
-      "title": "Gate 1: planejador local de materiais e kits",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 267,
-      "title": "Gate 1: planejador local de controle de acesso",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 264,
-      "title": "Gate 1: planejador local de programação",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 263,
-      "title": "Gate 1: planejador local de privacidade",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 261,
-      "title": "Gate 1: planejador local de credenciamento",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 259,
-      "title": "Gate 1: planejador local de identidade visual",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 256,
-      "title": "Gate 1: planejador local de comunicação",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 255,
-      "title": "Gate 1: planejador local de participação",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 253,
-      "title": "Gate 1: planejador local de acessibilidade",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 251,
-      "title": "Gate 1: planejador local de campos mínimos",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 249,
-      "title": "Gate 1: planejador local de formato e capacidade",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 245,
-      "title": "Gate 1: cronograma público essencial",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 247,
-      "title": "Gate 1: briefing público do evento",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 243,
-      "title": "Gate 1: avaliador público de prontidão",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 241,
-      "title": "Gate 1: revisão pública da página do evento",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 237,
-      "title": "Gate 1: guia público de dados mínimos",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 238,
-      "title": "Gate 1: guia público de papéis e decisões",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 235,
-      "title": "Gate 1: guia público de mídias acessíveis",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 234,
-      "title": "Gate 1: primeiros passos públicos do organizador",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 230,
-      "title": "Gate 1: checklist público de publicação segura",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 229,
-      "title": "Gate 1: glossário público do self-service",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 225,
-      "title": "Gate 1: guia público da jornada do participante",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 226,
-      "title": "Gate 1: guia público dos 19 tipos de evento",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 221,
-      "title": "Gate 1: publicar security.txt mínimo e seguro",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 219,
-      "title": "Gate 1: manifesto Web público sem prometer PWA",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 220,
-      "title": "Gate 1: declaração pública de acessibilidade verificável",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 195,
-      "title": "Gate 1: descoberta pública por metadados e indexação segura",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 193,
-      "title": "Gate 1: estados acessíveis da prévia pública de eventos",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 192,
-      "title": "Gate 1: página 404 pública orientadora sem vazar URL/token",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 186,
-      "title": "Gate 1: jornada inicial acessível e resiliente",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 188,
-      "title": "Gate 1: cabeçalho público navegável em qualquer viewport",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 182,
-      "title": "Gate 1: busca pública com contexto assistivo completo",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 181,
-      "title": "Gate 1: navegação assistiva no evento público e EVA",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 180,
-      "title": "Gate 1: contrato auditável da homologação manual WCAG",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 179,
-      "title": "Gate 1: formulários de acesso resilientes e acessíveis",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 174,
-      "title": "Gate 1: robustez pública ao espaçamento de texto WCAG",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 171,
-      "title": "Gate 1: contraste forçado transversal nas superfícies públicas",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 147,
-      "title": "feat(inscrição): configurar condições seguras entre campos da ficha (#123)",
-      "base": "cursor/ficha-opcoes-b2-6885",
-      "draft": true
-    },
-    {
-      "number": 137,
-      "title": "fix(gate 1): alinhar semântica do aviso jurídico",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 146,
-      "title": "feat(inscrição): gerenciar opções estáveis de SELECT, RADIO e CHECKBOX (#123)",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 145,
-      "title": "feat(scientific): regras numéricas essenciais da Configuração de trabalhos",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 144,
-      "title": "ci: reduzir retenção da evidência visual transitória",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 140,
-      "title": "feat(auth): adicionar serviços inertes de recuperação e verificação",
-      "base": "develop",
-      "draft": false
-    },
-    {
-      "number": 141,
-      "title": "feat(auth): adicionar primitivas HTTP seguras de recuperação",
-      "base": "develop",
-      "draft": false
-    },
-    {
-      "number": 85,
-      "title": "docs(gate 1): consolidar evidências e roteiro de Go/No-Go",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 113,
-      "title": "docs(integrations): fundação segura da API e conectores",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 81,
-      "title": "docs: consolidar memória do produto e salvaguardas da EVA",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 72,
-      "title": "feat(auth): fundar recuperação segura de senha",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 63,
-      "title": "chore: preparar automação de dependências na branch padrão",
-      "base": "main",
-      "draft": true
-    },
-    {
-      "number": 27,
-      "title": "feat: fundação segura de identidade externa A6/A7",
-      "base": "develop",
-      "draft": true
-    },
-    {
-      "number": 28,
-      "title": "feat: A6 — fundação da matriz de regras de submissão",
-      "base": "feature/a6-a7-external-identity-foundation",
-      "draft": true
-    },
-    {
-      "number": 23,
-      "title": "feat: Gate A8 — decisão científica",
-      "base": "develop",
-      "draft": true
+      "draft": false,
+      "headSha": "066d3b0c1fc6939fe40ca6e383cb722de4b2401c"
     }
   ],
   "lastConfirmedDeployment": {
-    "sourceSha": "e932f4b7fe901ccef1f41d79b9c4492bbc9bb4c3",
-    "run": 49294931377,
-    "job": 151679054400,
-    "commitAtUtc": "2026-12-14T13:30:44.101Z",
-    "readinessAtUtc": "2026-12-14T13:30:45.184Z",
+    "sourceSha": "f9be5508ed315ed186c738763e5f40e730454827",
+    "run": 49873759114,
+    "job": 153698599717,
+    "commitAtUtc": "2026-12-16T18:49:50.7316707Z",
+    "readinessAtUtc": "2026-12-16T18:49:52.0355334Z",
     "httpsStatus": 200,
     "publicGatePassed": true,
-    "note": "Publicação confirmada pelo workflow e pelo registro pós-merge (job 151681640839). O ensaio E2E autenticado aguarda fixtures."
+    "note": "Publicação #809 e registro de evidência aprovados; #810 integrada depois, run pós-merge em andamento no corte. Aceite autenticado e identificação independente do binário não presumidos."
+  },
+  "executiveAcceptance": {
+    "date": "2026-12-15",
+    "scope": [
+      "G2.11",
+      "G2.13",
+      "G2.14",
+      "G6.8"
+    ],
+    "decision": "Aprovados quanto à implementação; aprovação formal externa dispensada para início de testes humanos em 16/12. Não constitui evidência externa nem autorização de produção.",
+    "externalProofExecuted": false
   }
 }
