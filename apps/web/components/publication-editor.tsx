@@ -64,6 +64,7 @@ type PublicationPayload = {
     recommendedPendingCount: number;
   };
   evaGuidance: PublicationEvaGuidanceData;
+  registrationTermsReady: boolean;
 };
 
 type FormState = {
@@ -653,6 +654,12 @@ export default function PublicationEditor({
       canEdit={payload.permissions.canEditSections}
       onReload={refreshAuxiliary}
     />}
+
+    {payload.registrationTermsReady === false && <section className={styles.notice} aria-label="Inscrições aguardando os termos">
+      <h2>Inscrições aguardando os termos</h2>
+      <p>A página pode ser publicada, mas o formulário de inscrição fica indisponível até existir um PDF ativo dos termos e da Política de Privacidade. Preserve a versão da ficha antes de abrir inscrições.</p>
+      <Link href={`/eventos/${eventId}/painel/inscricoes/ficha`}>Abrir ficha de inscrição e anexar os termos</Link>
+    </section>}
 
     <PublicationReleaseGate
       eventId={eventId}

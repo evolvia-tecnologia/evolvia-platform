@@ -20,7 +20,7 @@ import {
   UpdateScientificProgramActivityDto,
   UpdateScientificProgramSpaceDto,
 } from './dto';
-import { EventMutationPolicy } from './event-mutation-policy.service';
+import { EventMutationPolicy, isFoundationMutable } from './event-mutation-policy.service';
 import { EVENT_EDITOR_ROLES } from './membership-policy';
 import { PrismaService } from './prisma.service';
 import {
@@ -110,6 +110,7 @@ export class ScientificProgramService {
         blockingConflicts: conflicts.filter((item) => item.severity === 'BLOCKING').length,
         warnings: conflicts.filter((item) => item.severity === 'WARNING').length,
       },
+      canEditFoundation: isFoundationMutable(event.status),
       spaces,
       activities,
       people: people.map((item) => ({

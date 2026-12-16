@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, getToken } from '../lib/api';
 import { BENEFIT_CATALOG_UNCONFIRMED, benefitCatalogConfirmed, benefitErrorTargets, type BenefitField } from '../lib/benefit-api-feedback';
 import { acquireBenefitSaveLock, releaseBenefitSaveLock } from '../lib/benefit-save-lock';
+import RegistrationCouponBatch from './registration-coupon-batch';
 import styles from './registration-benefits-builder.module.css';
 
 type RegistrationMode = 'FREE' | 'PAID' | 'INVITATION';
@@ -278,6 +279,7 @@ export default function RegistrationBenefitsBuilder({ eventId }: { eventId: stri
           </ul>}
         </article>)}
       </section>
+      {paid && <RegistrationCouponBatch eventId={eventId} />}
     </div>
   </main>;
 }
