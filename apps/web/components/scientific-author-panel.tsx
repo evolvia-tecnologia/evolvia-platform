@@ -705,7 +705,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
   const windowNotice = modalityWindowNotice(selectedModality?.window);
 
   return <section className={styles.scientific} aria-labelledby="author-title">
-    <h2 id="author-title">Meus trabalhos científicos</h2>
+    <header className={styles.scientificHeader}><h2 id="author-title">Meus trabalhos científicos</h2><p>Acompanhe suas submissões, versões e decisões da comissão.</p></header>
     {error && <p role="alert" className={styles.error}>{error}</p>}
     {listRefreshNeeded && <div role="status">
       <p>Sua gravação está confirmada. A lista precisa ser atualizada antes de outro envio.</p>
@@ -755,27 +755,32 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
       </ul> : <p>Você ainda não enviou trabalhos neste evento.</p>}
       {!area.available && <p role="status">{area.reason}</p>}
       {area.available && area.config && area.submissions.length >= area.config.maxSubmissionsPerAuthor && <p role="status">Você atingiu o limite de trabalhos deste evento.</p>}
-      {area.available && area.config && (revisionId || draftId || area.submissions.length < area.config.maxSubmissionsPerAuthor) && <form className={styles.form} onSubmit={submit}>
-        <h3>{revisionId ? 'Corrigir este trabalho' : draftId ? 'Continuar rascunho' : 'Enviar um trabalho'}</h3>
+      {area.available && area.config && (revisionId || draftId || area.submissions.length < area.config.maxSubmissionsPerAuthor) && <form className={`${styles.form} ${styles.scientificForm}`} onSubmit={submit} aria-busy={busy}>
+        <header className={styles.scientificHeader}><h3>{revisionId ? 'Corrigir este trabalho' : draftId ? 'Continuar rascunho' : 'Enviar um trabalho'}</h3><p>Confira os dados e as exigências da modalidade antes de enviar.</p></header>
         {draftNotice && <p role="status">{draftNotice}</p>}
-        {revisionId && <p>A versão anterior e os pareceres dela permanecem. A nova versão volta para submissão e precisa ser distribuída de novo.</p>}
+        {revisionId && <p className={styles.scientificGuidance}><strong>Orientação da EVA: </strong>A versão anterior e os pareceres dela permanecem. A nova versão volta para submissão e precisa ser distribuída de novo.</p>}
+        <section className={styles.scientificGroup} aria-labelledby="scientific-authorship"><h4 id="scientific-authorship">01 — Autoria</h4>
         <p>{area.config.minAuthors <= 1
           ? 'Quem envia a inscrição já conta como autor. Outros autores só entram se o evento pedir.'
           : `Este evento pede pelo menos ${area.config.minAuthors} autores. Quem envia a inscrição já entra na lista.`}</p>
         {asksOrder && <label>Sua ordem de autoria<input required type="number" min={1} max={20} value={area.config.requireSubmitterAsFirstAuthor ? '1' : submitterSortOrder} disabled={area.config.requireSubmitterAsFirstAuthor} onChange={(event) => { requestKey.current = null; setSubmitterSortOrder(event.target.value); }} /></label>}
         {asksCoauthors && area.config.maxPresenters > 1 && <label><input type="checkbox" disabled={busy || listRefreshNeeded} checked={submitterPresenter} onChange={(event) => { requestKey.current = null; setSubmitterPresenter(event.target.checked); }} /> Eu também apresento o trabalho (até {area.config.maxPresenters} apresentadores)</label>}
-        {asksCoauthors && <fieldset>
+        {asksCoauthors && <fieldset className={styles.fieldset}>
           <legend>Coautores {area.config.minAuthors > 1 ? `(mínimo de ${area.config.minAuthors} autores no total)` : ''}</legend>
           {coauthors.map((author, index) => <div key={index}>
             <label>Nome<input required minLength={2} maxLength={120} value={author.name} onChange={(event) => changeCoauthors(coauthors.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))} /></label>
             <label>E-mail<input required type="email" maxLength={160} value={author.email} onChange={(event) => changeCoauthors(coauthors.map((item, itemIndex) => itemIndex === index ? { ...item, email: event.target.value } : item))} /></label>
-            {asksInstitution && <label>Instituição<input required={area.config?.requireAuthorInstitution} maxLength={160} value={author.institution} onChange={(event) => changeCoauthors(coauthors.map((item, itemIndex) => itemIndex === index ? { ...item, institution: event.target.value } : item))} /></label>}
+            </section>
+        <section className={styles.scientificGroup} aria-labelledby="scientific-details"><h4 id="scientific-details">04 — Informações complementares</h4>
+        {asksInstitution && <label>Instituição<input required={area.config?.requireAuthorInstitution} maxLength={160} value={author.institution} onChange={(event) => changeCoauthors(coauthors.map((item, itemIndex) => itemIndex === index ? { ...item, institution: event.target.value } : item))} /></label>}
             {asksOrder && <label>Ordem<input required type="number" min={1} max={20} value={author.sortOrder} onChange={(event) => changeCoauthors(coauthors.map((item, itemIndex) => itemIndex === index ? { ...item, sortOrder: event.target.value } : item))} /></label>}
             <label><input type="checkbox" checked={author.presenter} onChange={(event) => changeCoauthors(coauthors.map((item, itemIndex) => itemIndex === index ? { ...item, presenter: event.target.checked } : item))} /> Apresenta o trabalho</label>
             <button type="button" aria-label={`Remover coautor ${index + 2}`} onClick={() => changeCoauthors(coauthors.filter((_, itemIndex) => itemIndex !== index))}>Remover coautor</button>
           </div>)}
           <button type="button" disabled={busy || listRefreshNeeded || coauthors.length >= maxAdditionalAuthors} onClick={() => changeCoauthors(coauthors.length >= maxAdditionalAuthors ? coauthors : [...coauthors, { name: '', email: '', institution: '', presenter: false, sortOrder: String(coauthors.length + 2) }])}>Adicionar coautor</button>
         </fieldset>}
+        </section>
+        <section className={styles.scientificGroup} aria-labelledby="scientific-identification"><h4 id="scientific-identification">02 — Identificação do trabalho</h4>
         <label>Modalidade<select required value={modalityId} disabled={Boolean(revisionId)} onChange={(event) => {
           const value = event.target.value;
           invalidateTarget();
@@ -792,10 +797,12 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
         {!modalityIsFormat && area.config.requirePresentationSuggestion && <label>Sugestão de apresentação<select required value={presentationFormatCode} onChange={(event) => edited(setPresentationFormatCode, event.target.value)}>
           <option value="">Selecione</option>{enabledFormats.map((item) => <option key={item.code} value={item.code}>{item.label}</option>)}
         </select></label>}
+        </section>
+        <section className={styles.scientificGroup} aria-labelledby="scientific-summary"><h4 id="scientific-summary">03 — Resumo e palavras-chave</h4>
         {area.config.collectTypedAbstract && selectedBlocks.length === 0 && <label>Resumo ({area.config.abstractCounterUnit === 'WORDS' ? 'palavras' : 'caracteres'}: {area.config.abstractMin} a {area.config.abstractMax}; agora {area.config.abstractCounterUnit === 'WORDS' ? (abstractText.trim() ? abstractText.trim().split(/\s+/u).length : 0) : abstractText.length})
           <textarea required minLength={area.config.abstractCounterUnit === 'CHARACTERS' ? area.config.abstractMin : undefined} maxLength={20000} rows={7} value={abstractText} onChange={(event) => edited(setAbstractText, event.target.value)} />
         </label>}
-        {area.config.collectTypedAbstract && selectedBlocks.length > 0 && <fieldset>
+        {area.config.collectTypedAbstract && selectedBlocks.length > 0 && <fieldset className={styles.fieldset}>
           <legend>Blocos do resumo</legend>
           {revisionId && abstractText ? <p className={styles.previousAbstract}>Resumo da versão anterior:<br />{abstractText}</p> : null}
           {selectedBlocks.map((block) => {
@@ -827,10 +834,13 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
         {(area.config.requireSubarea || subareas.length > 0) && <label>Subárea científica<select required={area.config.requireSubarea} disabled={!taxonomyAreaId} value={taxonomySubareaId} onChange={(event) => edited(setTaxonomySubareaId, event.target.value)}>
           <option value="">Selecione</option>{subareas.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select></label>}
-        {area.config.requireFile && <label>PDF do trabalho
+        </section>
+        {area.config.requireFile && <section className={styles.scientificGroup} aria-labelledby="scientific-documents"><h4 id="scientific-documents">05 — Arquivos e documentos</h4>
+        <label>PDF do trabalho
           <input key={submissionFileEpoch} name="submissionFile" type="file" accept="application/pdf,.pdf" required disabled={busy || listRefreshNeeded} onChange={() => { requestKey.current = null; fileEpoch.current = targetEpoch.current; }} />
-        </label>}
-        {area.config.requireFile && <p>PDF simples de até 5 MB. Ele fica guardado na Evolvia e não é executado. O ePoster, quando o evento pedir, entra só depois do aceite.</p>}
+        </label>
+        <p>PDF simples de até 5 MB. Ele fica guardado na Evolvia e não é executado. O ePoster, quando o evento pedir, entra só depois do aceite.</p></section>}
+        <div className={`${styles.actions} ${styles.scientificActions}`}>
         <button type="submit" disabled={busy || listRefreshNeeded}>{busy ? 'Enviando…' : revisionId ? 'Enviar nova versão' : 'Submeter trabalho'}</button>
         {!revisionId && <button type="button" disabled={busy || listRefreshNeeded} onClick={() => void saveDraft()}>{busy ? 'Guardando…' : 'Salvar rascunho'}</button>}
         {draftId && !revisionId && <>
@@ -838,6 +848,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
           <button type="button" disabled={busy || listRefreshNeeded} onClick={() => void deleteDraft()}>Excluir rascunho</button>
         </>}
         {revisionId && <button type="button" disabled={busy || listRefreshNeeded} onClick={() => { invalidateTarget(); clearForm(); }}>Cancelar correção</button>}
+        </div>
       </form>}
     </>}
   </section>;
