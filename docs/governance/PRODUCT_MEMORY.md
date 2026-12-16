@@ -297,3 +297,8 @@ como prova.
 As duas primeiras issues foram conferidas abertas na data da reconciliação; as
 demais entram como origem histórica, e o estado delas se confere no GitHub, não
 aqui.
+
+
+## Direção do Founder — 15/12/2026
+
+Conta única do participante, seleção de eventos sem protocolo/documento na jornada normal, recuperação histórica excepcional e autorizada. Edição administrativa de evento ao longo do ciclo sem dispensar ACL, auditoria, revisão e publicação explícita. Editor de resumo e UI do participante devem respeitar a referência visual e segurança de conteúdo. Provas externas não bloqueiam o início dos testes humanos, mas não são consideradas executadas. Estado atual na matriz e Project State.

@@ -1,3 +1,22 @@
+## Reconciliação executiva — 15/12/2026 (preparação dos testes humanos de 16/12)
+
+Implementação **100,0%**; conclusão comprovada **75,3%**; **93/93** unidades integradas; **0/11 Gates encerrados**.
+
+Fonte de código verificada: `69ba5888d7c74f9ac72f2e5bf48d9ad0da4dc04d`. [CI e deploy pós-merge #804](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/49598399204); [log de publicação](https://github.com/evolvia-tecnologia/evolvia-platform/actions/runs/49598399204/job/152743059139). 2.108 testes API, 414 PostgreSQL, dois redirecionamentos, seis perfis, ARM64 API/Web, HTTPS e readiness aprovados. Gateway registrou o SHA às 14h22 BRT; identificação independente do binário servido segue pendente (#740). Evidências históricas preservadas, sem reauditoria integral dos demais critérios.
+
+O Founder aprovou G2.11, G2.13, G2.14 e G6.8 quanto à implementação e dispensou aprovação formal externa como bloqueio dos testes humanos. I/T/D reconhecidos pelo código integrado, CI com transportes controlados e deploy. F não creditado; nenhuma transação externa, entrega JMAP, emissão fiscal ou recebimento de lote é presumida. Produção permanece sem Go.
+
+| Critério | Entrega integrada | Evidência externa não realizada |
+| --- | --- | --- |
+| G2.11 | #747/#769, motor Pix e painel | Extrato Sandbox integral/parcial |
+| G2.13 | #747, confirmação e verificador JMAP | Caixa autorizada |
+| G2.14 | #613/#772–#778, adaptador eNotas e painel | Emissão Sandbox no município autorizado |
+| G6.8 | #551/#754/#764/#770, consentimento e lote | Recebimento autorizado |
+
+#804: acesso único confirmado pelo Founder; G3.5 falha no carregamento de dados editáveis, G5.7 correção científica não concluída, G4.5 editor de resumo solicitado, UI/CSS do participante requer ajuste conforme referência visual. Não declarar aceite completo. PRs abertas no corte: #805, #803, #802, #757, #740, #625. #802/#803 devem ser conciliadas sem duplicação; #805 libera edição administrativa ao longo do ciclo sem remover controles de publicação; #740/#757 segurança Master; #625 E2E/acessibilidade. Nenhuma PR aberta recebe crédito de merge.
+
+Os registros a seguir são históricos; este corte e a matriz JSON prevalecem para o estado atual.
+
 
 ## Homologação de 2 de dezembro e reconciliação de G6.8
 
