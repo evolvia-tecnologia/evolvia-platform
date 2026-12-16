@@ -352,3 +352,32 @@ test('exclusão propaga o terceiro conflito e não repete erro não serializáve
   }
 });
 
+
+test('rascunho estruturado limita o resumo composto antes de qualquer gravação, sem exigir mínimos de submissão', async () => {
+  const h = harness();
+  h.tx.scientificSubmissionModality.findFirst = async () => ({
+    id: modalityId, rules: { blocks: [
+      { code: 'intro', label: 'Introdução', min: 10, max: 100 },
+      { code: 'metodo', label: 'Método', min: 10, max: 100 },
+    ] },
+  });
+  const body = { ...draftBody, abstractBlocks: [
+    { code: 'intro', text: 'a'.repeat(10000) },
+    { code: 'metodo', text: 'b'.repeat(10000) },
+  ] };
+  await assert.rejects(h.service.saveDraft('congresso', 'Bearer participante', body, key), /limite seguro de 20000/);
+  assert.equal(h.rows.length, 0);
+  assert.equal(h.authors.length, 0);
+  assert.equal(h.versions.length, 0);
+  assert.equal(h.audits.length, 0);
+  const saved = await h.service.saveDraft('congresso', 'Bearer participante', {
+    ...body, abstractBlocks: [{ code: 'intro', text: 'p < 0.05' }],
+  }, key);
+  assert.equal(saved.status, 'DRAFT');
+  assert.equal(h.rows[0].abstractText, 'Introdução\np < 0.05\n\nMétodo\n');
+  const before = h.rows[0].abstractText;
+  await assert.rejects(h.service.saveDraft('congresso', 'Bearer participante', { ...body, draftId: saved.id }, otherKey), /limite seguro de 20000/);
+  assert.equal(h.rows[0].abstractText, before);
+  assert.equal(h.audits.length, 1);
+  assert.equal(h.versions.length, 0);
+});
