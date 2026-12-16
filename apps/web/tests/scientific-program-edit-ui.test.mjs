@@ -17,7 +17,7 @@ async function harness(reject = false, deferPatch = false) {
   let cursor = 0;
   let eventId = 'e1'; let completePatch;
   const activity = { id: 'a1', title: 'Mesa original', activityType: 'Debate', startAt: '2026-10-10T12:00:00.123Z', endAt: '2026-10-10T13:00:00.456Z', spaceId: 's1', space: { id: 's1', name: 'Sala 1', active: true }, status: 'READY_FOR_REVIEW', participants: [] };
-  const payload = { event: { id: 'e1', name: 'Congresso' }, summary: { spaces: 1, activities: 1, blockingConflicts: 0, readyForReview: 1 }, spaces: [activity.space], people: [], taxonomy: [], conflicts: [], activities: [activity], nextAction: 'Revisar' };
+  const payload = { event: { id: 'e1', name: 'Congresso', timeZone: 'America/Sao_Paulo' }, summary: { spaces: 1, activities: 1, blockingConflicts: 0, readyForReview: 1 }, spaces: [activity.space], people: [], taxonomy: [], conflicts: [], activities: [activity], nextAction: 'Revisar' };
   const state = (initial) => {
     const index = cursor++;
     if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial;
@@ -55,6 +55,7 @@ async function harness(reject = false, deferPatch = false) {
   const modules = {
     'react/jsx-runtime': jsx, react, '../lib/api': api,
     '../lib/scientific-program-edit': edit,
+    '../lib/event-time-zone': time,
     '../lib/scientific-program-agenda': agendaModel,
     'next/link': url('export default "a";'),
     'next/navigation': url('const router={replace(){}}; export const useRouter=()=>router;'),
@@ -102,7 +103,7 @@ test('cancelar e salvar sem mudança não enviam PATCH', async () => {
   const h = await harness();
   try {
     let tree = h.open();
-    assert.match(h.text(h.form(tree)), /fuso deste navegador/);
+    assert.match(h.text(h.form(tree)), /fuso do evento \(America\/Sao_Paulo\)/);
     h.button(tree, 'Cancelar').props.onClick();
     assert.equal(h.form(h.render()), null);
     tree = h.open();
