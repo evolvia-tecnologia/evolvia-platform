@@ -770,9 +770,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
           {coauthors.map((author, index) => <div key={index}>
             <label>Nome<input required minLength={2} maxLength={120} value={author.name} onChange={(event) => changeCoauthors(coauthors.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))} /></label>
             <label>E-mail<input required type="email" maxLength={160} value={author.email} onChange={(event) => changeCoauthors(coauthors.map((item, itemIndex) => itemIndex === index ? { ...item, email: event.target.value } : item))} /></label>
-            </section>
-        <section className={styles.scientificGroup} aria-labelledby="scientific-details"><h4 id="scientific-details">04 — Informações complementares</h4>
-        {asksInstitution && <label>Instituição<input required={area.config?.requireAuthorInstitution} maxLength={160} value={author.institution} onChange={(event) => changeCoauthors(coauthors.map((item, itemIndex) => itemIndex === index ? { ...item, institution: event.target.value } : item))} /></label>}
+            {asksInstitution && <label>Instituição<input required={area.config?.requireAuthorInstitution} maxLength={160} value={author.institution} onChange={(event) => changeCoauthors(coauthors.map((item, itemIndex) => itemIndex === index ? { ...item, institution: event.target.value } : item))} /></label>}
             {asksOrder && <label>Ordem<input required type="number" min={1} max={20} value={author.sortOrder} onChange={(event) => changeCoauthors(coauthors.map((item, itemIndex) => itemIndex === index ? { ...item, sortOrder: event.target.value } : item))} /></label>}
             <label><input type="checkbox" checked={author.presenter} onChange={(event) => changeCoauthors(coauthors.map((item, itemIndex) => itemIndex === index ? { ...item, presenter: event.target.checked } : item))} /> Apresenta o trabalho</label>
             <button type="button" aria-label={`Remover coautor ${index + 2}`} onClick={() => changeCoauthors(coauthors.filter((_, itemIndex) => itemIndex !== index))}>Remover coautor</button>
@@ -817,6 +815,8 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
         <label>Palavras-chave (separe por vírgula; {area.config.minKeywords} a {area.config.maxKeywords})
           <input required value={keywords} onChange={(event) => edited(setKeywords, event.target.value)} />
         </label>
+        </section>
+        <section className={styles.scientificGroup} aria-labelledby="scientific-details"><h4 id="scientific-details">04 — Informações complementares</h4>
         {asksInstitution && <label>Instituição<input required={area.config.requireAuthorInstitution} minLength={area.config.requireAuthorInstitution ? 2 : undefined} maxLength={160} value={institution} onChange={(event) => edited(setInstitution, event.target.value)} /></label>}
         {area.config.collectInstitutionAddress && <label>Endereço da instituição<input required minLength={5} maxLength={240} value={institutionAddress} onChange={(event) => edited(setInstitutionAddress, event.target.value)} /></label>}
         {area.config.collectScientificName && <label>Nome científico<input required minLength={2} maxLength={120} value={scientificName} onChange={(event) => edited(setScientificName, event.target.value)} /></label>}
