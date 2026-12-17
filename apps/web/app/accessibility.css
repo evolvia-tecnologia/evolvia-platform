@@ -13,6 +13,11 @@
   transform: translateY(calc(-100% - 24px));
 }
 
+/* O painel já oferece salto direto para o conteúdo após a navegação. */
+body:has([data-shell] a[href="#event-admin-content"]) > .content-skip {
+  display: none;
+}
+
 .content-skip:focus {
   transform: translateY(0);
   outline: 3px solid var(--color-focus-on-light);

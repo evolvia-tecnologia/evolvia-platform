@@ -244,6 +244,7 @@ export class EventDeskService {
         status: event.status,
         profileCode: event.profileCode,
         eventType: event.eventType,
+        timeZone: event.timeZone,
         registrationMode: event.registrationMode,
       },
       role: event.role,

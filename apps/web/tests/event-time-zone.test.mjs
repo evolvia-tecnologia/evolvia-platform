@@ -64,3 +64,11 @@ test('não fabrica instante para uma data civil inválida', () => {
   assert.equal(canonicalEventDateInstant('2026-02-31'), null);
   assert.equal(canonicalEventDateInstant(''), null);
 });
+
+test('horário do posto usa o dia e a hora do evento perto da meia-noite UTC', () => {
+  const value = formatEventDate('2026-12-17T00:15:27Z', 'America/Sao_Paulo', {
+    dateStyle: 'short',
+    timeStyle: 'medium',
+  });
+  assert.match(value, /16\/12\/2026.*21:15:27/);
+});
