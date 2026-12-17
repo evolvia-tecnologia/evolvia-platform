@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { api, getToken } from '../lib/api';
+import { formatEventDate } from '../lib/event-time-zone';
 import { showsEntertainmentNavigation } from '../lib/event-flow';
 import { CONFIRMATION_UNKNOWN, confirmationAccepted, confirmationFailureGuidance, deskResultStillVisible, emissionSequence, labelWithoutEmission, openLabelPrint, type PrintIssue } from '../lib/credential-print-confirmation';
 import {
@@ -44,7 +45,7 @@ type Lot = { id: string; name: string; priceCents: number };
 type SelfServiceMethod = 'CPF' | 'EMAIL' | 'QR' | 'PROTOCOL';
 type TotemLinkView = { state: 'absent' | 'active' | 'expired'; expiresAt: string | null };
 type Context = {
-  event: { id: string; name: string; slug: string; status: string; profileCode: string; eventType?: string | null; registrationMode: string };
+  event: { id: string; name: string; slug: string; status: string; profileCode: string; eventType?: string | null; timeZone?: string | null; registrationMode: string };
   role: 'OWNER' | 'ADMIN' | 'MANAGER' | 'OPERATOR';
   capabilities: Capability[];
   scientificStationAvailable?: boolean;
@@ -868,6 +869,7 @@ function EventDeskSession({ eventId, initialMode }: { eventId: string; initialMo
       {mode === 'reader' && <CheckInConsole
         eventId={eventId}
         embedded
+        timeZone={context?.event.timeZone ?? null}
         showTurnstiles={organizer && showsEntertainmentNavigation(context.event.profileCode, context.event.eventType)}
       />}
 
@@ -1006,9 +1008,9 @@ function EventDeskSession({ eventId, initialMode }: { eventId: string; initialMo
         {selected && <article className={styles.workspace} aria-label={publicDeskSelectedLabel(context.event.profileCode, context.event.eventType)}>
           <h3>{selected.name}</h3>
           <p>{selected.category} · {statusLabels[selected.status] ?? selected.status} · {selected.protocol}</p>
-          <p>{selected.checkedInAt ? `Entrada em ${new Date(selected.checkedInAt).toLocaleString('pt-BR')}` : 'Sem entrada no evento'}</p>
+          <p>{selected.checkedInAt ? `Entrada em ${formatEventDate(selected.checkedInAt, context?.event.timeZone ?? null, { dateStyle: 'short', timeStyle: 'medium' }) ?? 'horário indisponível'}` : 'Sem entrada no evento'}</p>
           {selected.checkInReversedAt && !selected.checkedInAt && <p>A última entrada foi desfeita e continua na auditoria.</p>}
-          <p>{selected.materialDeliveredAt ? `Material retirado em ${new Date(selected.materialDeliveredAt).toLocaleString('pt-BR')}${selected.deliveredSizeLabel ? ` · tamanho ${selected.deliveredSizeLabel}` : ''}` : 'Material não retirado'}</p>
+          <p>{selected.materialDeliveredAt ? `Material retirado em ${formatEventDate(selected.materialDeliveredAt, context?.event.timeZone ?? null, { dateStyle: 'short', timeStyle: 'medium' }) ?? 'horário indisponível'}${selected.deliveredSizeLabel ? ` · tamanho ${selected.deliveredSizeLabel}` : ''}` : 'Material não retirado'}</p>
           {selected.materialReversedAt && !selected.materialDeliveredAt && <p>A última retirada de material foi desfeita e continua na auditoria.</p>}
           {shirtsOn && <p>Preferência de tamanho: {selected.shirtPreference?.label ?? 'Não informada'}. A preferência não reserva estoque.</p>}
           {shirtsOn && selected.shirtPreference && !kit?.sizes.some((size) => size.id === selected.shirtPreference?.sizeId) && <p>O tamanho pedido não está mais disponível. A entrega de outro tamanho pede confirmação.</p>}
