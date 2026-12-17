@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { publicPhoneHref } from '../lib/public-event-contact.ts';
 import {
+  publicRegistrationLotPrice,
   parsePublicRegistrationMode,
   parsePublicRegistrationOffer,
   publicDeskNewLabel,
@@ -136,4 +137,10 @@ test('telefone público só vira ligação quando o número é discável', () =>
   assert.equal(publicPhoneHref('a combinar'), null);
   assert.equal(publicPhoneHref('123'), null);
   assert.equal(publicPhoneHref('++5511999999999'), null);
+});
+
+test('evento convertido para gratuito não exibe o preço anterior do lote', () => {
+  assert.equal(publicRegistrationLotPrice('FREE', 45000), 0);
+  assert.equal(publicRegistrationLotPrice('PAID', 45000), 45000);
+  assert.equal(publicRegistrationLotPrice('INVITATION', 45000), 45000);
 });
