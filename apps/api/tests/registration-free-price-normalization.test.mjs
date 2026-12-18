@@ -20,8 +20,8 @@ test('trocar o modelo para gratuito zera o preco dos lotes do evento', () => {
   const corte = trecho.slice(0, trecho.indexOf('private async auditTimeZoneChange'));
   assert.ok(corte.length > 0, 'persistEventData nao encontrado');
   assert.match(corte, /answers\.registrationMode === RegistrationMode\.FREE/u);
-  assert.match(corte, /tx\.eventRegistrationLot\.updateMany/u);
-  assert.match(corte, /data:\s*\{\s*priceCents:\s*0\s*\}/u);
+  assert.match(corte, /tx\.eventRegistrationLot\.update\(/u);
+  assert.match(corte, /data:\s*\{\s*priceCents:\s*0\s*,?\s*\}/u);
   // Escopo obrigatorio: zerar lote de outro evento seria pior que o defeito.
   assert.match(corte, /where:\s*\{\s*eventId,\s*organizationId\s*[,}]/u);
   assert.match(corte, /const organizationId = event\.organizationId;/u);
@@ -31,6 +31,6 @@ test('o zeramento acontece dentro da transacao que grava o modelo', () => {
   const trecho = wizard.slice(wizard.indexOf('private async persistEventData'));
   const corte = trecho.slice(0, trecho.indexOf('private async auditTimeZoneChange'));
   // Fora da transacao, uma falha deixaria o evento gratuito com lote pago.
-  assert.ok(corte.indexOf('tx.event.update') < corte.indexOf('tx.eventRegistrationLot.updateMany'));
-  assert.match(corte, /await tx\.eventRegistrationLot\.updateMany/u);
+  assert.ok(corte.indexOf('tx.event.update') < corte.indexOf('tx.eventRegistrationLot.findMany'));
+  assert.match(corte, /await tx\.eventRegistrationLot\.update\(/u);
 });
