@@ -63,3 +63,29 @@ test('o corpo entregue ao relay nao leva evento nem protocolo', () => {
   // Recusa do relay tem de propagar, para o chamador revogar o token.
   assert.match(corpo, /throw new PasswordRecoveryDeliveryUnavailableError\(\)/u);
 });
+
+test('desligar os pedidos nao derruba link em transito', () => {
+  // Assimetria deliberada: PASSWORD_RECOVERY_ENABLED corta pedidos novos e
+  // deixa quem ja recebeu o link concluir. Se cortasse os dois, uma parada de
+  // rotina trancaria fora da conta quem estivesse no meio do caminho.
+  const pedido = controller.slice(controller.indexOf("@Post('auth/password-recovery')"));
+  const corpoPedido = pedido.slice(0, pedido.indexOf("@Post('auth/password-reset')"));
+  const redefinicao = controller.slice(controller.indexOf("@Post('auth/password-reset')"));
+  const corpoRedefinicao = redefinicao.slice(0, redefinicao.indexOf('@UseGuards(AuthGuard)'));
+
+  assert.match(corpoPedido, /isPasswordRecoveryConfigured\(process\.env\)/u);
+  assert.doesNotMatch(corpoRedefinicao, /isPasswordRecoveryConfigured\(process\.env\)/u);
+});
+
+test('existe corte separado para incidente', () => {
+  // Vazamento de token ou relay comprometido pedem cortar tambem a troca de
+  // senha. Sem este interruptor, a unica saida seria mexer no banco sob pressao.
+  const redefinicao = controller.slice(controller.indexOf("@Post('auth/password-reset')"));
+  const corpo = redefinicao.slice(0, redefinicao.indexOf('@UseGuards(AuthGuard)'));
+  assert.match(corpo, /isPasswordResetDisabled\(process\.env\)/u);
+  assert.match(corpo, /ServiceUnavailableException/u);
+  // O corte vem antes de qualquer consumo de token.
+  assert.ok(corpo.indexOf('isPasswordResetDisabled') < corpo.indexOf('this.passwordReset.reset'));
+  // Ausente, o comportamento de rotina se mantem: nada de bloquear por omissao.
+  assert.match(adaptadores, /PASSWORD_RECOVERY_RESET_DISABLED\?\.trim\(\)\.toLowerCase\(\) === 'true'/u);
+});
