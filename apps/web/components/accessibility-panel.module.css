@@ -28,6 +28,14 @@
 
 /* The event panel reserves header space for this control. */
 :global(body:has([data-shell="panel"])) .floating { display: none; }
+
+/* O controle flutuante fica fixo sobre a pagina: sem espaco reservado ele cobre
+   o que estiver no fim do documento — era assim que a pilula "Acessibilidade"
+   tapava os links do rodape publico. A reserva vale so quando ele esta de fato
+   visivel, isto e, fora das telas que o embutem no cabecalho do painel. */
+:global(body:has([data-a11y-chrome="floating"]):not(:has([data-shell="panel"]))) {
+  padding-bottom: calc(var(--space-44) + var(--space-16) + env(safe-area-inset-bottom, 0px));
+}
 .inline { flex: 0 0 auto; }
 .inline .launcher {
   position: static;
