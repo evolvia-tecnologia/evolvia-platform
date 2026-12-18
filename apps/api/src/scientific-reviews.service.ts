@@ -36,6 +36,18 @@ export type CreateScientificReviewAssignmentInput = {
 
 type Scope = { eventId: string; organizationId: string };
 
+function submissionAuthorship(
+  authors: { personId: string; person: { email: string | null } }[],
+  ownerData: Prisma.JsonValue | undefined,
+) {
+  const ownerEmail = ownerData && typeof ownerData === 'object' && !Array.isArray(ownerData)
+    && typeof ownerData.email === 'string' ? ownerData.email : null;
+  return {
+    personIds: authors.map((author) => author.personId),
+    emails: [...authors.map((author) => author.person.email), ownerEmail],
+  };
+}
+
 /**
  * Superfície administrativa do Gate A7.
  *
@@ -76,6 +88,7 @@ export class ScientificReviewsService {
         include: {
           versions: { orderBy: { versionNumber: 'desc' } },
           authors: { include: { person: true }, orderBy: { sortOrder: 'asc' } },
+          ownerReservation: { select: { registrationData: true } },
         },
         orderBy: { updatedAt: 'desc' },
       }),
@@ -104,7 +117,15 @@ export class ScientificReviewsService {
             : null),
       })),
       people,
-      submissions,
+      submissions: submissions.map(({ ownerReservation, ...submission }) => {
+        const authorship = submissionAuthorship(submission.authors, ownerReservation?.registrationData);
+        return {
+          ...submission,
+          conflictingReviewerIds: people
+            .filter((person) => hasObjectiveAuthorshipConflict(person.id, authorship.personIds, person.email, authorship.emails))
+            .map((person) => person.id),
+        };
+      }),
       summary: {
         criteria: criteria.filter((item) => item.active).length,
         assigned: assignments.filter((item) => item.status === ScientificReviewAssignmentStatus.ASSIGNED).length,
@@ -194,14 +215,12 @@ export class ScientificReviewsService {
     });
     if (!reviewer) throw new BadRequestException('O avaliador selecionado não pertence a este evento.');
     if (!reviewer.email) throw new BadRequestException('O avaliador precisa ter um canal de contato cadastrado antes da distribuição.');
-    const ownerData = submission.ownerReservation?.registrationData;
-    const ownerEmail = ownerData && typeof ownerData === 'object' && !Array.isArray(ownerData)
-      && typeof ownerData.email === 'string' ? ownerData.email : null;
+    const authorship = submissionAuthorship(submission.authors, submission.ownerReservation?.registrationData);
     if (hasObjectiveAuthorshipConflict(
       reviewer.id,
-      submission.authors.map((author) => author.personId),
+      authorship.personIds,
       reviewer.email,
-      [...submission.authors.map((author) => author.person.email), ownerEmail],
+      authorship.emails,
     )) {
       throw new BadRequestException('Este avaliador é autor do próprio trabalho e não pode receber esta atribuição.');
     }
