@@ -468,6 +468,17 @@ export class EventWizardService {
       }
       throw error;
     });
+    // Evento gratuito nao pode conservar lote com preco. normalizeRegistrationCatalog
+    // recusa esse estado ("Eventos gratuitos so podem possuir lotes com preco zero"),
+    // mas so roda ao salvar o catalogo; a troca de modelo acontece aqui e deixava os
+    // lotes intactos. O resultado era oferta publica anunciando valor e reserva
+    // gratuita nascendo com basePriceCents/finalPriceCents do preco antigo.
+    if (answers.registrationMode === RegistrationMode.FREE) {
+      await tx.eventRegistrationLot.updateMany({
+        where: { eventId, organizationId: event.organizationId, priceCents: { not: 0 } },
+        data: { priceCents: 0 },
+      });
+    }
     return {
       ...answers,
       startDate: effective.startDate?.toISOString() ?? null,
