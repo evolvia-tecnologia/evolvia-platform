@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   PASSWORD_RECOVERY_MIN_PEPPER_LENGTH,
   isPasswordRecoveryConfigured,
+  isPasswordRecoveryEnabled,
   readPasswordRecoveryPepper,
 } from '../dist/auth/password-recovery-adapters.js';
 
@@ -11,6 +12,7 @@ import {
 // password-recovery-wiring.test.mjs e nao dependem do build.
 
 const ambienteCompleto = Object.freeze({
+  PASSWORD_RECOVERY_ENABLED: 'true',
   EVOLVIA_EMAIL_DELIVERY_ENDPOINT: 'https://relay.exemplo/mensagens',
   EVOLVIA_EMAIL_DELIVERY_TOKEN: 'valor-ficticio-de-teste',
   EVOLVIA_EMAIL_FROM: 'nao-responda@exemplo.com.br',
@@ -32,6 +34,23 @@ test('cada variavel ausente mantem o fluxo desligado', () => {
       false,
       `faltando ${chave} o fluxo deveria continuar desligado`,
     );
+  }
+});
+
+test('ambiente inteiro pronto, chave desligada, fluxo recusa', () => {
+  // E o caso que motiva a chave existir: os segredos podem entrar no ambiente
+  // antes de o relay aceitar o kind password-recovery, sem que a plataforma
+  // passe a prometer um e-mail que ninguem envia.
+  for (const valor of ['false', 'FALSE', '0', 'sim', '', '  ']) {
+    assert.equal(
+      isPasswordRecoveryConfigured({ ...ambienteCompleto, PASSWORD_RECOVERY_ENABLED: valor }),
+      false,
+      `com PASSWORD_RECOVERY_ENABLED="${valor}" o fluxo deveria recusar`,
+    );
+  }
+  // So a palavra exata liga, com folga de caixa e de espaco em volta.
+  for (const valor of ['true', 'TRUE', ' True ']) {
+    assert.equal(isPasswordRecoveryEnabled({ PASSWORD_RECOVERY_ENABLED: valor }), true, valor);
   }
 });
 
