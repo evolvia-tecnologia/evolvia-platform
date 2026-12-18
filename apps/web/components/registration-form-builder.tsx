@@ -345,3 +345,4 @@ export default function RegistrationFormBuilder({ eventId }: { eventId: string }
     </section>
   </main>;
 }
+
