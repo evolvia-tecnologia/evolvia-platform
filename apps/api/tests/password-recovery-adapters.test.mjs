@@ -4,6 +4,7 @@ import {
   PASSWORD_RECOVERY_MIN_PEPPER_LENGTH,
   isPasswordRecoveryConfigured,
   isPasswordRecoveryEnabled,
+  isPasswordResetDisabled,
   readPasswordRecoveryPepper,
 } from '../dist/auth/password-recovery-adapters.js';
 
@@ -85,4 +86,21 @@ test('o pepper de boot nunca devolve valor curto', () => {
   assert.notEqual(readPasswordRecoveryPepper(undefined), readPasswordRecoveryPepper(undefined));
   // Com a variavel presente, e ela que vale.
   assert.equal(readPasswordRecoveryPepper('x'.repeat(40)), 'x'.repeat(40));
+});
+
+test('o interruptor de incidente so corta quando dito explicitamente', () => {
+  // Ausente, a redefinicao continua aceitando link em transito.
+  for (const ambiente of [{}, { PASSWORD_RECOVERY_RESET_DISABLED: 'false' }, { PASSWORD_RECOVERY_RESET_DISABLED: '' }]) {
+    assert.equal(isPasswordResetDisabled(ambiente), false);
+  }
+  for (const valor of ['true', 'TRUE', ' True ']) {
+    assert.equal(isPasswordResetDisabled({ PASSWORD_RECOVERY_RESET_DISABLED: valor }), true, valor);
+  }
+});
+
+test('os dois interruptores sao independentes', () => {
+  // Cortar incidente nao exige desligar a ativacao, e vice-versa.
+  const comIncidenteCortado = { ...ambienteCompleto, PASSWORD_RECOVERY_RESET_DISABLED: 'true' };
+  assert.equal(isPasswordRecoveryConfigured(comIncidenteCortado), true);
+  assert.equal(isPasswordResetDisabled(comIncidenteCortado), true);
 });
