@@ -479,7 +479,7 @@ export class EventWizardService {
     const organizationId = event.organizationId;
     if (answers.registrationMode === RegistrationMode.FREE && organizationId) {
       await tx.eventRegistrationLot.updateMany({
-        where: { eventId, organizationId, priceCents: { not: 0 } },
+        where: { eventId, organizationId },
         data: { priceCents: 0 },
       });
     }
