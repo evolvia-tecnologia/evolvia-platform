@@ -15,36 +15,43 @@ const formulario = readFileSync(
 // portanto obrigatorio em qualquer evento da plataforma, e parecia opcional.
 
 test('o marcador de obrigatoriedade sai de um lugar so', () => {
-  assert.match(formulario, /function marcaObrigatorio\(label: string, required: boolean\)/u);
-  // Marcador montado a mao em cada ramo e como o defeito nasceu: dois ramos
-  // lembraram, cinco esqueceram.
+  assert.match(formulario, /function sufixoObrigatorio\(required: boolean\)/u);
+  // Montado a mao em cada ramo e como o defeito nasceu: dois lembraram, cinco
+  // esqueceram.
   assert.doesNotMatch(formulario, /\{field\.required \? ' \*' : ''\}/u);
 });
 
-test('nenhum rotulo de campo escapa do marcador', () => {
-  // field.label cru ainda e legitimo em dois lugares: na mensagem de erro
-  // (template literal) e como prop do componente de telefone, que monta o
-  // proprio rotulo. O que nao pode e aparecer como conteudo de rotulo, que e
-  // onde o defeito morava.
+test('todo rotulo de campo vem seguido do marcador', () => {
+  // O defeito era o rotulo aparecer sozinho. Onde {field.label} for conteudo
+  // de rotulo, o sufixo tem de vir logo atras.
   const linhas = formulario.split('\n');
   for (const [indice, linha] of linhas.entries()) {
-    if (!/>\{field\.label\}|\/> \{field\.label\}/u.test(linha)) continue;
-    assert.fail(`linha ${indice + 1} usa {field.label} cru como rotulo: ${linha.trim().slice(0, 90)}`);
+    const ehConteudoDeRotulo = /(>|\/> )\{field\.label\}/u.test(linha);
+    if (!ehConteudoDeRotulo) continue;
+    assert.match(
+      linha,
+      /\{field\.label\}\{sufixoObrigatorio\(field\.required\)\}/u,
+      `linha ${indice + 1} mostra o rotulo sem marcador: ${linha.trim().slice(0, 90)}`,
+    );
   }
-  // E os dois usos legitimos seguem de pe.
-  assert.match(formulario, /setError\(`\$\{field\.label\}: \$\{problem\}`\)/u);
-  assert.match(formulario, /label=\{field\.label\}/u);
 });
 
-test('os seis ramos de campo passam pelo marcador', () => {
+test('os seis ramos de campo marcam obrigatoriedade', () => {
   // termos, consentimento, texto longo, selecao, caixas e o ramo generico
   // (texto, e-mail, data, numero) — que e onde mora o CPF.
-  const usos = formulario.match(/marcaObrigatorio\(field\.label, field\.required\)/gu) ?? [];
+  const usos = formulario.match(/\{field\.label\}\{sufixoObrigatorio\(field\.required\)\}/gu) ?? [];
   assert.equal(usos.length, 6, `esperava 6 ramos marcados, achei ${usos.length}`);
 });
 
+test('o rotulo continua sendo o primeiro filho do label', () => {
+  // registration-entry-interaction.test.mjs localiza cada campo por
+  // children[0] === label. Concatenar o asterisco dentro do rotulo quebra
+  // aquele teste — e quebrou, no primeiro CI desta correcao. Por isso o
+  // marcador e no separado, e nao parte da string.
+  assert.doesNotMatch(formulario, /\$\{label\} \*/u);
+  assert.match(formulario, /return required \? ' \*' : '';/u);
+});
+
 test('o telefone continua marcando por conta propria', () => {
-  // InternationalPhoneInput recebe required e monta o proprio rotulo; era um
-  // dos dois unicos campos que acertavam antes desta correcao.
   assert.match(formulario, /<InternationalPhoneInput[^>]*required=\{field\.required\}/u);
 });
