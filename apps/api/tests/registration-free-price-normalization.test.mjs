@@ -23,7 +23,7 @@ test('trocar o modelo para gratuito zera o preco dos lotes do evento', () => {
   assert.match(corte, /tx\.eventRegistrationLot\.updateMany/u);
   assert.match(corte, /data:\s*\{\s*priceCents:\s*0\s*\}/u);
   // Escopo obrigatorio: zerar lote de outro evento seria pior que o defeito.
-  assert.match(corte, /where:\s*\{\s*eventId,\s*organizationId,/u);
+  assert.match(corte, /where:\s*\{\s*eventId,\s*organizationId\s*[,}]/u);
   assert.match(corte, /const organizationId = event\.organizationId;/u);
 });
 
