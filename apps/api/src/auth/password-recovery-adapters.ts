@@ -144,11 +144,23 @@ export function isPasswordRecoveryDeliveryConfigured(env: NodeJS.ProcessEnv): bo
 }
 
 /**
- * O fluxo so atende quando tudo esta no lugar: entrega configurada e os dois
- * peppers presentes. Faltando qualquer um, o controller recusa com 503 em vez
- * de gerar token que ninguem recebe.
+ * Chave de ativacao, separada da configuracao de proposito. Preencher as
+ * variaveis de entrega e os peppers nao basta: a virada e um ato deliberado.
+ * Sem isso, os segredos entrariam no ambiente e o fluxo passaria a prometer
+ * e-mail no mesmo instante — possivelmente antes de o relay aceitar o kind
+ * password-recovery, o que faria a plataforma prometer o que ninguem envia.
+ */
+export function isPasswordRecoveryEnabled(env: NodeJS.ProcessEnv): boolean {
+  return env.PASSWORD_RECOVERY_ENABLED?.trim().toLowerCase() === 'true';
+}
+
+/**
+ * O fluxo so atende quando tudo esta no lugar: chave de ativacao ligada,
+ * entrega configurada e os dois peppers presentes. Faltando qualquer um, o
+ * controller recusa com 503 em vez de gerar token que ninguem recebe.
  */
 export function isPasswordRecoveryConfigured(env: NodeJS.ProcessEnv): boolean {
+  if (!isPasswordRecoveryEnabled(env)) return false;
   if (!isPasswordRecoveryDeliveryConfigured(env)) return false;
   const identifier = env.PASSWORD_RECOVERY_IDENTIFIER_PEPPER?.trim() ?? '';
   const origin = env.PASSWORD_RECOVERY_ORIGIN_PEPPER?.trim() ?? '';
