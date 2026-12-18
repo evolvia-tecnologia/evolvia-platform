@@ -23,6 +23,9 @@ const nextConfig: NextConfig = {
   output: 'standalone',
   poweredByHeader: false,
   transpilePackages: ['ckeditor5'],
+  async redirects() {
+    return [{ source: '/entrar', destination: '/login', permanent: false }];
+  },
   async rewrites() {
     const api = process.env.EVOLVIA_API_INTERNAL_URL ?? 'http://127.0.0.1:4000';
     return [{ source: '/api/:path*', destination: `${api}/:path*` }];
