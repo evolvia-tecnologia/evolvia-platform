@@ -473,12 +473,13 @@ export class EventWizardService {
     // mas so roda ao salvar o catalogo; a troca de modelo acontece aqui e deixava os
     // lotes intactos. O resultado era oferta publica anunciando valor e reserva
     // gratuita nascendo com basePriceCents/finalPriceCents do preco antigo.
-    // Event.organizationId e String? no schema; EventRegistrationLot.organizationId
-    // e String. Sem o estreitamento o filtro nao compila — e sem organizacao nao
-    // existe lote para zerar.
-    if (answers.registrationMode === RegistrationMode.FREE && event.organizationId) {
+    // Event.organizationId e String? e EventRegistrationLot.organizationId e String.
+    // O estreitamento vai num const local de proposito: TypeScript descarta o de
+    // acesso a propriedade, e sem organizacao nao existe lote para zerar.
+    const organizationId = event.organizationId;
+    if (answers.registrationMode === RegistrationMode.FREE && organizationId) {
       await tx.eventRegistrationLot.updateMany({
-        where: { eventId, organizationId: event.organizationId, priceCents: { not: 0 } },
+        where: { eventId, organizationId, priceCents: { not: 0 } },
         data: { priceCents: 0 },
       });
     }
