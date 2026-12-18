@@ -155,6 +155,19 @@ export function isPasswordRecoveryEnabled(env: NodeJS.ProcessEnv): boolean {
 }
 
 /**
+ * Interruptor de incidente, separado da chave de ativacao porque responde a
+ * outra pergunta. Desligar PASSWORD_RECOVERY_ENABLED impede pedidos novos e
+ * deixa os links ja enviados funcionarem ate expirarem, que e o certo numa
+ * parada de rotina: ninguem fica preso no meio do caminho. Mas se o motivo da
+ * parada for vazamento de token ou comprometimento do relay, o que se quer e
+ * cortar tambem a troca de senha, e para isso serve esta variavel. O padrao
+ * ausente preserva o comportamento de rotina.
+ */
+export function isPasswordResetDisabled(env: NodeJS.ProcessEnv): boolean {
+  return env.PASSWORD_RECOVERY_RESET_DISABLED?.trim().toLowerCase() === 'true';
+}
+
+/**
  * O fluxo so atende quando tudo esta no lugar: chave de ativacao ligada,
  * entrega configurada e os dois peppers presentes. Faltando qualquer um, o
  * controller recusa com 503 em vez de gerar token que ninguem recebe.
