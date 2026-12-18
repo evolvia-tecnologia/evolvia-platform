@@ -232,6 +232,15 @@ export class RegistrationReservationsService {
     if (!event?.organizationId || event.status !== EventStatus.PUBLISHED) {
       throw new NotFoundException('Inscrições indisponíveis para este evento.');
     }
+    // Defesa de leitura: evento convertido de pago para gratuito conserva, no banco,
+    // lotes com o preço anterior. A oferta pública não pode anunciar valor que o
+    // evento não cobra — era por isso que a página do evento dizia "Gratuita" e a de
+    // inscrição dizia R$ 450,00 para o mesmo lote.
+    if (event.registrationMode === RegistrationMode.FREE) {
+      for (const category of event.registrationCatalog?.categories ?? []) {
+        for (const lot of category.lots) lot.priceCents = 0;
+      }
+    }
 
     const activeReservation = {
       eventId: event.id,
@@ -605,7 +614,13 @@ export class RegistrationReservationsService {
                 throw new ConflictException('Não existem vagas suficientes no lote para todas as entradas.');
               }
             }
-            lotPrices.set(demand.lotId, lot.priceCents);
+            // Reserva de evento gratuito nasce valendo zero, mesmo que o lote
+            // conserve o preço de quando o evento era pago: senão o pedido e o
+            // relatório financeiro passam a registrar dinheiro que ninguém pagou.
+            lotPrices.set(
+              demand.lotId,
+              event.registrationMode === RegistrationMode.FREE ? 0 : lot.priceCents,
+            );
           }
 
           const paid = event.registrationMode === RegistrationMode.PAID;
