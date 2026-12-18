@@ -29,7 +29,10 @@ import {
   PasswordResetService,
   PasswordResetUnavailableError,
 } from './auth/password-reset.service';
-import { isPasswordRecoveryConfigured } from './auth/password-recovery-adapters';
+import {
+  isPasswordRecoveryConfigured,
+  isPasswordResetDisabled,
+} from './auth/password-recovery-adapters';
 
 // O cabecalho encaminhado entra na derivacao da origem, com a lista de proxies
 // confiaveis vinda do ambiente: sem ela, qualquer um forja o proprio endereco e
@@ -127,6 +130,14 @@ export class AuthController {
 
   @Post('auth/password-reset')
   async resetPassword(@Req() request: AccessShieldRequest, @Body() dto: PasswordResetDto) {
+    // Interruptor de incidente. Fora dele, a redefinicao segue aceitando token
+    // valido mesmo com os pedidos novos desligados: link em transito tem de
+    // chegar ao fim, ou a parada de rotina deixa gente trancada fora da conta.
+    if (isPasswordResetDisabled(process.env)) {
+      throw new ServiceUnavailableException(
+        'Redefinição de senha temporariamente suspensa. Tente novamente mais tarde.',
+      );
+    }
     assertAccessRate(request, 'password-reset', 10);
     try {
       await this.passwordReset.reset({ token: dto.token, newPassword: dto.newPassword });
