@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { downloadCertificatePdf } from '../lib/certificate-pdf-download';
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import EvaScreenSupport from './eva-screen-support';
 import styles from './participant-area.module.css';
 import CredentialQr from './credential-qr';
@@ -14,9 +14,7 @@ import RegistrationRefundRequest from './registration-refund-request';
 import { paymentLabel, registrationLabel, sessionDelay } from './participant-status';
 import type { PaymentStatus, RegistrationStatus } from './participant-status';
 import {
-  publicParticipantAccessLead,
   publicParticipantCodeLabel,
-  publicParticipantHeading,
   publicParticipantStatusLead,
   publicPaymentReceiptHeading,
   publicRegistrationNoun,
@@ -70,7 +68,7 @@ const participantEva = [
 { question: 'Quando a carta aparece?', answer: 'Depois que a comissão aceita ou recusa o seu trabalho. Trabalho em avaliação ainda não tem carta.' },
 { question: 'A carta é um certificado?', answer: 'Não. Ela confirma a decisão do trabalho. Certificado e credencial de entrada são documentos diferentes.' },
 { question: 'A carta sai da plataforma?', answer: 'Não. Ela é gerada na hora com os dados desta inscrição e pode ser lida ou baixada aqui. A EVA não envia e-mail nem parecer.' },
-{ question: 'Onde acho o código?', answer: 'Use o código recebido quando a inscrição foi criada, junto do mesmo documento informado na ficha.' },
+{ question: 'Como acesso outro evento?', answer: 'Volte a Meus eventos e escolha outra inscrição da sua conta.' },
 { question: 'O certificado aparece aqui?', answer: 'Depois de entrar, se a organização tiver liberado e a presença estiver registrada. O download não é cobrado.' },
 ];
 
@@ -101,8 +99,7 @@ function ParticipantAreaView({
   onExit?: (message?: string) => void;
 }) {
   const requestEpoch = useRef(0);
-  const [protocol, setProtocol] = useState('');
-  const [document, setDocument] = useState('');
+  const [section, setSection] = useState('overview');
   const [token, setToken] = useState<string | null>(initialAccessToken ?? null);
   const [area, setArea] = useState<Area | null>(null);
   const [eventProfile, setEventProfile] = useState<{ profileCode: string | null; eventType: string | null }>({
@@ -173,24 +170,6 @@ function ParticipantAreaView({
     }, delay);
     return () => window.clearTimeout(timer);
   }, [area, onExit]);
-
-  async function enter(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true); setError('');
-    try {
-      const sessionResponse = await fetch(`/api/public/events/${encodeURIComponent(slug)}/participant/sessions`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ protocol, identityDocument: document }),
-      });
-      const session = await readJson<{ accessToken?: string; message?: string }>(sessionResponse, 'Não foi possível entrar.');
-      if (!sessionResponse.ok || !session.accessToken) throw new Error(session.message ?? 'Não foi possível entrar.');
-      const areaResponse = await fetch(`/api/public/events/${encodeURIComponent(slug)}/participant/me`, {
-        cache: 'no-store', headers: { authorization: `Bearer ${session.accessToken}` },
-      });
-      const payload = await readJson<Area & { message?: string }>(areaResponse, 'Não foi possível carregar sua inscrição.');
-      if (!areaResponse.ok) throw new Error(payload.message ?? 'Não foi possível carregar sua inscrição.');
-      setToken(session.accessToken); setArea(payload); setDocument('');
-    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Não foi possível entrar.'); }
-    finally { setBusy(false); }
-  }
 
   async function refresh() {
     if (!token || busy) return;
@@ -285,7 +264,7 @@ function ParticipantAreaView({
   async function leave() {
     const activeToken = token;
     requestEpoch.current += 1;
-    setToken(null); setArea(null); setProtocol(''); setDocument(''); setError(''); setBusy(false);
+    setToken(null); setArea(null); setError(''); setBusy(false);
     onExit?.();
     if (!activeToken) return;
     try {
@@ -300,11 +279,34 @@ function ParticipantAreaView({
 
   if (initialAccessToken && token && !area) return <main className={styles.page}>{error ? <><p role="alert">{error}</p><button type="button" onClick={refresh} disabled={busy}>Tentar novamente</button></> : <p role="status">Carregando inscrição…</p>}</main>;
 
-  if (area) return <main className={styles.page}>
+  if (area) {
+    const confirmed = area.registration.status === 'CONFIRMED';
+    const sections = [
+      { id: 'overview', label: 'Visão geral', available: true },
+      { id: 'data', label: 'Meus dados', available: Boolean(token) },
+      { id: 'credential', label: 'Credencial', available: Boolean(area.credential) },
+      { id: 'works', label: 'Meus trabalhos', available: Boolean(token && confirmed && area.event.profileCode === 'SCIENTIFIC_EVENT') },
+      { id: 'agenda', label: 'Minha agenda', available: Boolean(token && confirmed) },
+      { id: 'finance', label: 'Financeiro', available: Boolean(token || area.paymentReceipt) },
+      { id: 'certificates', label: 'Certificados', available: Boolean(area.certificate?.eligible || area.roleCertificates?.certificates.length) },
+      { id: 'evaluation', label: 'Avaliações', available: Boolean(token && confirmed) },
+      { id: 'transmission', label: 'Transmissão', available: Boolean(area.transmission) },
+    ].filter(item => item.available);
+    const current = sections.find(item => item.id === section) ?? sections[0];
+    return <div className={styles.page}>
+    <header className={styles.workspaceHeader}><strong>EVOLVIA</strong><span>Área do participante</span></header>
+    <div className={styles.workspace}>
+    <nav className={styles.navigation} aria-label="Navegação do participante">
+      <p className={styles.eyebrow}>MEUS EVENTOS</p>
+      {sections.map(item => <button key={item.id} type="button" aria-current={current.id === item.id ? 'page' : undefined} onClick={() => setSection(item.id)}>{item.label}</button>)}
+    </nav>
+    <div className={styles.workspaceContent}>
+    <p className={styles.breadcrumb}>Meus eventos / {current.label}</p>
     <section className={styles.card} aria-labelledby="participant-title">
       <p className={styles.eyebrow}>ÁREA DO PARTICIPANTE</p>
       <h1 id="participant-title">{area.event.name}</h1>
       <p>{publicParticipantStatusLead(area.event.profileCode, eventType)}</p>
+      <div hidden={current.id !== 'overview'}>
       <dl className={styles.details}>
         <div><dt>{publicParticipantCodeLabel(area.event.profileCode, eventType)}</dt><dd>{area.registration.protocol}</dd></div>
         <div><dt>{publicRegistrationNoun(area.event.profileCode, eventType) === 'ingresso' ? 'Ingresso' : 'Inscrição'}</dt><dd>{registrationLabel(area.registration.status)}</dd></div>
@@ -313,6 +315,9 @@ function ParticipantAreaView({
         <div><dt>Valor</dt><dd>{money.format(area.registration.finalPriceCents / 100)}</dd></div>
         <div><dt>Pagamento</dt><dd>{paymentLabel(area.payment?.status ?? null)}</dd></div>
       </dl>
+      <div className={styles.quickLinks}>{sections.filter(item => item.id !== 'overview').map(item => <button key={item.id} type="button" onClick={() => setSection(item.id)}>{item.label}<small>Acessar</small></button>)}</div>
+      </div>
+      <div hidden={current.id !== 'finance'}>
       {area.paymentReceipt && <section aria-labelledby="payment-receipt-title">
         <h2 id="payment-receipt-title">Comprovante de pagamento</h2>
         <p>Pagamento confirmado pelo provedor. Este comprovante não é uma nota fiscal.</p>
@@ -326,11 +331,16 @@ function ParticipantAreaView({
         <button type="button" onClick={() => downloadReceipt(area.paymentReceipt!)}>Baixar comprovante (.txt)</button>
         <p>Nota fiscal: emissão ainda não configurada para este evento.</p>
       </section>}
+      {token && <RegistrationRefundRequest slug={slug} token={token} />}
+      </div>
+      <div hidden={current.id !== 'transmission'}>
       {area.transmission && <section aria-labelledby="transmission-title">
         <h2 id="transmission-title">Transmissão</h2>
         <p>{area.transmission.title}</p>
         <p><a href={area.transmission.url} target="_blank" rel="noopener noreferrer">{transmissionLabel[area.transmission.kind]}</a></p>
       </section>}
+      </div>
+      <div hidden={current.id !== 'credential'}>
       {area.credential && <section aria-labelledby="credential-title">
         <h2 id="credential-title">Credencial de acesso</h2>
         <p>Apresente este QR à equipe de credenciamento. Ele é válido apenas para este evento.</p>
@@ -338,6 +348,8 @@ function ParticipantAreaView({
         <p data-a11y-speak="off"><small>Código para leitura manual: <code style={{ overflowWrap: 'anywhere' }}>{area.credential.code}</code></small></p>
         {area.credential.checkedInAt && <p role="status">Entrada registrada em {new Date(area.credential.checkedInAt).toLocaleString('pt-BR')}.</p>}
       </section>}
+      </div>
+      <div hidden={current.id !== 'certificates'}>
       {area.certificate?.eligible && <section aria-labelledby="certificate-title">
         <h2 id="certificate-title">Certificado de participação</h2>
         <p>O download não é cobrado. Ele só existe porque a entrada neste evento foi registrada.</p>
@@ -349,7 +361,6 @@ function ParticipantAreaView({
           }}>Baixar PDF</a></p>
           : <button type="button" onClick={() => void issueCertificate()} disabled={busy}>Emitir certificado</button>}
       </section>}
-      {token && <RegistrationRefundRequest slug={slug} token={token} />}
       {area.roleCertificates && area.roleCertificates.certificates.length > 0 && <section aria-labelledby="role-certificate-title">
         <h2 id="role-certificate-title">Certificados por atividade e papel</h2>
         <p>O download não é cobrado. Cada item depende de presença na atividade ou de papel científico confirmado.</p>
@@ -363,9 +374,11 @@ function ParticipantAreaView({
         </ul>
         {area.roleCertificates.certificates.some((item) => !item.code) && <button type="button" onClick={() => void issueRoleCertificates()} disabled={busy}>Emitir certificados liberados</button>}
       </section>}
-      {token && <ParticipantRegistrationEditor slug={slug} token={token} />}
-      {token && area.registration.status === 'CONFIRMED' && <EventEvaluationForm slug={slug} token={token} />}
-      {token && area.event.profileCode === 'SCIENTIFIC_EVENT' && area.registration.status === 'CONFIRMED' && <ScientificAuthorPanel slug={slug} token={token} />}
+      </div>
+      <div hidden={current.id !== 'data'}>{token && <ParticipantRegistrationEditor slug={slug} token={token} />}</div>
+      <div hidden={current.id !== 'evaluation'}>{token && area.registration.status === 'CONFIRMED' && <EventEvaluationForm slug={slug} token={token} />}</div>
+      <div hidden={current.id !== 'works'}>{token && area.event.profileCode === 'SCIENTIFIC_EVENT' && area.registration.status === 'CONFIRMED' && <ScientificAuthorPanel slug={slug} token={token} />}</div>
+      <div hidden={current.id !== 'agenda'}>{token && area.registration.status === 'CONFIRMED' && <ParticipantAgenda slug={slug} token={token} embedded />}</div>
       <p className={styles.session}>Por segurança, sua sessão termina às {new Date(area.sessionExpiresAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.</p>
       {area.registration.status === 'PENDING_PAYMENT' && <p>Após concluir o pagamento, atualize a situação para conferir a confirmação.</p>}
       {error && <p role="alert" className={styles.error}>{error}</p>}
@@ -375,26 +388,18 @@ function ParticipantAreaView({
       </div>
       
     </section>
-    {token && area.registration.status === 'CONFIRMED' && <ParticipantAgenda slug={slug} token={token} embedded />}
-    
-  </main>;
+    </div>
+    </div>
+  </div>;
+  }
 
   return <main className={styles.page}>
     <section className={styles.card} aria-labelledby="access-title">
-      <Link href={`/evento/${slug}`}>← Voltar ao evento</Link>
       <p className={styles.eyebrow}>ÁREA DO PARTICIPANTE</p>
-      <h1 id="access-title">{publicParticipantHeading(profileCode, eventType)}</h1>
-      <p>{publicParticipantAccessLead(profileCode, eventType)}</p>
-      <form onSubmit={enter} className={styles.form}>
-        <label>{publicParticipantCodeLabel(profileCode, eventType)}<input autoComplete="off" required maxLength={20} value={protocol} onChange={(event) => setProtocol(event.target.value.toUpperCase())} /></label>
-        <label>CPF ou documento estrangeiro<input autoComplete="off" required maxLength={50} value={document} onChange={(event) => setDocument(event.target.value)} /></label>
-        {error && <p role="alert" className={styles.error}>{error}</p>}
-        <button type="submit" disabled={busy}>{busy ? 'Validando…' : 'Entrar'}</button>
-      </form>
-      <p className={styles.privacy}>O documento é usado somente para validar o acesso e não é armazenado por esta tela.</p>
-      
+      <h1 id="access-title">Acesse seus eventos</h1>
+      <p>Entre na sua conta Evolvia com e-mail e senha e escolha o evento desejado.</p>
+      <Link href="/participante">Acessar meus eventos</Link>
+      {error && <p role="alert" className={styles.error}>{error}</p>}
     </section>
   </main>;
 }
-
-

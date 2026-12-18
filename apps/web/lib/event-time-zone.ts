@@ -100,3 +100,31 @@ export function localDateTimeInputValue(value: string | null): string {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
 }
 
+export function zonedDateTimeInputValue(date: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(date);
+  const part = (type: string) => parts.find((entry) => entry.type === type)?.value;
+  return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}:${part('second')}`;
+}
+
+export function instantFromZonedDateTime(value: string, timeZone: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/u.test(value)) return null;
+  const wallTime = value.length === 16 ? `${value}:00` : value;
+  const requested = new Date(`${wallTime}Z`);
+  if (!Number.isFinite(requested.getTime()) || requested.toISOString().slice(0, 19) !== wallTime) return null;
+
+  // Examine os offsets dos dois lados de uma transição e valide cada candidato.
+  // Horas inexistentes ou repetidas exigem escolha de outro horário.
+  const day = 24 * 60 * 60_000;
+  const naive = requested.getTime();
+  const candidates = new Set<number>();
+  for (const probe of [naive - day, naive, naive + day]) {
+    const displayed = Date.parse(`${zonedDateTimeInputValue(new Date(probe), timeZone)}Z`);
+    const instant = naive - (displayed - probe);
+    if (zonedDateTimeInputValue(new Date(instant), timeZone) === wallTime) candidates.add(instant);
+  }
+  return candidates.size === 1 ? new Date([...candidates][0]) : null;
+}
+

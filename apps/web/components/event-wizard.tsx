@@ -209,7 +209,6 @@ export default function EventWizard({ eventId }: EventWizardProps) {
   const [dateNotice, setDateNotice] = useState('');
   const [venueNotice, setVenueNotice] = useState('');
   const [eventStatus, setEventStatus] = useState('');
-  const [eventUpdatedAt, setEventUpdatedAt] = useState('');
   const [scheduleMotivo, setScheduleMotivo] = useState('');
   const eventStatusRef = useRef('');
   const eventUpdatedAtRef = useRef('');
@@ -224,6 +223,8 @@ export default function EventWizard({ eventId }: EventWizardProps) {
   const [error, setError] = useState('');
 
   const draftRef = useRef(draft);
+  const savedDraftRef = useRef(draft);
+  const savingAgendaRef = useRef(false);
   const catalogRef = useRef(catalog);
   const revisionRef = useRef(revision);
   const savedStepRef = useRef('profile');
@@ -246,26 +247,29 @@ export default function EventWizard({ eventId }: EventWizardProps) {
     setCurrentEventId(payload.event.id);
     setEventStatus(payload.event.status);
     eventStatusRef.current = payload.event.status;
-    setEventUpdatedAt(payload.event.updatedAt);
     eventUpdatedAtRef.current = payload.event.updatedAt;
     setCatalog(payload.capabilityCatalog);
     setProgress(payload.session.completionPercent);
     setRevision(payload.session.revision);
     revisionRef.current = payload.session.revision;
     savedStepRef.current = payload.session.currentStep;
+    savedDraftRef.current = { ...initialDraft, ...payload.answers };
     const index = steps.findIndex((step) => step.id === payload.session.currentStep);
     const stepIds = steps.map((step) => step.id);
     const currentStep = index >= 0 ? payload.session.currentStep : stepIds[0];
     const firstApply = !stepRequestApplied.current;
     const search = firstApply && typeof window !== 'undefined' ? window.location.search : null;
     const requested = search == null ? null : new URLSearchParams(search).get('step');
-    if (firstApply && search != null && !showWizardCompletion('COMPLETED', search, false)) reviewingFoundation.current = true;
+    if (firstApply && (
+      (payload.event.status !== 'DRAFT' && payload.event.status !== 'SETUP')
+      || (search != null && !showWizardCompletion('COMPLETED', search, false))
+    )) reviewingFoundation.current = true;
     if (firstApply) stepRequestApplied.current = true;
     const opened = openedWizardStep(currentStep, requested, stepIds, payload.answers);
     const openedIndex = stepIds.indexOf(opened);
     if (openedIndex >= 0) setStepIndex(openedIndex);
     if (overwriteDraft) {
-      const normalized = { ...initialDraft, ...payload.answers };
+      const normalized = savedDraftRef.current;
       setDraft(normalized);
       draftRef.current = normalized;
       setDirty(false);
@@ -357,6 +361,12 @@ export default function EventWizard({ eventId }: EventWizardProps) {
     options?: { resumeOnStale?: boolean },
   ) => {
     if (!currentEventId) return Promise.resolve();
+    if (
+      isPublishedEventStatus(eventStatusRef.current)
+      && (savingAgendaRef.current || wizardScheduleRejection(snapshot, savedDraftRef.current))
+    ) {
+      return Promise.reject(new Error('Use Salvar datas ou Salvar local para confirmar a alteração de agenda.'));
+    }
     return queueWizardSave(targetStep, snapshot, {
       queue: saveQueueRef,
       savedStep: savedStepRef,
@@ -383,12 +393,15 @@ export default function EventWizard({ eventId }: EventWizardProps) {
     }, options);
   }, [applyPayload, currentEventId, recoverLatest, setDirty]);
 
+  const hasPendingAgenda = isPublishedEventStatus(eventStatus)
+    && Boolean(wizardScheduleRejection(draft, savedDraftRef.current));
+  const editingExisting = eventStatus !== '' && eventStatus !== 'DRAFT' && eventStatus !== 'SETUP';
+
   useEffect(() => {
-    if (!currentEventId || !dirty || loading || completed) return;
-    // Evento publicado grava agenda só pelo comando explícito PATCH /schedule.
-    if (isPublishedEventStatus(eventStatus)) return;
+    if (!currentEventId || !dirty || loading || completed || hasPendingAgenda) return;
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
+      if (savingAgendaRef.current) return;
       queueSave(steps[stepIndex].id).catch((reason) => {
         setError(reason instanceof Error ? reason.message : 'Não foi possível salvar automaticamente.');
       });
@@ -396,7 +409,7 @@ export default function EventWizard({ eventId }: EventWizardProps) {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [completed, currentEventId, dirty, eventStatus, loading, queueSave, saveGeneration, stepIndex]);
+  }, [completed, currentEventId, dirty, hasPendingAgenda, loading, queueSave, saveGeneration, stepIndex]);
 
   function validationMessage(index: number): string {
     return wizardStepIssues(index, draftRef.current, getRequiredWizardCapabilities(draftRef.current.eventType)).join(' ');
@@ -440,7 +453,7 @@ export default function EventWizard({ eventId }: EventWizardProps) {
   }
 
   async function goTo(index: number) {
-    if (index > stepIndex) {
+    if (!editingExisting && index > stepIndex) {
       const incomplete = firstIncompleteWizardStep(draftRef.current, stepIndex, getRequiredWizardCapabilities(draftRef.current.eventType));
       if (incomplete) { showValidation(incomplete.index, incomplete.issues); return; }
     }
@@ -451,15 +464,6 @@ export default function EventWizard({ eventId }: EventWizardProps) {
     }
 
     if (timerRef.current) clearTimeout(timerRef.current);
-    if (isPublishedEventStatus(eventStatusRef.current)) {
-      if (dirtyRef.current) {
-        setError('Salve as datas ou o local com o botão desta tela antes de mudar de etapa.');
-        return;
-      }
-      setStepIndex(index);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
     const target = steps[index].id;
     try {
       await saveCurrentDraftBeforeExit({
@@ -474,6 +478,10 @@ export default function EventWizard({ eventId }: EventWizardProps) {
   }
 
   async function finish() {
+    if (editingExisting) {
+      await saveAndExit();
+      return;
+    }
     const incomplete = firstIncompleteWizardStep(draftRef.current, 5, getRequiredWizardCapabilities(draftRef.current.eventType));
     if (incomplete) { showValidation(incomplete.index, incomplete.issues); return; }
     if (!currentEventId) return;
@@ -501,7 +509,7 @@ export default function EventWizard({ eventId }: EventWizardProps) {
   }
 
   async function savePublishedSchedule(kind: 'dates' | 'venue'): Promise<boolean> {
-    if (!currentEventId) return false;
+    if (!currentEventId || savingAgendaRef.current) return false;
     const snapshot = draftRef.current;
     const motivo = scheduleMotivo.trim();
     if (!motivo) {
@@ -512,9 +520,12 @@ export default function EventWizard({ eventId }: EventWizardProps) {
       setError('Não foi possível confirmar a versão do evento. Recarregue a página antes de salvar.');
       return false;
     }
+    if (timerRef.current) clearTimeout(timerRef.current);
+    savingAgendaRef.current = true;
     setSaveState('saving');
     setError('');
     try {
+      await saveQueueRef.current;
       const body = buildPublishedScheduleBody({
         expectedUpdatedAt: eventUpdatedAtRef.current,
         motivo,
@@ -546,7 +557,6 @@ export default function EventWizard({ eventId }: EventWizardProps) {
       const stillCurrent = kind === 'dates' ? datesStillCurrent : venueStillCurrent;
 
       if (response.updatedAt) {
-        setEventUpdatedAt(response.updatedAt);
         eventUpdatedAtRef.current = response.updatedAt;
       }
 
@@ -558,8 +568,18 @@ export default function EventWizard({ eventId }: EventWizardProps) {
         return false;
       }
 
-      // Confirma só os campos enviados; preserva edição feita depois do snapshot.
+      const saved = { ...savedDraftRef.current };
       const next = { ...current };
+      if (kind === 'dates') {
+        saved.startDate = response.startDate ?? null;
+        saved.endDate = response.endDate ?? null;
+        saved.timeZone = response.timeZone ?? '';
+        saved.datesPending = false;
+      } else {
+        saved.venue = response.venue ?? null;
+        saved.venuePending = false;
+      }
+      savedDraftRef.current = saved;
       if (kind === 'dates' && datesStillCurrent) {
         next.startDate = response.startDate ?? null;
         next.endDate = response.endDate ?? null;
@@ -577,7 +597,8 @@ export default function EventWizard({ eventId }: EventWizardProps) {
         setSaveState('error');
         return false;
       }
-      setDirty(false);
+      setDirty(serialize(next) !== serialize(saved));
+      setSaveGeneration((value) => value + 1);
       setSaveState('saved');
       return true;
     } catch (reason) {
@@ -589,6 +610,8 @@ export default function EventWizard({ eventId }: EventWizardProps) {
         throw new Error('Este evento foi alterado em outra sessão. Confira os valores atuais antes de salvar.');
       }
       throw reason;
+    } finally {
+      savingAgendaRef.current = false;
     }
   }
 
@@ -649,25 +672,18 @@ export default function EventWizard({ eventId }: EventWizardProps) {
   }
 
   async function saveAndExit() {
-    if (currentEventId) {
-      if (isPublishedEventStatus(eventStatusRef.current)) {
-        if (dirtyRef.current) {
-          setError('Salve as datas ou o local com o botão desta tela antes de sair.');
-          requestAnimationFrame(() => document.getElementById('wizard-validation-error')?.focus());
-          return;
-        }
-      } else {
-        const stepId = steps[stepIndex].id;
-        try {
-          await saveCurrentDraftBeforeExit({
-            currentDraft: () => draftRef.current,
-            save: (snapshot) => queueSave(stepId, snapshot, { resumeOnStale: false }),
-          });
-        } catch (reason) {
-          setError(wizardBlockedExitMessage(reason));
-          requestAnimationFrame(() => document.getElementById('wizard-validation-error')?.focus());
-          return;
-        }
+    if (timerRef.current) clearTimeout(timerRef.current);
+    if (currentEventId && dirtyRef.current) {
+      const stepId = steps[stepIndex].id;
+      try {
+        await saveCurrentDraftBeforeExit({
+          currentDraft: () => draftRef.current,
+          save: (snapshot) => queueSave(stepId, snapshot, { resumeOnStale: false }),
+        });
+      } catch (reason) {
+        setError(wizardBlockedExitMessage(reason));
+        requestAnimationFrame(() => document.getElementById('wizard-validation-error')?.focus());
+        return;
       }
     }
     router.push('/painel');
@@ -827,14 +843,12 @@ export default function EventWizard({ eventId }: EventWizardProps) {
               <p>{isPublishedEventStatus(eventStatus)
                 ? 'Alterar datas / Prorrogar evento publicado. Salvar usa a agenda do evento (PATCH /schedule). Não altera inscrições, lotes, pagamentos, janelas científicas, programação, kits nem confirmações.'
                 : 'Alterar datas / Prorrogar evento. Salvar grava início, término e fuso. Não altera inscrições, lotes, pagamentos, janelas científicas, programação, kits nem confirmações.'}</p>
-              <div className="form-group"><label htmlFor="name">Nome do evento</label><input className="input input-large" id="name" value={draft.name ?? ''} maxLength={120} onChange={(event) => update('name', event.target.value)} placeholder="Ex.: Congresso Brasileiro de Inovação" disabled={isPublishedEventStatus(eventStatus)} /><span className="field-help">Use um nome que o participante reconheça facilmente.</span></div>
+              <div className="form-group"><label htmlFor="name">Nome do evento</label><input className="input input-large" id="name" value={draft.name ?? ''} maxLength={120} onChange={(event) => update('name', event.target.value)} placeholder="Ex.: Congresso Brasileiro de Inovação" /><span className="field-help">Use um nome que o participante reconheça facilmente.</span></div>
               <div className="form-row"><div className="form-group"><label htmlFor="startDate">Data de início</label><input className="input" id="startDate" type="date" value={toDateInput(draft.startDate)} disabled={draft.datesPending} onChange={(event) => update('startDate', canonicalEventDateInstant(event.target.value))} /></div><div className="form-group"><label htmlFor="endDate">Data de término</label><input className="input" id="endDate" type="date" value={toDateInput(draft.endDate)} disabled={draft.datesPending} min={toDateInput(draft.startDate)} onChange={(event) => update('endDate', canonicalEventDateInstant(event.target.value))} /></div></div>
               <div className="form-group"><label htmlFor="timeZone">Fuso horário do evento</label><select className="select" id="timeZone" value={draft.timeZone ?? ''} onChange={(event) => update('timeZone', event.target.value)}><option value="">Selecione e confirme</option>{timeZoneOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><span className="field-help">Os horários ficam salvos como instantes UTC. Alterar este fuso depois muda apenas a apresentação e será auditado; datas já salvas não serão reinterpretadas silenciosamente.</span></div>
-              {!isPublishedEventStatus(eventStatus) ? <>
-                <div className="form-group"><label htmlFor="estimatedAudience">Público estimado</label><input className="input" id="estimatedAudience" type="number" inputMode="numeric" min={1} max={1000000} step={1} value={draft.estimatedAudience ?? ''} disabled={draft.audiencePending} onChange={(event) => { const value = event.target.value; update('estimatedAudience', value ? Number.parseInt(value, 10) : null); if (value) update('audiencePending', false); }} placeholder="Ex.: 800" aria-describedby="estimatedAudience-help" /><span className="field-help" id="estimatedAudience-help">É apenas uma estimativa para a EVA orientar credenciamento, acesso e infraestrutura. Não define capacidade, estoque ou limite de inscrições.</span></div>
+              <div className="form-group"><label htmlFor="estimatedAudience">Público estimado</label><input className="input" id="estimatedAudience" type="number" inputMode="numeric" min={1} max={1000000} step={1} value={draft.estimatedAudience ?? ''} disabled={draft.audiencePending} onChange={(event) => { const value = event.target.value; update('estimatedAudience', value ? Number.parseInt(value, 10) : null); if (value) update('audiencePending', false); }} placeholder="Ex.: 800" aria-describedby="estimatedAudience-help" /><span className="field-help" id="estimatedAudience-help">É apenas uma estimativa para a EVA orientar credenciamento, acesso e infraestrutura. Não define capacidade, estoque ou limite de inscrições.</span></div>
                 <label className="pending-toggle"><input type="checkbox" checked={draft.audiencePending === true} onChange={(event) => { update('audiencePending', event.target.checked); if (event.target.checked) update('estimatedAudience', null); }} /><span><strong>Definir o público estimado depois</strong><small>Você poderá ajustar essa previsão sem afetar capacidade ou inscrições.</small></span></label>
-                <label className="pending-toggle"><input type="checkbox" checked={draft.datesPending === true} onChange={(event) => { update('datesPending', event.target.checked); if (event.target.checked) { update('startDate', null); update('endDate', null); } }} /><span><strong>Definir as datas depois</strong><small>Você poderá continuar e completar essa informação na configuração.</small></span></label>
-              </> : <div className="form-group"><label htmlFor="scheduleMotivo">Motivo da alteração</label><textarea className="input" id="scheduleMotivo" rows={3} value={scheduleMotivo} onChange={(event) => setScheduleMotivo(event.target.value)} placeholder="Ex.: Prorrogação autorizada pela organização" aria-describedby="scheduleMotivo-help" /><span className="field-help" id="scheduleMotivo-help">Obrigatório em evento publicado. Fica na auditoria da agenda; não altera o restante da operação.</span></div>}
+              {!isPublishedEventStatus(eventStatus) ? <label className="pending-toggle"><input type="checkbox" checked={draft.datesPending === true} onChange={(event) => { update('datesPending', event.target.checked); if (event.target.checked) { update('startDate', null); update('endDate', null); } }} /><span><strong>Definir as datas depois</strong><small>Você poderá continuar e completar essa informação na configuração.</small></span></label> : <div className="form-group"><label htmlFor="scheduleMotivo">Motivo da alteração</label><textarea className="input" id="scheduleMotivo" rows={3} value={scheduleMotivo} onChange={(event) => setScheduleMotivo(event.target.value)} placeholder="Ex.: Prorrogação autorizada pela organização" aria-describedby="scheduleMotivo-help" /><span className="field-help" id="scheduleMotivo-help">Obrigatório em evento publicado. Fica na auditoria da agenda; não altera o restante da operação.</span></div>}
               {currentEventId && selectedOrganization ? <div className="form-group"><button className="btn btn-primary" type="button" disabled={saveState === 'saving'} onClick={() => void saveDates()}>{saveState === 'saving' ? 'Salvando…' : 'Salvar datas'}</button>{dateNotice ? <p role="status">{dateNotice}</p> : null}</div> : null}
             </div>}
 
@@ -850,7 +864,7 @@ export default function EventWizard({ eventId }: EventWizardProps) {
 
             {stepIndex === 6 && <div className="review-premium"><div className="review-hero"><span className="review-check">✓</span><div><strong>Pronto para seguir para a configuração</strong><p>A fundação está organizada. Publicação, pagamentos e acessos ainda dependerão de homologação.</p></div></div><div className="review-grid"><div className="review-block"><span>Evento</span><strong>{draft.name}</strong><p>{draft.eventType}</p><p>{(draft.subjectAreas ?? []).map((area) => publicSubjectAreaLabel(area)).filter(Boolean).join(', ') || 'Área não informada'}</p></div><div className="review-block"><span>Responsável</span><strong>{selectedOrganization?.organization.name}</strong><p>{formatLabels[draft.format ?? '']} · Inscrição {registrationLabels[draft.registrationMode ?? '']?.toLowerCase()}</p></div><div className="review-block"><span>Data</span><strong>{draft.datesPending ? 'A definir' : toDateInput(draft.startDate) || 'A definir'}</strong><p>{draft.datesPending ? 'Pendência registrada' : draft.endDate ? `até ${toDateInput(draft.endDate)}` : 'Evento de um dia'} · {timeZoneLabels[draft.timeZone ?? ''] ?? draft.timeZone}</p></div><div className="review-block"><span>Público estimado</span><strong>{draft.audiencePending ? 'A definir' : formatAudience(draft.estimatedAudience)}</strong><p>{draft.audiencePending ? 'Pendência registrada' : draft.estimatedAudience ? 'Estimativa operacional, não capacidade' : 'Opcional nesta etapa'}</p></div><div className="review-block"><span>Local</span><strong>{draft.venuePending ? 'A definir' : draft.venue || (draft.format === 'ONLINE' ? 'Online' : 'A definir')}</strong><p>{draft.venuePending ? 'Pendência registrada' : 'Informação salva'}</p></div></div><div className="review-capabilities"><div className="review-section-title"><strong>Recursos iniciais</strong><span>{draft.capabilities?.length ?? 0} ativados</span></div><div className="chip-list">{catalog.filter((item) => draft.capabilities?.includes(item.code)).map((item) => <span key={item.code}>{item.shortLabel}</span>)}</div></div></div>}
 
-            <div className="wizard-actions premium-actions"><button className="btn btn-secondary" type="button" onClick={() => stepIndex === 0 ? router.push('/painel') : goTo(stepIndex - 1)}>{stepIndex === 0 ? 'Cancelar' : 'Voltar'}</button>{stepIndex < steps.length - 1 ? <button className="btn btn-primary btn-next" type="button" disabled={starting || saveState === 'saving'} onClick={() => goTo(stepIndex + 1)}>{starting ? 'Criando ambiente…' : 'Continuar'}<span>→</span></button> : <button className="btn btn-primary btn-next" type="button" disabled={finishing || saveState === 'saving'} onClick={finish}>{finishing ? 'Concluindo…' : 'Concluir fundação'}<span>✓</span></button>}</div>
+            <div className="wizard-actions premium-actions"><button className="btn btn-secondary" type="button" onClick={() => stepIndex === 0 ? saveAndExit() : goTo(stepIndex - 1)}>{stepIndex === 0 ? currentEventId ? 'Sair' : 'Cancelar' : 'Voltar'}</button>{stepIndex < steps.length - 1 ? <button className="btn btn-primary btn-next" type="button" disabled={starting || saveState === 'saving'} onClick={() => goTo(stepIndex + 1)}>{starting ? 'Criando ambiente…' : 'Continuar'}<span>→</span></button> : <button className="btn btn-primary btn-next" type="button" disabled={finishing || saveState === 'saving'} onClick={finish}>{finishing ? 'Concluindo…' : editingExisting ? 'Salvar configuração' : 'Concluir fundação'}<span>✓</span></button>}</div>
           </section>
 
           <aside className="eva-panel premium-eva-panel"><div className="eva-avatar">EVA</div><div className="eva-bubble"><strong>Estou com você nesta etapa</strong><p>{[

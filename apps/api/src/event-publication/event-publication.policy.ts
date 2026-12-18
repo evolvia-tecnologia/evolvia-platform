@@ -34,14 +34,7 @@ const APPROVER_ROLES = new Set<MembershipRole>([
   MembershipRole.ADMIN,
 ]);
 
-const EDITABLE_EVENT_STATUSES = new Set<EventStatus>([
-  EventStatus.DRAFT,
-  EventStatus.SETUP,
-  EventStatus.PUBLISHED,
-  EventStatus.SUSPENDED,
-  EventStatus.FINISHED,
-  EventStatus.CANCELLED,
-]);
+const EDITABLE_EVENT_STATUSES = new Set<EventStatus>(Object.values(EventStatus));
 
 const PREVIEWABLE_EVENT_STATUSES = new Set<EventStatus>([
   EventStatus.DRAFT,
@@ -59,12 +52,9 @@ const PREVIEWABLE_EVENT_STATUSES = new Set<EventStatus>([
  * Regras importantes:
  * - VIEWER e OPERATOR não recebem mutação editorial por inferência de papel;
  * - organizadores autorizados editam a Divulgação antes, durante e após o evento;
- * - HOMOLOGATION congela o conteúdo para revisão e READY_TO_PUBLISH congela o
- *   conteúdo aprovado; correções exigem regressão explícita de estado pelo fluxo
- *   administrativo, evitando alteração silenciosa depois do Gate;
  * - editar conteúdo não muda o estado, não republica evento cancelado e não
  *   modifica registros financeiros, inscrições ou documentos já emitidos;
- * - preview é leitura derivada e pode ser preparado em estados não editáveis,
+ * - preview é leitura derivada,
  *   mas nunca em evento cancelado;
  * - autorização de tenant/evento continua obrigatória antes desta policy;
  * - mutações desconhecidas são sempre negadas, mesmo em papel/estado permitidos.

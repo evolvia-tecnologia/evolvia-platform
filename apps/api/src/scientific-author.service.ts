@@ -944,10 +944,12 @@ export class ScientificAuthorService {
     if (window.blocks.length === 0 || input.abstractBlocks.some((block) => !window.blocks.some((rule) => rule.code === block.code))) {
       throw new BadRequestException('Os blocos do resumo não pertencem à modalidade.');
     }
-    return window.blocks.map((block) => {
+    const composed = window.blocks.map((block) => {
       const text = input.abstractBlocks?.find((item) => item.code === block.code)?.text ?? '';
       return `${block.label}\n${text}`;
     }).join('\n\n');
+    if (composed.length > 20000) throw new BadRequestException('O resumo excede o limite seguro de 20000 caracteres.');
+    return composed;
   }
 
   private presentNotice(notice: { versionNumber: number; kind: ScientificAuthorNoticeKind; recordedAt: Date }) {

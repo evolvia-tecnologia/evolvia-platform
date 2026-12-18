@@ -248,6 +248,7 @@ test('relatórios têm entrada própria ativa sem liberar painel ao operador', a
   route.setPathname('/eventos/demo/painel/relatorios/visao-geral');
   try {
     const links = navigation(false, 'reports');
+    assert.equal(links.filter((link) => link.props.href.endsWith('/painel/relatorios/visao-geral')).length, 1);
     const selected = links.filter(link => link.props['aria-current'] === 'page');
     assert.ok(selected.some((link) => link.props.href.endsWith('/painel/relatorios/visao-geral')));
     assert.match(text(selected.find((link) => link.props.href.endsWith('/visao-geral'))), /Visão consolidada|Relatórios/u);

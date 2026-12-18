@@ -25,18 +25,15 @@ test('a fila do organizador não busca sem evento e não expõe dados da ficha',
   assert.match(page, /fila-atividades|ActivityWaitlistAdmin/u);
 });
 
-test('a fila do participante tem acesso próprio e não grava o documento', () => {
+test('a fila do participante reutiliza a sessão do evento, sem documento ou protocolo', () => {
   assert.match(participant, /if \(!slug \|\| !token\) return;/u);
-  assert.match(participant, /if \(!slug \|\| busy\) return;/u);
-  assert.match(participant, /participant\/sessions/u);
-  assert.match(participant, /identityDocument,/u);
-  assert.doesNotMatch(participant, /const \[document,/u);
+  assert.match(participant, /slug: string; token: string/u);
+  assert.match(participant, /authorization: `Bearer \$\{token\}`/u);
+  assert.doesNotMatch(participant, /participant\/sessions|identityDocument|protocol|<form|<input/u);
   assert.match(participant, /Entrar na fila/u);
   assert.match(participant, /Sair da fila/u);
   assert.match(participant, /não gera pagamento/u);
-  assert.match(participant, /setIdentityDocument\(''\)/u);
   assert.match(participant, /item\.position !== null/u);
-  assert.equal((participant.match(/<input type="text"/gu) ?? []).length, 2);
   assert.match(css, /cursor: not-allowed/u);
   assert.doesNotMatch(participant, /localStorage|sessionStorage|organizationId|email|registrationData/u);
 });

@@ -392,3 +392,8 @@ export function publicPageTitle(
   }
   return isPublicTicketEvent(profileCode, eventType) ? 'Ingresso no evento' : 'Inscrição no evento';
 }
+
+/** Preço exibido para o lote no modo atual do evento. */
+export function publicRegistrationLotPrice(mode: PublicRegistrationMode | undefined, storedPriceCents: number): number {
+  return mode === 'FREE' ? 0 : storedPriceCents;
+}

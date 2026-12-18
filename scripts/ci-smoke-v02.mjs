@@ -644,35 +644,49 @@ const inHomologation = await request(`/events/${wizardEventId}/publication/statu
   body: { targetStatus: 'HOMOLOGATION', publicationRevision: 2 },
 });
 assert.equal(inHomologation.event.status, 'HOMOLOGATION');
-assert.equal(inHomologation.permissions.canEdit, false);
-
-await request(`/events/${wizardEventId}/publication`, {
-  method: 'PATCH',
-  token: ownerToken,
-  expected: 409,
-  body: { revision: 1, shortDescription: 'Alteração proibida durante a homologação.' },
+assert.equal(inHomologation.permissions.canEdit, true);
+const publicationPath = `/events/${wizardEventId}/publication`;
+const editedInHomologation = await request(publicationPath, {
+  method: 'PATCH', token: ownerToken,
+  body: { revision: inHomologation.publication.revision, shortDescription: 'Descrição revisada durante a homologação.' },
 });
-
+assert.equal(editedInHomologation.event.status, 'HOMOLOGATION');
+assert.equal(editedInHomologation.publication.revision, inHomologation.publication.revision + 1);
+assert.equal(editedInHomologation.publication.shortDescription, 'Descrição revisada durante a homologação.');
+await request(publicationPath, {
+  method: 'PATCH', token: ownerToken, expected: 409,
+  body: { revision: inHomologation.publication.revision, shortDescription: 'Revisão obsoleta.' },
+});
+await request(`/public/events/${completedEvent.slug}`, { expected: 404 });
+await request(`/events/${wizardEventId}/publication/status`, {
+  method: 'POST', token: ownerToken, expected: 409,
+  body: { targetStatus: 'READY_TO_PUBLISH', publicationRevision: inHomologation.publication.revision },
+});
 const readyToPublish = await request(`/events/${wizardEventId}/publication/status`, {
-  method: 'POST',
-  token: ownerToken,
-  expected: 201,
-  body: { targetStatus: 'READY_TO_PUBLISH', publicationRevision: 2 },
+  method: 'POST', token: ownerToken, expected: 201,
+  body: { targetStatus: 'READY_TO_PUBLISH', publicationRevision: editedInHomologation.publication.revision },
 });
 assert.equal(readyToPublish.event.status, 'READY_TO_PUBLISH');
-
-await request(`/events/${wizardEventId}/publication/status`, {
-  method: 'POST',
-  token: ownerToken,
-  expected: 400,
-  body: { targetStatus: 'PUBLISHED', publicationRevision: 2 },
+assert.equal(readyToPublish.permissions.canEdit, true);
+const editedWhenReady = await request(publicationPath, {
+  method: 'PATCH', token: ownerToken,
+  body: { revision: readyToPublish.publication.revision, shortDescription: 'Descrição revisada antes de publicar.' },
 });
-
+assert.equal(editedWhenReady.event.status, 'READY_TO_PUBLISH');
+assert.equal(editedWhenReady.publication.revision, readyToPublish.publication.revision + 1);
+assert.equal(editedWhenReady.publication.shortDescription, 'Descrição revisada antes de publicar.');
+await request(`/public/events/${completedEvent.slug}`, { expected: 404 });
+await request(`/events/${wizardEventId}/publication/status`, {
+  method: 'POST', token: ownerToken, expected: 409,
+  body: { targetStatus: 'PUBLISHED', publicationRevision: readyToPublish.publication.revision, confirmation: 'PUBLICAR' },
+});
+await request(`/events/${wizardEventId}/publication/status`, {
+  method: 'POST', token: ownerToken, expected: 400,
+  body: { targetStatus: 'PUBLISHED', publicationRevision: editedWhenReady.publication.revision },
+});
 const published = await request(`/events/${wizardEventId}/publication/status`, {
-  method: 'POST',
-  token: ownerToken,
-  expected: 201,
-  body: { targetStatus: 'PUBLISHED', publicationRevision: 2, confirmation: 'PUBLICAR' },
+  method: 'POST', token: ownerToken, expected: 201,
+  body: { targetStatus: 'PUBLISHED', publicationRevision: editedWhenReady.publication.revision, confirmation: 'PUBLICAR' },
 });
 assert.equal(published.event.status, 'PUBLISHED');
 const publicTerms = await requestBinary(`/public/events/${completedEvent.slug}/registration/terms`);
@@ -1175,9 +1189,23 @@ const renderedParticipantEntry = await requestWeb('/participante');
 assert.match(renderedParticipantEntry.html, /Área do participante/u);
 assert.match(renderedParticipantEntry.html, /Carregando sua conta/u);
 
-const renderedParticipantLogin = await requestWeb(`/evento/${completedEvent.slug}/participante`);
-assert.match(renderedParticipantLogin.html, /Acompanhe sua inscrição/u);
-assert.match(renderedParticipantLogin.html, /Código da inscrição/u);
+// As rotas legadas devem convergir para a conta, sem segunda autenticação.
+for (const suffix of ['participante', 'participante/fila']) {
+  const legacyPath = `/evento/${completedEvent.slug}/${suffix}`;
+  const redirectResponse = await fetch(`${webBaseUrl}${legacyPath}`, {
+    headers: { accept: 'text/html' }, redirect: 'manual',
+  });
+  assert.equal(redirectResponse.status, 307, legacyPath);
+  const location = redirectResponse.headers.get('location');
+  assert.ok(location, legacyPath);
+  assert.equal(new URL(location, webBaseUrl).href, new URL('/participante', webBaseUrl).href, legacyPath);
+  const destination = await requestWeb(legacyPath);
+  assert.equal(new URL(destination.response.url).pathname, '/participante', legacyPath);
+  assert.match(destination.html, /id="participant-main"/u);
+  assert.match(destination.html, /Carregando sua conta/u);
+  assert.doesNotMatch(destination.html, /Acompanhe sua inscrição|Acompanhe seu ingresso|Código da inscrição|CPF ou documento estrangeiro/u);
+}
+console.log('CI_PARTICIPANT_ACCOUNT_REDIRECT_OK: 2/2 rotas legadas convergem para a conta');
 
 const renderedEvent = await requestWeb(`/evento/${completedEvent.slug}`);
 assert.match(renderedEvent.html, /Pular para o conteúdo principal/u);

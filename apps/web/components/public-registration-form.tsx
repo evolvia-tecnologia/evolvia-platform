@@ -6,7 +6,7 @@ import InternationalPhoneInput from './international-phone-input';
 import { phoneError, publishedChoiceError, updateRegistrationAnswer } from '../lib/registration-input';
 import { getToken } from '../lib/api';
 import { formatEventDate } from '../lib/event-time-zone';
-import {
+import { publicRegistrationLotPrice,
   publicRegistrationFormEyebrow,
   publicRegistrationNoun,
   publicRegistrationSubmitLabel,
@@ -86,11 +86,11 @@ function priceLabel(cents: number): string {
   return cents <= 0 ? 'Gratuito' : money.format(cents / 100);
 }
 
-function lowestPriceLabel(category: Category): string {
+function lowestPriceLabel(category: Category, mode: Options['event']['registrationMode']): string {
   const open = category.lots.filter((item) => item.remaining !== 0);
   const source = open.length > 0 ? open : category.lots;
   if (source.length === 0) return 'Sem lote';
-  const min = Math.min(...source.map((item) => item.priceCents));
+  const min = Math.min(...source.map((item) => publicRegistrationLotPrice(mode, item.priceCents)));
   return min <= 0 ? 'Gratuito' : `A partir de ${priceLabel(min)}`;
 }
 
@@ -502,7 +502,7 @@ function RegistrationForm({
               <span className={styles.choiceBody}>
                 <span className={styles.choiceTitle}>{item.name}</span>
                 {item.description && <span className={styles.choiceMeta}>{item.description}</span>}
-                <span className={styles.choicePrice}>{soldOut ? 'Esgotado' : lowestPriceLabel(item)}</span>
+                <span className={styles.choicePrice}>{soldOut ? 'Esgotado' : lowestPriceLabel(item, options.event.registrationMode)}</span>
               </span>
             </label>;
           })}
@@ -517,7 +517,7 @@ function RegistrationForm({
               <span className={styles.choiceBody}>
                 <span className={styles.choiceTitle}>{item.name}</span>
                 {availability && <span className={styles.choiceMeta}>{availability}</span>}
-                <span className={styles.choicePrice}>{soldOut ? 'Esgotado' : priceLabel(item.priceCents)}</span>
+                <span className={styles.choicePrice}>{soldOut ? 'Esgotado' : priceLabel(publicRegistrationLotPrice(options.event.registrationMode, item.priceCents))}</span>
               </span>
             </label>;
           })}
@@ -617,7 +617,7 @@ function RegistrationForm({
         <dl>
           <div><dt>Categoria</dt><dd>{category?.name ?? 'Escolha uma categoria'}</dd></div>
           <div><dt>Lote</dt><dd>{lot?.name ?? 'Escolha um lote'}</dd></div>
-          <div><dt>Valor antes do benefício</dt><dd className={styles.price}>{lot ? priceLabel(lot.priceCents) : '—'}</dd></div>
+          <div><dt>Valor antes do benefício</dt><dd className={styles.price}>{lot ? priceLabel(publicRegistrationLotPrice(options.event.registrationMode, lot.priceCents)) : '—'}</dd></div>
         </dl>
         <p className={styles.summaryNote}>O valor final, com cupom ou cortesia, é calculado no servidor ao reservar.</p>
         {options.event.registrationMode === 'PAID' && lot && lot.priceCents > 0 && <p className={styles.summaryNote}>{options.platformCommission?.percent && options.platformCommission.bearer === 'PARTICIPANT' ? `O pagamento inclui ${options.platformCommission.percent}% de comissão da Evolvia sobre este valor.` : options.platformCommission?.percent ? `A comissão de ${options.platformCommission.percent}% da Evolvia fica com a plataforma e não aumenta este valor.` : 'A comissão da Evolvia sobre inscrição paga fica entre 10% e 15%.'} Certificado e trabalho científico não têm taxa. No Brasil, Pix e cartão; em outro país, cartão. O recebimento é em reais.</p>}

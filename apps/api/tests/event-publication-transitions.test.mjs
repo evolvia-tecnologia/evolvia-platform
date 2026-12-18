@@ -44,6 +44,7 @@ function makeHarness({ role = 'OWNER', event = baseEvent, publication = basePubl
     event: { findUnique: async () => event },
     $transaction: async (callback) => callback({
       event: { findUnique: async () => event },
+      eventRegistrationTermsDocument: { findFirst: async () => null },
       eventFinancialResponsibility: { findUnique: async () => responsibility },
       organizationLegalProfile: { findUnique: async () => seller },
       auditLog: { create: async (entry) => { audits.push(entry); return entry; } },
@@ -74,7 +75,8 @@ test('MANAGER envia SETUP para HOMOLOGATION com checklist pronto e auditoria', a
   });
 
   assert.equal(result.event.status, 'HOMOLOGATION');
-  assert.equal(result.permissions.canEdit, false);
+  assert.equal(result.permissions.canEdit, true);
+  assert.equal(result.permissions.canEditSections, true);
   assert.equal(result.permissions.canReturnToSetup, true);
   assert.equal(harness.transitionCalls, 1);
   assert.equal(harness.audits.length, 1);

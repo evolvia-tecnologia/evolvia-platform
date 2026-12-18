@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { formatEventDate } from '../lib/event-time-zone';
+import { publicRegistrationLotPrice, type PublicRegistrationMode } from '../lib/public-registration-cta';
 import styles from './registration-lot-window.module.css';
 
 type Step = {
@@ -15,7 +16,7 @@ type Step = {
 };
 
 type WindowPayload = {
-  event: { timeZone?: string | null };
+  event: { timeZone?: string | null; registrationMode?: PublicRegistrationMode };
   mode?: 'CURRENT' | 'LADDER';
   closesAt?: string | null;
   schedule?: Step[];
@@ -70,14 +71,14 @@ export default function RegistrationLotWindow({ slug }: { slug: string }) {
             style={{ ['--stair' as string]: Math.min(index, 4) }}
           >
             <strong>{step.categoryName} · {step.lotName}</strong>
-            <span>{price(step.priceCents)} · {seats(step.remaining)}</span>
+            <span>{price(publicRegistrationLotPrice(payload.event.registrationMode, step.priceCents))} · {seats(step.remaining)}</span>
             <p>{step.state === 'UPCOMING' ? `Abre em ${when(step.startsAt, timeZone)}` : `Até ${when(step.endsAt, timeZone)}`}</p>
           </li>)}
         </ol>
         : <ul className={styles.stairs}>
           {schedule.map((step) => <li className={styles.current} key={`${step.categoryName}-${step.lotName}-${step.startsAt}`}>
             <strong>{step.categoryName} · {step.lotName}</strong>
-            <span>{price(step.priceCents)} · {seats(step.remaining)}</span>
+            <span>{price(publicRegistrationLotPrice(payload.event.registrationMode, step.priceCents))} · {seats(step.remaining)}</span>
             <p>Até {when(step.endsAt, timeZone)}</p>
           </li>)}
         </ul>}

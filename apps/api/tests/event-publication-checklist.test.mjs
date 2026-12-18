@@ -38,6 +38,12 @@ const publication = {
 test('checklist aceita evento de um dia com início definido e sem data de término', async () => {
   const prisma = {
     event: { findUnique: async () => event },
+    eventRegistrationTermsDocument: {
+      findFirst: async ({ where }) => {
+        assert.deepEqual(where, { eventId: event.id, organizationId: event.organizationId, state: 'ACTIVE' });
+        return null;
+      },
+    },
   };
   const authorization = {
     requireMembership: async () => ({ role: 'OWNER' }),
@@ -60,4 +66,7 @@ test('checklist aceita evento de um dia com início definido e sem data de térm
   assert.equal(publicMedia.ready, true);
   assert.equal(publicMedia.required, true);
   assert.equal(payload.checklist.blockingCount, 0);
+  assert.equal(payload.registrationTermsReady, false);
+  prisma.eventRegistrationTermsDocument.findFirst = async () => ({ id: 'term_1' });
+  assert.equal((await service.getAdmin('user_1', event.id)).registrationTermsReady, true);
 });

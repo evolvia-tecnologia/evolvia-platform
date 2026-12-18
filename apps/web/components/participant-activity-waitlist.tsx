@@ -1,21 +1,17 @@
 'use client';
 
-import Link from 'next/link';
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import styles from './activity-waitlist.module.css';
 
 type Waiting = { activityId: string; title: string; startAt: string; endAt: string; spaceName: string | null; queuedAt: string; position: number | null };
 type Full = { activityId: string; title: string; startAt: string; endAt: string; spaceName: string | null; canJoin: boolean; reason: string | null };
 type View = { timeZone: string; waiting: Waiting[]; full: Full[] };
 
-export default function ParticipantActivityWaitlist({ slug }: { slug: string }) {
-  return <ScopedParticipantActivityWaitlist key={slug} slug={slug} />;
+export default function ParticipantActivityWaitlist({ slug, token }: { slug: string; token: string }) {
+  return <ScopedParticipantActivityWaitlist key={`${slug}:${token}`} slug={slug} token={token} />;
 }
 
-function ScopedParticipantActivityWaitlist({ slug }: { slug: string }) {
-  const [protocol, setProtocol] = useState('');
-  const [identityDocument, setIdentityDocument] = useState('');
-  const [token, setToken] = useState<string | null>(null);
+function ScopedParticipantActivityWaitlist({ slug, token }: { slug: string; token: string }) {
   const [view, setView] = useState<View | null>(null);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
@@ -39,30 +35,8 @@ function ScopedParticipantActivityWaitlist({ slug }: { slug: string }) {
       if (ticket !== snapshot.current || controller.signal.aborted) return;
       setError(caught instanceof Error ? caught.message : 'Não foi possível carregar a fila.');
     });
-    return () => controller.abort();
+    return () => { snapshot.current += 1; controller.abort(); };
   }, [slug, token]);
-
-  async function enter(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!slug || busy) return;
-    setBusy(true);
-    setError('');
-    try {
-      const response = await fetch(`/api/public/events/${encodeURIComponent(slug)}/participant/sessions`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ protocol, identityDocument }),
-      });
-      const session = await readBody<{ accessToken?: string }>(response, 'Não foi possível entrar.');
-      if (!response.ok || !session.accessToken) throw new Error(session.message);
-      setToken(session.accessToken);
-      setIdentityDocument('');
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Não foi possível entrar.');
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function change(activityId: string, method: 'POST' | 'DELETE') {
     if (!slug || !token || busy) return;
@@ -89,39 +63,11 @@ function ScopedParticipantActivityWaitlist({ slug }: { slug: string }) {
     }
   }
 
-  function leaveSession() {
-    snapshot.current += 1;
-    setToken(null);
-    setView(null);
-    setProtocol('');
-    setStatus('');
-    setError('');
-    setBusy(false);
-  }
-
-  if (!token) {
-    return <main className={styles.page}>
-      <section className={styles.card} aria-labelledby="waitlist-access-title">
-        <Link className={styles.back} href={`/evento/${encodeURIComponent(slug)}`}>← Voltar ao evento</Link>
-        <p className={styles.eyebrow}>FILA DA ATIVIDADE</p>
-        <h1 id="waitlist-access-title">Entrar na fila de uma atividade</h1>
-        <p>Use o código da inscrição confirmada e o mesmo documento da ficha. A fila não confirma vaga e não gera pagamento.</p>
-        <form onSubmit={enter} className={styles.form}>
-          <label>Código da inscrição<input type="text" autoComplete="off" required maxLength={20} value={protocol} onChange={(event) => setProtocol(event.target.value.toUpperCase())} /></label>
-          <label>CPF ou documento estrangeiro<input type="text" autoComplete="off" required maxLength={50} value={identityDocument} onChange={(event) => setIdentityDocument(event.target.value)} /></label>
-          {error && <p role="alert" className={styles.error}>{error}</p>}
-          <button type="submit" disabled={busy || !slug}>{busy ? 'Validando…' : 'Entrar'}</button>
-        </form>
-        <p className={styles.privacy}>O documento é usado somente para validar o acesso e não fica gravado nesta tela.</p>
-      </section>
-    </main>;
-  }
-
-  return <main className={styles.page}>
+  return <div>
     <section className={styles.card} aria-labelledby="waitlist-title">
       <p className={styles.eyebrow}>FILA DA ATIVIDADE</p>
-      <h1 id="waitlist-title">Atividades sem vaga</h1>
-      <p>Entrar na fila não segura a vaga. A organização escolhe quem entra quando ela abre. Se você sair e voltar, entra no fim.</p>
+      <h2 id="waitlist-title">Atividades sem vaga</h2>
+      <p>Entrar na fila não segura a vaga e não gera pagamento. A organização escolhe quem entra quando ela abre. Se você sair e voltar, entra no fim.</p>
       {!view && !error && <p>Carregando a fila…</p>}
       {view && <section aria-labelledby="my-queue-title">
         <h2 id="my-queue-title">Sua fila</h2>
@@ -149,12 +95,8 @@ function ScopedParticipantActivityWaitlist({ slug }: { slug: string }) {
       </section>}
       {status && <p role="status">{status}</p>}
       {error && <p role="alert" className={styles.error}>{error}</p>}
-      <div className={styles.actions}>
-        <Link className={`${styles.textLink} ${styles.secondary}`} href={`/evento/${encodeURIComponent(slug)}/participante`}>Área da inscrição</Link>
-        <button type="button" className={styles.secondary} onClick={leaveSession}>Sair com segurança</button>
-      </div>
     </section>
-  </main>;
+  </div>;
 }
 
 async function readBody<T>(response: Response, fallback: string): Promise<T & { message: string }> {

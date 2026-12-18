@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { api, getToken } from '../lib/api';
+import { formatEventDate } from '../lib/event-time-zone';
 import styles from './check-in-console.module.css';
 
 type TicketResult = { kind: 'TICKET'; protocol: string; checkedInAt: string; alreadyCheckedIn: boolean };
@@ -11,13 +12,12 @@ type Result = TicketResult | StaffResult;
 type Detector = { detect(source: HTMLVideoElement): Promise<Array<{ rawValue: string }>> };
 type DetectorConstructor = new (options: { formats: string[] }) => Detector;
 
-function formatWhen(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString('pt-BR');
-}
-
-export default function CheckInConsole({ eventId, embedded = false }: { eventId: string; embedded?: boolean }) {
+export default function CheckInConsole({ eventId, embedded = false, showTurnstiles = false, timeZone = null }: {
+  eventId: string;
+  embedded?: boolean;
+  showTurnstiles?: boolean;
+  timeZone?: string | null;
+}) {
   const inputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -219,7 +219,7 @@ export default function CheckInConsole({ eventId, embedded = false }: { eventId:
           <strong>{result.kind === 'STAFF' ? (repeated ? 'Nova passagem da equipe registrada' : 'Entrada da equipe registrada') : repeated ? 'Entrada já registrada' : 'Entrada registrada'}</strong>
           <dl>
             {result.kind === 'STAFF' ? <><div><dt>Equipe</dt><dd>{result.displayName}</dd></div><div><dt>Função</dt><dd>{result.duty}</dd></div></> : <div><dt>Protocolo da inscrição</dt><dd>{result.protocol}</dd></div>}
-            <div><dt>Horário da entrada</dt><dd><time dateTime={result.checkedInAt}>{formatWhen(result.checkedInAt)}</time></dd></div>
+            <div><dt>Horário da entrada</dt><dd><time dateTime={result.checkedInAt}>{formatEventDate(result.checkedInAt, timeZone, { dateStyle: 'short', timeStyle: 'medium' }) ?? 'Horário indisponível'}</time></dd></div>
           </dl>
           <p>{result.kind === 'STAFF' ? 'A credencial ativa da equipe permite novas passagens.' : repeated ? 'Esta pessoa já entrou. Confira o horário antes de liberar de novo.' : 'Entrada confirmada. O campo está pronto para a próxima pessoa.'}</p>
         </section>}
@@ -233,7 +233,7 @@ export default function CheckInConsole({ eventId, embedded = false }: { eventId:
           <li>Siga para a próxima pessoa. Quem não tiver a etiqueta pode ser encontrado na busca do posto.</li>
         </ol>
         {eventId && <Link href={`/eventos/${eventId}/painel/inscricoes`}>Consultar inscrições recebidas</Link>}
-        {eventId && <Link href={`/eventos/${eventId}/painel/show`}>Ver relatórios de ingressos, acessos e catracas</Link>}
+        {eventId && showTurnstiles && <Link href={`/eventos/${eventId}/painel/show`}>Ver relatórios de ingressos, acessos e catracas</Link>}
       </aside>
     </div>
   </main>;

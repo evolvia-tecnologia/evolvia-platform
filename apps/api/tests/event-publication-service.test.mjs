@@ -18,6 +18,7 @@ const event = {
 
 function makePrisma(overrides = {}) {
   return {
+    eventRegistrationTermsDocument: { findFirst: async () => null },
     event: {
       findUnique: async () => event,
       ...(overrides.event ?? {}),
@@ -132,25 +133,6 @@ test('revisão otimista bloqueia sobrescrita de edição concorrente', async () 
     () => service.updateAdmin('user_1', event.id, { revision: 1, shortDescription: 'Versão antiga' }),
     /outra sessão/,
   );
-});
-
-test('estado HOMOLOGATION bloqueia mutação editorial antes de abrir transação', async () => {
-  let transactionCalled = false;
-  const prisma = makePrisma({ event: { findUnique: async () => ({ ...event, status: 'HOMOLOGATION' }) } });
-  prisma.$transaction = async () => {
-    transactionCalled = true;
-    throw new Error('não deveria abrir transação');
-  };
-  const authorization = {
-    requireMembership: async () => ({ role: 'OWNER' }),
-  };
-  const service = new EventPublicationService(prisma, authorization, makeRepository());
-
-  await assert.rejects(
-    () => service.updateAdmin('user_1', event.id, { revision: 0, shortDescription: 'Teste' }),
-    /congelado/,
-  );
-  assert.equal(transactionCalled, false);
 });
 
 test('payload administrativo expõe permissões efetivas sem conceder edição a VIEWER', async () => {
@@ -384,7 +366,7 @@ test('themeConfig rejeita valores fora dos presets controlados', async () => {
   );
 });
 
-for (const status of ['PUBLISHED', 'SUSPENDED', 'FINISHED', 'CANCELLED']) {
+for (const status of ['HOMOLOGATION', 'READY_TO_PUBLISH', 'PUBLISHED', 'SUSPENDED', 'FINISHED', 'CANCELLED']) {
   test(`OWNER altera e relê apresentação completa em ${status}, sem mudar estado`, async () => {
     let current = makePublication({ fullDescription: 'Versão anterior' });
     let audit;

@@ -72,7 +72,7 @@ const copy: Record<ScientificFlow, { eyebrow: string; title: string; lead: strin
   entry: {
     eyebrow: 'CENTRAL DO EVENTO CIENTÍFICO',
     title: 'Área científica',
-    lead: 'Trabalhos e programação científica são fluxos separados. Em Trabalhos ficam a configuração da submissão, o envio do resumo pelo participante, a distribuição, a avaliação e os resultados. Na programação ficam palestrantes, atividades, locais, dias e horários. Após a publicação, a fundação e a grade científica deixam de aceitar alterações.',
+    lead: 'Trabalhos e programação científica são fluxos separados. Em Trabalhos ficam a configuração da submissão, o envio do resumo pelo participante, a distribuição, a avaliação e os resultados. Na programação ficam palestrantes, atividades, locais, dias e horários. A organização pode atualizar a grade científica durante todo o ciclo do evento.',
     evaTitle: 'Dois fluxos, duas portas',
     evaBody: 'Não misture resumos com a grade. Abra Trabalhos para configurar a submissão, acompanhar o envio do participante, distribuir, avaliar e ver resultados. Abra Programação para cadastrar palestrantes, atividades, locais, dias e horários.',
     sectionTitle: 'Fora dos dois fluxos',

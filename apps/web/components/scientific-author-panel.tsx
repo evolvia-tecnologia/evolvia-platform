@@ -130,6 +130,25 @@ async function parseResponse(response: Response): Promise<Record<string, unknown
   } catch { return {}; }
 }
 
+
+// A sessão do participante usa bearer próprio; não substituí-lo pelo token da conta.
+function participantFailure(response: Response, payload: Record<string, unknown>, fallback: string): string {
+  const envelope = payload.error && typeof payload.error === 'object' && !Array.isArray(payload.error)
+    ? payload.error as Record<string, unknown> : {};
+  if (response.status >= 500) {
+    const trace = typeof envelope.traceId === 'string' && /^trc_[A-Za-z0-9._:-]{1,64}$/u.test(envelope.traceId)
+      && envelope.traceId !== 'trc_unavailable' ? envelope.traceId : '';
+    return 'Não foi possível confirmar a conclusão da operação.' + (trace ? ' Referência para suporte: ' + trace + '.' : ' Procure o suporte se o problema persistir.');
+  }
+  const message = envelope.message ?? payload.message;
+  if (typeof message === 'string' && message.trim()) return message;
+  if (Array.isArray(message)) {
+    const safe = message.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()));
+    if (safe.length) return safe.join(' ');
+  }
+  return fallback;
+}
+
 function createRequestKey() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
@@ -212,7 +231,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
     fetch(url, { cache: 'no-store', headers: { authorization: `Bearer ${token}` }, signal: controller.signal })
       .then(async (response) => {
         const payload = await parseResponse(response);
-        if (!response.ok) throw new Error(typeof payload.message === 'string' ? payload.message : 'Não foi possível carregar trabalhos.');
+        if (!response.ok) throw new Error(participantFailure(response, payload, 'Não foi possível carregar trabalhos.'));
         if (!controller.signal.aborted) setArea(payload as unknown as AuthorArea);
       })
       .catch((caught) => { if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : 'Não foi possível carregar trabalhos.'); });
@@ -347,7 +366,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
       if (!stillCurrent(context, epoch)) return;
       const payload = await parseResponse(response);
       if (!stillCurrent(context, epoch)) return;
-      if (!response.ok) throw new Error(typeof payload.message === 'string' ? payload.message : 'Não foi possível guardar o rascunho.');
+      if (!response.ok) throw new Error(participantFailure(response, payload, 'Não foi possível guardar o rascunho.'));
       if (typeof payload.id !== 'string') throw new Error('Não foi possível confirmar o rascunho.');
       setDraftId(payload.id);
       setDraftNotice('Rascunho guardado nesta inscrição.');
@@ -372,7 +391,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
         headers: { authorization: `Bearer ${token}` },
       });
       const payload = await parseResponse(response);
-      if (!response.ok) throw new Error(typeof payload.message === 'string' ? payload.message : 'Não foi possível excluir o rascunho.');
+      if (!response.ok) throw new Error(participantFailure(response, payload, 'Não foi possível excluir o rascunho.'));
       if (!stillCurrent(context)) return;
       invalidateTarget();
       clearForm();
@@ -458,7 +477,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
       if (!stillCurrent(context, epoch)) return;
       const payload = await parseResponse(response);
       if (!stillCurrent(context, epoch)) return;
-      if (!response.ok) throw new Error(typeof payload.message === 'string' ? payload.message : 'Não foi possível enviar o trabalho.');
+      if (!response.ok) throw new Error(participantFailure(response, payload, 'Não foi possível enviar o trabalho.'));
       if (typeof payload.id !== 'string' || typeof payload.status !== 'string') {
         throw new Error('Não foi possível confirmar a resposta do envio. Consulte seus trabalhos antes de tentar novamente.');
       }
@@ -507,7 +526,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
       if (!stillCurrent(context)) return;
       if (!response.ok) {
         const payload = await parseResponse(response);
-        throw new Error(typeof payload.message === 'string' ? payload.message : 'Não foi possível baixar o PDF.');
+        throw new Error(participantFailure(response, payload, 'Não foi possível baixar o PDF.'));
       }
       const bytes = await response.blob();
       if (!stillCurrent(context)) return;
@@ -545,7 +564,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
       if (!stillCurrent(context)) return;
       const kind = payload.kind === 'rejection' ? 'rejection' : payload.kind === 'acceptance' ? 'acceptance' : null;
       if (!response.ok || !kind || typeof payload.headline !== 'string' || typeof payload.text !== 'string') {
-        throw new Error(typeof payload.message === 'string' ? payload.message : 'Não foi possível abrir a carta.');
+        throw new Error(participantFailure(response, payload, 'Não foi possível abrir a carta.'));
       }
       setLetter({ id: submissionId, kind, headline: payload.headline, text: payload.text });
       setLetterReceipt('Carta aberta nesta inscrição. A entrega fica registrada aqui. Não enviamos e-mail.');
@@ -576,7 +595,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
         : null;
       if (!response.ok || action !== 'DOWNLOADED' || typeof payload.text !== 'string'
         || (payload.kind !== 'acceptance' && payload.kind !== 'rejection')) {
-        throw new Error(typeof payload.message === 'string' ? payload.message : 'Não foi possível obter a carta para download.');
+        throw new Error(participantFailure(response, payload, 'Não foi possível obter a carta para download.'));
       }
       const file = URL.createObjectURL(new Blob([payload.text], { type: 'text/plain;charset=utf-8' }));
       const link = window.document.createElement('a');
@@ -624,7 +643,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
       if (!stillCurrent(context)) return;
       const payload = await parseResponse(response);
       if (!stillCurrent(context)) return;
-      if (!response.ok) throw new Error(typeof payload.message === 'string' ? payload.message : 'Não foi possível enviar o ePoster.');
+      if (!response.ok) throw new Error(participantFailure(response, payload, 'Não foi possível enviar o ePoster.'));
       setArea((previous) => previous ? {
         ...previous, submissions: previous.submissions.map((item) => item.id === submissionId ? { ...item, hasEposter: true } : item),
       } : previous);
@@ -670,7 +689,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
       if (!stillCurrent(context)) return;
       const payload = await parseResponse(response);
       if (!stillCurrent(context)) return;
-      if (!response.ok) throw new Error(typeof payload.message === 'string' ? payload.message : failure);
+      if (!response.ok) throw new Error(participantFailure(response, payload, failure));
       form.reset();
       setArea((previous) => previous ? {
         ...previous,
@@ -694,8 +713,8 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
   const enabledFormats = area?.config?.presentationFormats.filter((item) => item.submissionEnabled) ?? [];
   const formatCodes = new Set(enabledFormats.map((item) => item.code));
   const formatChoices = area?.modalities.filter((item) => item.code && formatCodes.has(item.code)) ?? [];
-  const modalityChoices = formatChoices.length ? formatChoices : area?.modalities ?? [];
-  const modalityIsFormat = formatChoices.length > 0;
+  const modalityChoices = revisionId || draftId ? area?.modalities ?? [] : formatChoices.length ? formatChoices : area?.modalities ?? [];
+  const modalityIsFormat = formatChoices.some((item) => item.id === modalityId);
   const asksCoauthors = !!area?.config && area.config.collectAdditionalAuthors !== false && (area.config.maxAuthors == null || area.config.maxAuthors > 1);
   const maxAdditionalAuthors = Math.max(0, Math.min(19, (area?.config?.maxAuthors ?? 20) - 1));
   const asksInstitution = area?.config?.collectAuthorInstitution !== false;
@@ -705,7 +724,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
   const windowNotice = modalityWindowNotice(selectedModality?.window);
 
   return <section className={styles.scientific} aria-labelledby="author-title">
-    <h2 id="author-title">Meus trabalhos científicos</h2>
+    <header className={styles.scientificHeader}><h2 id="author-title">Meus trabalhos científicos</h2><p>Acompanhe suas submissões, versões e decisões da comissão.</p></header>
     {error && <p role="alert" className={styles.error}>{error}</p>}
     {listRefreshNeeded && <div role="status">
       <p>Sua gravação está confirmada. A lista precisa ser atualizada antes de outro envio.</p>
@@ -755,16 +774,17 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
       </ul> : <p>Você ainda não enviou trabalhos neste evento.</p>}
       {!area.available && <p role="status">{area.reason}</p>}
       {area.available && area.config && area.submissions.length >= area.config.maxSubmissionsPerAuthor && <p role="status">Você atingiu o limite de trabalhos deste evento.</p>}
-      {area.available && area.config && (revisionId || draftId || area.submissions.length < area.config.maxSubmissionsPerAuthor) && <form className={styles.form} onSubmit={submit}>
-        <h3>{revisionId ? 'Corrigir este trabalho' : draftId ? 'Continuar rascunho' : 'Enviar um trabalho'}</h3>
+      {area.available && area.config && (revisionId || draftId || area.submissions.length < area.config.maxSubmissionsPerAuthor) && <form className={`${styles.form} ${styles.scientificForm}`} onSubmit={submit} aria-busy={busy}>
+        <header className={styles.scientificHeader}><h3>{revisionId ? 'Corrigir este trabalho' : draftId ? 'Continuar rascunho' : 'Enviar um trabalho'}</h3><p>Confira os dados e as exigências da modalidade antes de enviar.</p></header>
         {draftNotice && <p role="status">{draftNotice}</p>}
-        {revisionId && <p>A versão anterior e os pareceres dela permanecem. A nova versão volta para submissão e precisa ser distribuída de novo.</p>}
+        {revisionId && <p className={styles.scientificGuidance}><strong>Orientação da EVA: </strong>A versão anterior e os pareceres dela permanecem. A nova versão volta para submissão e precisa ser distribuída de novo.</p>}
+        <section className={styles.scientificGroup} aria-labelledby="scientific-authorship"><h4 id="scientific-authorship">01 — Autoria</h4>
         <p>{area.config.minAuthors <= 1
           ? 'Quem envia a inscrição já conta como autor. Outros autores só entram se o evento pedir.'
           : `Este evento pede pelo menos ${area.config.minAuthors} autores. Quem envia a inscrição já entra na lista.`}</p>
         {asksOrder && <label>Sua ordem de autoria<input required type="number" min={1} max={20} value={area.config.requireSubmitterAsFirstAuthor ? '1' : submitterSortOrder} disabled={area.config.requireSubmitterAsFirstAuthor} onChange={(event) => { requestKey.current = null; setSubmitterSortOrder(event.target.value); }} /></label>}
         {asksCoauthors && area.config.maxPresenters > 1 && <label><input type="checkbox" disabled={busy || listRefreshNeeded} checked={submitterPresenter} onChange={(event) => { requestKey.current = null; setSubmitterPresenter(event.target.checked); }} /> Eu também apresento o trabalho (até {area.config.maxPresenters} apresentadores)</label>}
-        {asksCoauthors && <fieldset>
+        {asksCoauthors && <fieldset className={styles.fieldset}>
           <legend>Coautores {area.config.minAuthors > 1 ? `(mínimo de ${area.config.minAuthors} autores no total)` : ''}</legend>
           {coauthors.map((author, index) => <div key={index}>
             <label>Nome<input required minLength={2} maxLength={120} value={author.name} onChange={(event) => changeCoauthors(coauthors.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))} /></label>
@@ -776,6 +796,8 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
           </div>)}
           <button type="button" disabled={busy || listRefreshNeeded || coauthors.length >= maxAdditionalAuthors} onClick={() => changeCoauthors(coauthors.length >= maxAdditionalAuthors ? coauthors : [...coauthors, { name: '', email: '', institution: '', presenter: false, sortOrder: String(coauthors.length + 2) }])}>Adicionar coautor</button>
         </fieldset>}
+        </section>
+        <section className={styles.scientificGroup} aria-labelledby="scientific-identification"><h4 id="scientific-identification">02 — Identificação do trabalho</h4>
         <label>Modalidade<select required value={modalityId} disabled={Boolean(revisionId)} onChange={(event) => {
           const value = event.target.value;
           invalidateTarget();
@@ -792,10 +814,12 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
         {!modalityIsFormat && area.config.requirePresentationSuggestion && <label>Sugestão de apresentação<select required value={presentationFormatCode} onChange={(event) => edited(setPresentationFormatCode, event.target.value)}>
           <option value="">Selecione</option>{enabledFormats.map((item) => <option key={item.code} value={item.code}>{item.label}</option>)}
         </select></label>}
+        </section>
+        <section className={styles.scientificGroup} aria-labelledby="scientific-summary"><h4 id="scientific-summary">03 — Resumo e palavras-chave</h4>
         {area.config.collectTypedAbstract && selectedBlocks.length === 0 && <label>Resumo ({area.config.abstractCounterUnit === 'WORDS' ? 'palavras' : 'caracteres'}: {area.config.abstractMin} a {area.config.abstractMax}; agora {area.config.abstractCounterUnit === 'WORDS' ? (abstractText.trim() ? abstractText.trim().split(/\s+/u).length : 0) : abstractText.length})
           <textarea required minLength={area.config.abstractCounterUnit === 'CHARACTERS' ? area.config.abstractMin : undefined} maxLength={20000} rows={7} value={abstractText} onChange={(event) => edited(setAbstractText, event.target.value)} />
         </label>}
-        {area.config.collectTypedAbstract && selectedBlocks.length > 0 && <fieldset>
+        {area.config.collectTypedAbstract && selectedBlocks.length > 0 && <fieldset className={styles.fieldset}>
           <legend>Blocos do resumo</legend>
           {revisionId && abstractText ? <p className={styles.previousAbstract}>Resumo da versão anterior:<br />{abstractText}</p> : null}
           {selectedBlocks.map((block) => {
@@ -808,8 +832,10 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
         </fieldset>}
         {area.config.collectReferences && <label>Referências bibliográficas<textarea required minLength={2} maxLength={8000} rows={4} value={referencesText} onChange={(event) => edited(setReferencesText, event.target.value)} /></label>}
         <label>Palavras-chave (separe por vírgula; {area.config.minKeywords} a {area.config.maxKeywords})
-          <input required value={keywords} onChange={(event) => edited(setKeywords, event.target.value)} />
+          <input required={area.config.minKeywords > 0} value={keywords} onChange={(event) => edited(setKeywords, event.target.value)} />
         </label>
+        </section>
+        <section className={styles.scientificGroup} aria-labelledby="scientific-details"><h4 id="scientific-details">04 — Informações complementares</h4>
         {asksInstitution && <label>Instituição<input required={area.config.requireAuthorInstitution} minLength={area.config.requireAuthorInstitution ? 2 : undefined} maxLength={160} value={institution} onChange={(event) => edited(setInstitution, event.target.value)} /></label>}
         {area.config.collectInstitutionAddress && <label>Endereço da instituição<input required minLength={5} maxLength={240} value={institutionAddress} onChange={(event) => edited(setInstitutionAddress, event.target.value)} /></label>}
         {area.config.collectScientificName && <label>Nome científico<input required minLength={2} maxLength={120} value={scientificName} onChange={(event) => edited(setScientificName, event.target.value)} /></label>}
@@ -827,10 +853,13 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
         {(area.config.requireSubarea || subareas.length > 0) && <label>Subárea científica<select required={area.config.requireSubarea} disabled={!taxonomyAreaId} value={taxonomySubareaId} onChange={(event) => edited(setTaxonomySubareaId, event.target.value)}>
           <option value="">Selecione</option>{subareas.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select></label>}
-        {area.config.requireFile && <label>PDF do trabalho
+        </section>
+        {area.config.requireFile && <section className={styles.scientificGroup} aria-labelledby="scientific-documents"><h4 id="scientific-documents">05 — Arquivos e documentos</h4>
+        <label>PDF do trabalho
           <input key={submissionFileEpoch} name="submissionFile" type="file" accept="application/pdf,.pdf" required disabled={busy || listRefreshNeeded} onChange={() => { requestKey.current = null; fileEpoch.current = targetEpoch.current; }} />
-        </label>}
-        {area.config.requireFile && <p>PDF simples de até 5 MB. Ele fica guardado na Evolvia e não é executado. O ePoster, quando o evento pedir, entra só depois do aceite.</p>}
+        </label>
+        <p>PDF simples de até 5 MB. Ele fica guardado na Evolvia e não é executado. O ePoster, quando o evento pedir, entra só depois do aceite.</p></section>}
+        <div className={`${styles.actions} ${styles.scientificActions}`}>
         <button type="submit" disabled={busy || listRefreshNeeded}>{busy ? 'Enviando…' : revisionId ? 'Enviar nova versão' : 'Submeter trabalho'}</button>
         {!revisionId && <button type="button" disabled={busy || listRefreshNeeded} onClick={() => void saveDraft()}>{busy ? 'Guardando…' : 'Salvar rascunho'}</button>}
         {draftId && !revisionId && <>
@@ -838,6 +867,7 @@ export default function ScientificAuthorPanel({ slug, token }: { slug: string; t
           <button type="button" disabled={busy || listRefreshNeeded} onClick={() => void deleteDraft()}>Excluir rascunho</button>
         </>}
         {revisionId && <button type="button" disabled={busy || listRefreshNeeded} onClick={() => { invalidateTarget(); clearForm(); }}>Cancelar correção</button>}
+        </div>
       </form>}
     </>}
   </section>;

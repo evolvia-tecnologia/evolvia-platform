@@ -1,8 +1,8 @@
 /**
  * Alteração delimitada de agenda de um evento JÁ PUBLICADO.
  *
- * Contrato #661: datas, fuso e local podem mudar depois de publicado; nada
- * mais. Lotes, inscrições, submissões, programação e financeiro NÃO são
+ * Contrato de agenda #661: esta operação grava datas, fuso e local. Lotes,
+ * inscrições, submissões, programação e financeiro NÃO são
  * tocados, nem automaticamente nem em cascata.
  *
  * Três regras de contrato, que valem para quem consome a API e para a tela que
