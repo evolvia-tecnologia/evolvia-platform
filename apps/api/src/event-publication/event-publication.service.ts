@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { EventFormat, EventMediaAssetState, EventStatus, MembershipRole, Prisma, RegistrationTermsDocumentState } from '@prisma/client';
+import { EventFormat, EventMediaAssetState, EventStatus, MembershipRole, Prisma, RegistrationMode, RegistrationTermsDocumentState } from '@prisma/client';
 import { AuthorizationService } from '../authorization.service';
 import { EVENT_EDITOR_ROLES } from '../membership-policy';
 import { PrismaService } from '../prisma.service';
@@ -27,6 +27,7 @@ type EventScope = {
   slug: string;
   status: EventStatus;
   format: EventFormat;
+  registrationMode: RegistrationMode;
   startDate: Date | null;
   endDate: Date | null;
   timeZone: string | null;
@@ -43,6 +44,8 @@ type PublicationChecklistItem = {
     | 'LOCATION'
     | 'SHORT_DESCRIPTION'
     | 'PUBLIC_MEDIA'
+    | 'REGISTRATION_TERMS'
+    | 'FINANCIAL_RESPONSIBILITY'
     | 'PUBLIC_CONTACT'
     | 'ACCESSIBILITY_SUMMARY';
   label: string;
@@ -233,32 +236,18 @@ export class EventPublicationService {
         lockedEvent.id,
         publication.id,
       );
-      const checklist = this.buildChecklist(lockedEvent, publication);
+      const readiness = await this.loadOperationalReadiness(tx, lockedEvent);
+      const checklist = this.buildChecklist(lockedEvent, publication, readiness);
       const blocking = checklist.filter((item) => item.required && !item.ready);
       if (targetStatus !== EventStatus.SETUP && blocking.length > 0) {
+        const financialOnly = blocking.length === 1 && blocking[0].code === 'FINANCIAL_RESPONSIBILITY';
         throw new BadRequestException({
-          code: 'PUBLICATION_NOT_READY',
-          message: 'Conclua os itens obrigatórios antes de avançar a Divulgação.',
+          code: financialOnly ? 'FINANCIAL_RESPONSIBILITY_REQUIRED' : 'PUBLICATION_NOT_READY',
+          message: financialOnly
+            ? 'Configure o responsável financeiro e confirme os dados PF/PJ antes de avançar o evento pago.'
+            : 'Conclua os itens obrigatórios antes de avançar a Divulgação.',
           context: { pendingCodes: blocking.map((item) => item.code) },
         });
-      }
-
-      if (targetStatus !== EventStatus.SETUP) {
-        const paymentMode = await tx.event.findUnique({
-          where: { id_organizationId: { id: lockedEvent.id, organizationId: lockedEvent.organizationId } },
-          select: { registrationMode: true },
-        });
-        if (paymentMode?.registrationMode === 'PAID') {
-          const responsibility = await tx.eventFinancialResponsibility.findUnique({ where: { eventId: lockedEvent.id } });
-          const profile = await tx.organizationLegalProfile.findUnique({ where: { organizationId: lockedEvent.organizationId } });
-          if (!responsibility || !profile || responsibility.organizationId !== lockedEvent.organizationId
-            || responsibility.sellerLegalProfileRevision !== profile.revision) {
-            throw new BadRequestException({
-              code: 'FINANCIAL_RESPONSIBILITY_REQUIRED',
-              message: 'Configure o responsável financeiro e confirme os dados PF/PJ antes de avançar o evento pago.',
-            });
-          }
-        }
       }
 
       if (targetStatus === EventStatus.PUBLISHED && dto.confirmation?.trim().toUpperCase() !== 'PUBLICAR') {
@@ -318,6 +307,7 @@ export class EventPublicationService {
         slug: true,
         status: true,
         format: true,
+        registrationMode: true,
         startDate: true,
         endDate: true,
         timeZone: true,
@@ -500,17 +490,10 @@ export class EventPublicationService {
     publication: EventPublicationRow | null,
     sections: EventPublicationSectionRow[],
     role: MembershipRole,
-    db: Pick<Prisma.TransactionClient, 'eventRegistrationTermsDocument'> = this.prisma,
+    db: Pick<Prisma.TransactionClient, 'eventRegistrationTermsDocument' | 'eventFinancialResponsibility' | 'organizationLegalProfile'> = this.prisma,
   ) {
-    const checklist = this.buildChecklist(event, publication);
-    const registrationTerms = await db.eventRegistrationTermsDocument.findFirst({
-      where: {
-        eventId: event.id,
-        organizationId: event.organizationId,
-        state: RegistrationTermsDocumentState.ACTIVE,
-      },
-      select: { id: true },
-    });
+    const readiness = await this.loadOperationalReadiness(db, event);
+    const checklist = this.buildChecklist(event, publication, readiness);
     const permissions = {
       canEdit: canMutateEventPublication({
         role,
@@ -608,7 +591,7 @@ export class EventPublicationService {
       })),
       permissions,
       checklist: checklistPayload,
-      registrationTermsReady: Boolean(registrationTerms),
+      registrationTermsReady: readiness.registrationTermsReady,
       evaGuidance: buildPublicationEvaGuidance({
         status: event.status,
         checklist,
@@ -617,9 +600,37 @@ export class EventPublicationService {
     };
   }
 
+  private async loadOperationalReadiness(
+    db: Pick<Prisma.TransactionClient, 'eventRegistrationTermsDocument' | 'eventFinancialResponsibility' | 'organizationLegalProfile'>,
+    event: EventScope,
+  ) {
+    const terms = await db.eventRegistrationTermsDocument.findFirst({
+      where: {
+        eventId: event.id,
+        organizationId: event.organizationId,
+        state: RegistrationTermsDocumentState.ACTIVE,
+      },
+      select: { id: true },
+    });
+    if (event.registrationMode !== RegistrationMode.PAID) {
+      return { registrationTermsReady: Boolean(terms), financialReady: true };
+    }
+    const [responsibility, profile] = await Promise.all([
+      db.eventFinancialResponsibility.findUnique({ where: { eventId: event.id } }),
+      db.organizationLegalProfile.findUnique({ where: { organizationId: event.organizationId } }),
+    ]);
+    return {
+      registrationTermsReady: Boolean(terms),
+      financialReady: Boolean(responsibility && profile
+        && responsibility.organizationId === event.organizationId
+        && responsibility.sellerLegalProfileRevision === profile.revision),
+    };
+  }
+
   private buildChecklist(
     event: EventScope,
     publication: EventPublicationRow | null,
+    readiness: { registrationTermsReady: boolean; financialReady: boolean },
   ): PublicationChecklistItem[] {
     const hasVenue = event.format === EventFormat.ONLINE || Boolean(event.venue?.trim());
     const hasPublicMedia = Boolean(publication?.logoAssetId || publication?.coverAssetId);
@@ -670,6 +681,18 @@ export class EventPublicationService {
         ready: hasPublicMedia,
         required: true,
       },
+      {
+        code: 'REGISTRATION_TERMS',
+        label: 'Termos de inscrição publicados',
+        ready: readiness.registrationTermsReady,
+        required: true,
+      },
+      ...(event.registrationMode === RegistrationMode.PAID ? [{
+        code: 'FINANCIAL_RESPONSIBILITY' as const,
+        label: 'Responsável financeiro e dados PF/PJ vigentes',
+        ready: readiness.financialReady,
+        required: true,
+      }] : []),
       {
         code: 'PUBLIC_CONTACT',
         label: 'Contato público',

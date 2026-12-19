@@ -18,7 +18,7 @@ const event = {
 
 function makePrisma(overrides = {}) {
   return {
-    eventRegistrationTermsDocument: { findFirst: async () => null },
+    eventRegistrationTermsDocument: { findFirst: async () => ({ id: 'active_terms' }) },
     event: {
       findUnique: async () => event,
       ...(overrides.event ?? {}),
