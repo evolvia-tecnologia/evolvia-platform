@@ -58,6 +58,7 @@
   --color-on-dark-muted: #e6ebf5;
   --color-border: #d9e2ef;
   --color-border-strong: #c6d3e5;
+  --color-border-interactive: #748399;
   --color-focus-on-light: #0b64e5;
   --color-focus-on-dark: #8fc5ff;
   --color-focus: var(--color-focus-on-dark);
