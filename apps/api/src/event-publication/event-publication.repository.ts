@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { EventFormat, EventStatus, Prisma } from '@prisma/client';
+import { EventFormat, EventStatus, Prisma, RegistrationMode } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../prisma.service';
 
@@ -10,6 +10,7 @@ export type EventPublicationLockedEvent = {
   slug: string;
   status: EventStatus;
   format: EventFormat;
+  registrationMode: RegistrationMode;
   startDate: Date | null;
   endDate: Date | null;
   timeZone: string | null;
@@ -136,6 +137,7 @@ export class EventPublicationRepository {
         "slug",
         "status",
         "format",
+        "registrationMode",
         "startDate",
         "endDate",
         "timeZone",

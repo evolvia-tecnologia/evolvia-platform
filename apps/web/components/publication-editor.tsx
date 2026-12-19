@@ -657,7 +657,7 @@ export default function PublicationEditor({
 
     {payload.registrationTermsReady === false && <section className={styles.notice} aria-label="Inscrições aguardando os termos">
       <h2>Inscrições aguardando os termos</h2>
-      <p>A página pode ser publicada, mas o formulário de inscrição fica indisponível até existir um PDF ativo dos termos e da Política de Privacidade. Preserve a versão da ficha antes de abrir inscrições.</p>
+      <p>Anexe o PDF dos termos e da Política de Privacidade e preserve a versão da ficha. A publicação exige os termos ativos para que o participante possa concluir a inscrição.</p>
       <Link href={`/eventos/${eventId}/painel/inscricoes/ficha`}>Abrir ficha de inscrição e anexar os termos</Link>
     </section>}
 

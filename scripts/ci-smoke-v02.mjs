@@ -532,7 +532,14 @@ const publication = await request(`/events/${wizardEventId}/publication`, {
   },
 });
 assert.equal(publication.publication.revision, 1);
-assert.equal(publication.checklist.blockingCount, 1);
+function assertPublicationBlockers(payload, expectedCodes) {
+  const { blockingCount, items } = payload.checklist;
+  const blockingCodes = items.filter(({ required, ready }) => required && !ready).map(({ code }) => code);
+  assert.equal(blockingCount, expectedCodes.length);
+  assert.deepEqual(blockingCodes.sort(), [...expectedCodes].sort());
+}
+
+assertPublicationBlockers(publication, ['PUBLIC_MEDIA', 'REGISTRATION_TERMS', 'FINANCIAL_RESPONSIBILITY']);
 const pendingPublicMedia = publication.checklist.items.find((item) => item.code === 'PUBLIC_MEDIA');
 assert.ok(pendingPublicMedia);
 assert.equal(pendingPublicMedia.ready, false);
@@ -565,7 +572,7 @@ const publicationAfterLogo = await request(`/events/${wizardEventId}/publication
   token: ownerToken,
 });
 assert.equal(publicationAfterLogo.publication.revision, 2);
-assert.equal(publicationAfterLogo.checklist.blockingCount, 0);
+assertPublicationBlockers(publicationAfterLogo, ['REGISTRATION_TERMS', 'FINANCIAL_RESPONSIBILITY']);
 assert.equal(
   publicationAfterLogo.checklist.items.find((item) => item.code === 'PUBLIC_MEDIA')?.ready,
   true,
@@ -625,11 +632,22 @@ await request(financialPath, {
   body: { expectedRevision: 0, sellerOrganizationId: ownerOrganizationId },
 });
 
+const publicationAfterFinancial = await request(`/events/${wizardEventId}/publication`, { token: ownerToken });
+assertPublicationBlockers(publicationAfterFinancial, ['REGISTRATION_TERMS']);
+await request(`/events/${wizardEventId}/publication/status`, {
+  method: 'POST', token: ownerToken, expected: 400,
+  body: { targetStatus: 'HOMOLOGATION', publicationRevision: 2 },
+});
+
 const termsPdf = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n', 'latin1');
 const termsPath = `/events/${wizardEventId}/registration-form/terms`;
 const termsBody = { fileName: 'termos-ci.pdf', contentBase64: termsPdf.toString('base64') };
 await request(termsPath, { method: 'POST', body: termsBody, expected: 401 });
-// O manager pertence à organização deste evento e pode editar a ficha.\n// Testar isolamento no evento da organização pessoal dele com o owner externo.\nawait request(`/events/${managerWizard.event.id}/registration-form/terms`, {\n  method: 'POST', token: ownerToken, body: termsBody, expected: 404,\n});
+// O manager pertence à organização deste evento e pode editar a ficha.
+// Testar isolamento no evento da organização pessoal dele com o owner externo.
+await request(`/events/${managerWizard.event.id}/registration-form/terms`, {
+  method: 'POST', token: ownerToken, body: termsBody, expected: 404,
+});
 await request(`/public/events/${completedEvent.slug}/registration/terms`, { expected: 404 });
 const termsAttached = await request(termsPath, { method: 'POST', token: ownerToken, body: termsBody, expected: 201 });
 assert.equal(termsAttached.version, 1);
@@ -644,6 +662,7 @@ const inHomologation = await request(`/events/${wizardEventId}/publication/statu
   body: { targetStatus: 'HOMOLOGATION', publicationRevision: 2 },
 });
 assert.equal(inHomologation.event.status, 'HOMOLOGATION');
+assertPublicationBlockers(inHomologation, []);
 assert.equal(inHomologation.permissions.canEdit, true);
 const publicationPath = `/events/${wizardEventId}/publication`;
 const editedInHomologation = await request(publicationPath, {

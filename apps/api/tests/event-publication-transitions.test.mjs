@@ -37,14 +37,14 @@ const basePublication = {
   updatedAt: new Date('2026-08-15T06:00:00.000Z'),
 };
 
-function makeHarness({ role = 'OWNER', event = baseEvent, publication = basePublication, responsibility = null, seller = null } = {}) {
+function makeHarness({ role = 'OWNER', event = baseEvent, publication = basePublication, responsibility = null, seller = null, terms = { id: 'terms_1' } } = {}) {
   let transitionCalls = 0;
   const audits = [];
   const prisma = {
     event: { findUnique: async () => event },
     $transaction: async (callback) => callback({
       event: { findUnique: async () => event },
-      eventRegistrationTermsDocument: { findFirst: async () => null },
+      eventRegistrationTermsDocument: { findFirst: async () => terms },
       eventFinancialResponsibility: { findUnique: async () => responsibility },
       organizationLegalProfile: { findUnique: async () => seller },
       auditLog: { create: async (entry) => { audits.push(entry); return entry; } },
@@ -233,6 +233,15 @@ test('repetir publicação exige a confirmação original e não grava nova tran
 test('evento pago exige responsável financeiro vigente antes de homologar', async () => {
   const event = { ...baseEvent, registrationMode: 'PAID' };
   const seller = { revision: 2 };
+  const noTerms = makeHarness({ event: baseEvent, terms: null });
+  await assert.rejects(
+    () => noTerms.service.transitionStatus('user_owner', baseEvent.id, {
+      targetStatus: 'HOMOLOGATION', publicationRevision: 3,
+    }),
+    (error) => error?.response?.context?.pendingCodes?.includes('REGISTRATION_TERMS'),
+  );
+  assert.equal(noTerms.transitionCalls, 0);
+
   const incomplete = makeHarness({ event, seller });
   await assert.rejects(
     () => incomplete.service.transitionStatus('user_owner', event.id, {
