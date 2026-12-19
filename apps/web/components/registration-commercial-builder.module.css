@@ -24,9 +24,6 @@
 .headingActions, .lotActions, .footerActions { flex-wrap: wrap; justify-content: flex-end; }
 .lotActions { justify-content: flex-start; margin-top: var(--space-16); }
 .footerActions {
-  position: sticky;
-  bottom: 0;
-  z-index: 4;
   margin-top: var(--space-20);
   padding: var(--space-16) 0;
   background: var(--color-canvas);

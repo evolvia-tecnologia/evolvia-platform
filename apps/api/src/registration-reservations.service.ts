@@ -233,6 +233,16 @@ export class RegistrationReservationsService {
       throw new NotFoundException('Inscrições indisponíveis para este evento.');
     }
 
+    // Defesa de leitura: evento convertido de pago para gratuito conserva, no banco,
+    // lotes com o preço anterior. A oferta pública não pode anunciar valor que o
+    // evento não cobra — era por isso que a página do evento dizia "Gratuita" e a de
+    // inscrição dizia R$ 450,00 para o mesmo lote.
+    if (event.registrationMode === RegistrationMode.FREE) {
+      for (const category of event.registrationCatalog?.categories ?? []) {
+        for (const lot of category.lots) lot.priceCents = 0;
+      }
+    }
+
     const activeReservation = {
       eventId: event.id,
       status: { in: ACTIVE_STATUSES },
@@ -605,7 +615,7 @@ export class RegistrationReservationsService {
                 throw new ConflictException('Não existem vagas suficientes no lote para todas as entradas.');
               }
             }
-            lotPrices.set(demand.lotId, lot.priceCents);
+            lotPrices.set(demand.lotId, event.registrationMode === RegistrationMode.FREE ? 0 : lot.priceCents);
           }
 
           const paid = event.registrationMode === RegistrationMode.PAID;
@@ -950,7 +960,8 @@ export class RegistrationReservationsService {
           }
 
           const discountPercent = benefit?.discountPercent ?? 0;
-          const finalPriceCents = calculateRegistrationPrice(lot.priceCents, discountPercent);
+          const basePriceCents = event.registrationMode === RegistrationMode.FREE ? 0 : lot.priceCents;
+          const finalPriceCents = calculateRegistrationPrice(basePriceCents, discountPercent);
           const requiresPayment = event.registrationMode === RegistrationMode.PAID && finalPriceCents > 0;
           if (options?.desk && !deskCanConfirmFreeRegistration(finalPriceCents)) {
             throw new BadRequestException('Inscrição paga não é confirmada no posto. A pessoa conclui o pagamento na página pública.');
@@ -979,7 +990,7 @@ export class RegistrationReservationsService {
               termsDocumentId: terms.id,
               termsDocumentVersion: terms.version,
               ...(requiresPayment && input.billing ? { billingSnapshot: input.billing as Prisma.InputJsonObject } : {}),
-              basePriceCents: lot.priceCents,
+              basePriceCents,
               discountPercent,
               finalPriceCents,
               status,
@@ -1016,7 +1027,7 @@ export class RegistrationReservationsService {
                     ? 'participant_account' : 'public',
                 hasBenefit: Boolean(benefit),
                 benefitKind: benefit?.kind ?? null,
-                basePriceCents: lot.priceCents,
+                basePriceCents,
                 finalPriceCents,
                 termsDocumentVersion: terms.version,
                 termsChecksumSha256: terms.checksumSha256,

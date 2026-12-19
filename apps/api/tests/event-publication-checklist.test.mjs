@@ -9,6 +9,7 @@ const event = {
   slug: 'festival-evolvia',
   status: 'SETUP',
   format: 'ONLINE',
+  registrationMode: 'FREE',
   startDate: new Date('2026-10-10T12:00:00.000Z'),
   endDate: null,
   timeZone: 'America/Sao_Paulo',
@@ -69,8 +70,12 @@ test('checklist aceita evento de um dia com início definido e sem data de térm
   assert.ok(publicMedia);
   assert.equal(publicMedia.ready, true);
   assert.equal(publicMedia.required, true);
-  assert.equal(payload.checklist.blockingCount, 0);
+  assert.equal(payload.checklist.blockingCount, 1);
+  assert.equal(payload.permissions.canSubmitForHomologation, false);
+  assert.equal(payload.checklist.items.find((item) => item.code === 'REGISTRATION_TERMS').ready, false);
   assert.equal(payload.registrationTermsReady, false);
   prisma.eventRegistrationTermsDocument.findFirst = async () => ({ id: 'term_1' });
-  assert.equal((await service.getAdmin('user_1', event.id)).registrationTermsReady, true);
+  const ready = await service.getAdmin('user_1', event.id);
+  assert.equal(ready.registrationTermsReady, true);
+  assert.equal(ready.permissions.canSubmitForHomologation, true);
 });

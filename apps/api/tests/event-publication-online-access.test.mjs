@@ -60,6 +60,6 @@ test('o portao de transicao consulta o acesso online antes de montar o checklist
   const inicio = servico.indexOf('const onlineAccessReady = await this.readOnlineAccessReady(tx, lockedEvent);');
   assert.ok(inicio > 0, 'a transicao precisa ler o acesso online dentro da transacao');
   const depois = servico.slice(inicio, inicio + 420);
-  assert.match(depois, /this\.buildChecklist\(lockedEvent, publication, onlineAccessReady\)/u);
+  assert.match(depois, /this\.buildChecklist\(lockedEvent, publication, readiness, onlineAccessReady\)/u);
   assert.match(depois, /checklist\.filter\(\(item\) => item\.required && !item\.ready\)/u);
 });
