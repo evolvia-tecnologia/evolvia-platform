@@ -37,7 +37,7 @@ const basePublication = {
   updatedAt: new Date('2026-08-15T06:00:00.000Z'),
 };
 
-function makeHarness({ role = 'OWNER', event = baseEvent, publication = basePublication, responsibility = null, seller = null } = {}) {
+function makeHarness({ role = 'OWNER', event = baseEvent, publication = basePublication, responsibility = null, seller = null, capability = { status: 'ACTIVE', config: { kind: 'VIDEOCONFERENCE', title: 'Sala principal', url: 'https://meet.example.com/qa' } } } = {}) {
   let transitionCalls = 0;
   const audits = [];
   const prisma = {
@@ -45,6 +45,7 @@ function makeHarness({ role = 'OWNER', event = baseEvent, publication = basePubl
     $transaction: async (callback) => callback({
       event: { findUnique: async () => event },
       eventRegistrationTermsDocument: { findFirst: async () => null },
+      eventCapability: { findUnique: async () => capability },
       eventFinancialResponsibility: { findUnique: async () => responsibility },
       organizationLegalProfile: { findUnique: async () => seller },
       auditLog: { create: async (entry) => { audits.push(entry); return entry; } },
@@ -261,4 +262,58 @@ test('evento pago exige responsável financeiro vigente antes de homologar', asy
     targetStatus: 'HOMOLOGATION', publicationRevision: 3,
   });
   assert.equal(result.event.status, 'HOMOLOGATION');
+});
+
+// A-03. O portao dava o item LOCATION por satisfeito pelo formato ONLINE
+// sozinho, e em HYBRID exigia apenas o local fisico. Nenhum dos dois era
+// obrigado a ter onde o participante entra: evento online podia ser publicado
+// sem link, sem plataforma, sem nada. O item ONLINE_ACCESS fecha isso.
+test('evento online nao homologa sem acesso online configurado', async () => {
+  const semAcesso = makeHarness({ capability: null });
+  await assert.rejects(
+    () => semAcesso.service.transitionStatus('user_owner', baseEvent.id, {
+      targetStatus: 'HOMOLOGATION', publicationRevision: 3,
+    }),
+    (error) => error?.response?.context?.pendingCodes?.includes('ONLINE_ACCESS'),
+  );
+  assert.equal(semAcesso.transitionCalls, 0);
+});
+
+test('capability desligada ou sem link valido nao conta como acesso online', async () => {
+  const desligada = makeHarness({ capability: { status: 'DISABLED', config: { kind: 'LIVE', title: 'Sala', url: 'https://meet.example.com/x' } } });
+  await assert.rejects(
+    () => desligada.service.transitionStatus('user_owner', baseEvent.id, {
+      targetStatus: 'HOMOLOGATION', publicationRevision: 3,
+    }),
+    (error) => error?.response?.context?.pendingCodes?.includes('ONLINE_ACCESS'),
+  );
+
+  const semLink = makeHarness({ capability: { status: 'ACTIVE', config: {} } });
+  await assert.rejects(
+    () => semLink.service.transitionStatus('user_owner', baseEvent.id, {
+      targetStatus: 'HOMOLOGATION', publicationRevision: 3,
+    }),
+    (error) => error?.response?.context?.pendingCodes?.includes('ONLINE_ACCESS'),
+  );
+});
+
+test('evento hibrido com local fisico ainda precisa do acesso online', async () => {
+  const hibrido = { ...baseEvent, format: 'HYBRID', venue: 'Centro de Convencoes, Sao Paulo' };
+  const harness = makeHarness({ event: hibrido, capability: null });
+  await assert.rejects(
+    () => harness.service.transitionStatus('user_owner', hibrido.id, {
+      targetStatus: 'HOMOLOGATION', publicationRevision: 3,
+    }),
+    (error) => error?.response?.context?.pendingCodes?.includes('ONLINE_ACCESS'),
+  );
+  assert.equal(harness.transitionCalls, 0);
+});
+
+test('evento presencial nao ganha item de acesso online', async () => {
+  const presencial = { ...baseEvent, format: 'IN_PERSON', venue: 'Centro de Convencoes, Sao Paulo' };
+  const harness = makeHarness({ event: presencial, capability: null });
+  const resultado = await harness.service.transitionStatus('user_owner', presencial.id, {
+    targetStatus: 'HOMOLOGATION', publicationRevision: 3,
+  });
+  assert.equal(resultado.event.status, 'HOMOLOGATION');
 });

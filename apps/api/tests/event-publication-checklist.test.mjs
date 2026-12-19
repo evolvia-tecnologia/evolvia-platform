@@ -44,6 +44,10 @@ test('checklist aceita evento de um dia com início definido e sem data de térm
         return null;
       },
     },
+    // O evento deste caso e ONLINE: com o item ONLINE_ACCESS no checklist, sem
+    // transmissao configurada ele passaria a bloquear e o caso deixaria de medir
+    // o que se propoe (datas e midia). A transmissao vai configurada de proposito.
+    eventCapability: { findUnique: async () => ({ status: 'ACTIVE', config: { kind: 'VIDEOCONFERENCE', title: 'Sala principal', url: 'https://meet.example.com/qa' } }) },
   };
   const authorization = {
     requireMembership: async () => ({ role: 'OWNER' }),
