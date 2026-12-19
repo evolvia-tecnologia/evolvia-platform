@@ -298,9 +298,11 @@ function draftEventRow(overrides = {}) {
   };
 }
 
-function saveHarness(eventRow) {
+function saveHarness(eventRow, lots = []) {
   let eventPatch = null;
   let sessionPatch = null;
+  let lotQuery = null;
+  const lotUpdates = [];
   let storedDates = { startDate: eventRow.startDate, endDate: eventRow.endDate };
   const prisma = {
     event: { findUnique: async () => eventRow },
@@ -315,6 +317,13 @@ function saveHarness(eventRow) {
         },
       },
       eventCapability: { upsert: async () => ({}) },
+      // Evento gratuito nao pode conservar lote com preco: persistEventData zera
+      // os lotes dentro desta transacao. Sem este mock, qualquer save com
+      // registrationMode FREE quebra antes de chegar a sessao.
+      eventRegistrationLot: {
+        findMany: async (args) => { lotQuery = args; return lots; },
+        update: async (args) => { lotUpdates.push(args); return {}; },
+      },
       eventWizardSession: {
         updateMany: async ({ data }) => { sessionPatch = data; return { count: 1 }; },
       },
@@ -329,6 +338,8 @@ function saveHarness(eventRow) {
     service,
     get eventPatch() { return eventPatch; },
     get sessionPatch() { return sessionPatch; },
+    get lotQuery() { return lotQuery; },
+    get lotUpdates() { return lotUpdates; },
   };
 }
 
@@ -387,6 +398,47 @@ test('save que omite endDate preserva término no Event e no JSON da sessão', a
   assert.equal(harness.sessionPatch.answers.startDate, '2026-10-16T12:00:00.000Z');
 });
 
+// Defeito observado em homologacao em 17/12/2026: evento criado pago (lote
+// "Profissional", R$ 450,00) e convertido para gratuito conservava o preco no
+// banco. A pagina do evento dizia "Gratuita" e a de inscricao dizia R$ 450,00
+// para o mesmo lote, e a reserva nascia valendo o preco antigo: inscricao
+// confirmada sem cobranca e registrada valendo R$ 450,00.
+test('converter o evento para gratuito zera o lote que conservava preco', async () => {
+  const eventRow = draftEventRow();
+  const harness = saveHarness(eventRow, [
+    { id: 'lote-com-preco', priceCents: 45000 },
+    { id: 'lote-ja-gratuito', priceCents: 0 },
+  ]);
+
+  await harness.service.save('user-1', 'evt-1', {
+    currentStep: 'identity',
+    revision: 3,
+    answers: {
+      eventType: eventRow.eventType,
+      name: eventRow.name,
+      format: 'IN_PERSON',
+      startDate: '2026-10-16T12:00:00.000Z',
+      endDate: '2026-10-18T12:00:00.000Z',
+      timeZone: 'America/Sao_Paulo',
+      datesPending: false,
+      venue: 'Centro',
+      registrationMode: 'FREE',
+      capabilities: ['registration', 'scientific'],
+      subjectAreas: ['saude'],
+    },
+  });
+
+  // Escopo: zerar lote de outro evento ou de outra organizacao seria pior que
+  // o defeito que esta correcao conserta.
+  assert.deepEqual(harness.lotQuery.where, { eventId: 'evt-1', organizationId: 'org-1' });
+  // So o lote com preco residual e tocado, e vai a zero.
+  assert.equal(harness.lotUpdates.length, 1);
+  assert.deepEqual(harness.lotUpdates[0], {
+    where: { id: 'lote-com-preco' },
+    data: { priceCents: 0 },
+  });
+});
+
 test('save com revisão divergente responde 409 sem gravar sessão', async () => {
   const eventRow = draftEventRow();
   let sessionWrites = 0;
@@ -402,6 +454,10 @@ test('save com revisão divergente responde 409 sem gravar sessão', async () =>
         }),
       },
       eventCapability: { upsert: async () => ({}) },
+      eventRegistrationLot: {
+        findMany: async () => [],
+        update: async () => ({}),
+      },
       eventWizardSession: {
         updateMany: async () => { sessionWrites += 1; return { count: 0 }; },
       },
