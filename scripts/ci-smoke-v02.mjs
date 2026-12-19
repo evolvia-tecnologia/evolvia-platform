@@ -532,7 +532,23 @@ const publication = await request(`/events/${wizardEventId}/publication`, {
   },
 });
 assert.equal(publication.publication.revision, 1);
-assert.equal(publication.checklist.blockingCount, 1);
+assert.equal(publication.checklist.blockingCount, 2);
+const pendingOnlineAccess = publication.checklist.items.find((item) => item.code === 'ONLINE_ACCESS');
+assert.ok(pendingOnlineAccess);
+assert.equal(pendingOnlineAccess.ready, false);
+assert.equal(pendingOnlineAccess.required, true);
+
+// Configure a synthetic HTTPS link in the disposable CI event; no external request.
+await request(`/events/${wizardEventId}/transmission`, {
+  method: 'PUT',
+  token: ownerToken,
+  body: { kind: 'LIVE', title: 'Transmissão CI', url: 'https://example.com/ci-transmission' },
+});
+const publicationWithAccess = await request(`/events/${wizardEventId}/publication`, {
+  token: ownerToken,
+});
+assert.equal(publicationWithAccess.checklist.blockingCount, 1);
+assert.equal(publicationWithAccess.checklist.items.find((item) => item.code === 'ONLINE_ACCESS')?.ready, true);
 const pendingPublicMedia = publication.checklist.items.find((item) => item.code === 'PUBLIC_MEDIA');
 assert.ok(pendingPublicMedia);
 assert.equal(pendingPublicMedia.ready, false);
