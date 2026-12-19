@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { EventFormat, EventMediaAssetState, EventStatus, MembershipRole, Prisma, RegistrationMode, RegistrationTermsDocumentState } from '@prisma/client';
+import { CapabilityStatus, EventFormat, EventMediaAssetState, EventStatus, MembershipRole, Prisma, RegistrationMode, RegistrationTermsDocumentState } from '@prisma/client';
+import { readTransmission, TRANSMISSION_CAPABILITY_CODE } from '../transmission-policy';
 import { AuthorizationService } from '../authorization.service';
 import { EVENT_EDITOR_ROLES } from '../membership-policy';
 import { PrismaService } from '../prisma.service';
@@ -42,6 +43,7 @@ type PublicationChecklistItem = {
     | 'EVENT_DATES'
     | 'EVENT_TIME_ZONE'
     | 'LOCATION'
+    | 'ONLINE_ACCESS'
     | 'SHORT_DESCRIPTION'
     | 'PUBLIC_MEDIA'
     | 'REGISTRATION_TERMS'
@@ -237,7 +239,8 @@ export class EventPublicationService {
         publication.id,
       );
       const readiness = await this.loadOperationalReadiness(tx, lockedEvent);
-      const checklist = this.buildChecklist(lockedEvent, publication, readiness);
+      const onlineAccessReady = await this.readOnlineAccessReady(tx, lockedEvent);
+      const checklist = this.buildChecklist(lockedEvent, publication, readiness, onlineAccessReady);
       const blocking = checklist.filter((item) => item.required && !item.ready);
       if (targetStatus !== EventStatus.SETUP && blocking.length > 0) {
         const financialOnly = blocking.length === 1 && blocking[0].code === 'FINANCIAL_RESPONSIBILITY';
@@ -490,10 +493,10 @@ export class EventPublicationService {
     publication: EventPublicationRow | null,
     sections: EventPublicationSectionRow[],
     role: MembershipRole,
-    db: Pick<Prisma.TransactionClient, 'eventRegistrationTermsDocument' | 'eventFinancialResponsibility' | 'organizationLegalProfile'> = this.prisma,
+    db: Pick<Prisma.TransactionClient, 'eventRegistrationTermsDocument' | 'eventFinancialResponsibility' | 'organizationLegalProfile' | 'eventCapability'> = this.prisma,
   ) {
     const readiness = await this.loadOperationalReadiness(db, event);
-    const checklist = this.buildChecklist(event, publication, readiness);
+    const checklist = this.buildChecklist(event, publication, readiness, await this.readOnlineAccessReady(db, event));
     const permissions = {
       canEdit: canMutateEventPublication({
         role,
@@ -627,10 +630,27 @@ export class EventPublicationService {
     };
   }
 
+  // Le a capability de transmissao para saber se o evento ja tem acesso online
+  // configurado. Devolve true quando o evento e presencial: nao ha acesso online
+  // a exigir, e o item nem aparece no checklist nesse caso.
+  private async readOnlineAccessReady(
+    db: Pick<Prisma.TransactionClient, 'eventCapability'>,
+    event: EventScope,
+  ): Promise<boolean> {
+    if (event.format !== EventFormat.ONLINE && event.format !== EventFormat.HYBRID) return true;
+    const row = await db.eventCapability.findUnique({
+      where: { eventId_code: { eventId: event.id, code: TRANSMISSION_CAPABILITY_CODE } },
+      select: { status: true, config: true },
+    });
+    if (row?.status !== CapabilityStatus.ACTIVE) return false;
+    return readTransmission(row.config) !== null;
+  }
+
   private buildChecklist(
     event: EventScope,
     publication: EventPublicationRow | null,
     readiness: { registrationTermsReady: boolean; financialReady: boolean },
+    onlineAccessReady: boolean,
   ): PublicationChecklistItem[] {
     const hasVenue = event.format === EventFormat.ONLINE || Boolean(event.venue?.trim());
     const hasPublicMedia = Boolean(publication?.logoAssetId || publication?.coverAssetId);
@@ -669,6 +689,15 @@ export class EventPublicationService {
         ready: hasVenue,
         required: true,
       },
+      // Evento online satisfazia LOCATION pelo formato sozinho, e hibrido
+      // satisfazia so com o local fisico: nenhum dos dois era obrigado a ter
+      // onde o participante entra. O item so aparece onde faz sentido exigir.
+      ...(event.format === EventFormat.ONLINE || event.format === EventFormat.HYBRID ? [{
+        code: 'ONLINE_ACCESS' as const,
+        label: 'Acesso online do participante',
+        ready: onlineAccessReady,
+        required: true,
+      }] : []),
       {
         code: 'SHORT_DESCRIPTION',
         label: 'Descrição curta',
