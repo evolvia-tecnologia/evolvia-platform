@@ -19,6 +19,20 @@ import RegistrationHoldNotice from './registration-hold-notice';
 import RegistrationRefundNotice from './registration-refund-notice';
 import styles from './public-registration-form.module.css';
 
+// O formulario marcava obrigatoriedade so nos termos e no telefone. Todo o
+// resto — inclusive o CPF, que e campo essencial e portanto obrigatorio em
+// qualquer evento — aparecia sem marcador e parecia opcional, ate a pessoa
+// enviar e receber "Confira os campos obrigatorios" sem saber qual. O marcador
+// agora sai de um lugar so, para nenhum ramo novo esquecer dele.
+//
+// Devolve sufixo em vez de concatenar no rotulo de proposito: o rotulo precisa
+// seguir sendo o primeiro filho do <label>, que e como registration-entry-
+// interaction.test.mjs localiza cada campo. Juntar os dois numa string so
+// quebra aquele teste — e quebrou, no primeiro CI desta correcao.
+function sufixoObrigatorio(required: boolean) {
+  return required ? ' *' : '';
+}
+
 type Field = { code: string; label: string; type: string; required: boolean; help?: string; options?: Array<{ id: string; label: string }>; appliesToCategoryIds?: string[] };
 type Lot = { id: string; name: string; priceCents: number; remaining: number | null; endsAt: string };
 type Category = { id: string; name: string; description: string | null; proofRequirement: string; lots: Lot[] };
@@ -540,26 +554,26 @@ function RegistrationForm({
             if (field.type === 'CONSENT' && field.code === 'terms_acceptance') return <div className={styles.check} key={field.code}>
               <input id="terms-acceptance" type="checkbox" required disabled={!options.terms} checked={value === true} onChange={(event) => setAnswer(field.code, event.target.checked)} />
               <div>
-                <label htmlFor="terms-acceptance">{field.label}{field.required ? ' *' : ''}</label>
+                <label htmlFor="terms-acceptance">{field.label}{sufixoObrigatorio(field.required)}</label>
                 {options.terms
                   ? <a className={styles.termsLink} href={options.terms.url} target="_blank" rel="noopener noreferrer">Abrir {options.terms.fileName}</a>
                   : <small>O documento dos termos ainda não foi publicado. A inscrição não pode ser concluída.</small>}
               </div>
             </div>;
             if (field.type === 'CONSENT') return <label className={styles.check} key={field.code}>
-              <input type="checkbox" required={field.required} checked={value === true} onChange={(event) => setAnswer(field.code, event.target.checked)} /> {field.label}
+              <input type="checkbox" required={field.required} checked={value === true} onChange={(event) => setAnswer(field.code, event.target.checked)} /> {field.label}{sufixoObrigatorio(field.required)}
             </label>;
-            if (field.type === 'TEXTAREA') return <label key={field.code}>{field.label}
+            if (field.type === 'TEXTAREA') return <label key={field.code}>{field.label}{sufixoObrigatorio(field.required)}
               <textarea required={field.required} maxLength={2000} value={String(value ?? '')} onChange={(event) => setAnswer(field.code, event.target.value)} />
               {field.help && <small>{field.help}</small>}
             </label>;
-            if ((field.type === 'SELECT' || field.type === 'RADIO') && field.options) return <label key={field.code}>{field.label}
+            if ((field.type === 'SELECT' || field.type === 'RADIO') && field.options) return <label key={field.code}>{field.label}{sufixoObrigatorio(field.required)}
               <select required={field.required} value={String(value ?? '')} onChange={(event) => setAnswer(field.code, event.target.value)}>
                 <option value="">Selecione</option>{field.options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
               </select>
               {field.help && <small>{field.help}</small>}
             </label>;
-            if (field.type === 'CHECKBOX' && field.options) return <fieldset className={styles.options} key={field.code}><legend>{field.label}</legend>
+            if (field.type === 'CHECKBOX' && field.options) return <fieldset className={styles.options} key={field.code}><legend>{field.label}{sufixoObrigatorio(field.required)}</legend>
               {field.options.map((option) => <label className={styles.check} key={option.id}><input type="checkbox" checked={Array.isArray(value) && value.includes(option.id)} onChange={(event) => {
                 const current = Array.isArray(value) ? value : [];
                 setAnswer(field.code, event.target.checked ? [...current, option.id] : current.filter((item) => item !== option.id));
@@ -567,7 +581,7 @@ function RegistrationForm({
             </fieldset>;
             if (field.type === 'PHONE') return <InternationalPhoneInput key={field.code} label={field.label} value={String(value ?? '')} required={field.required} onChange={(next) => setAnswer(field.code, next)} />;
             const type = field.type === 'EMAIL' ? 'email' : field.type === 'DATE' ? 'date' : field.type === 'NUMBER' ? 'number' : 'text';
-            return <label key={field.code}>{field.label}
+            return <label key={field.code}>{field.label}{sufixoObrigatorio(field.required)}
               <input type={type} required={field.required} maxLength={type === 'text' || type === 'email' ? 254 : undefined} value={String(value ?? '')} onChange={(event) => setAnswer(field.code, type === 'number' && event.target.value !== '' ? Number(event.target.value) : event.target.value)} />
               {field.code === 'preferred_name' && <small>Sugerimos seu primeiro nome. Edite como preferir; sua escolha será preservada.</small>}
               {field.help && <small>{field.help}</small>}

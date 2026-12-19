@@ -294,7 +294,6 @@ function ParticipantAreaView({
     ].filter(item => item.available);
     const current = sections.find(item => item.id === section) ?? sections[0];
     return <div className={styles.page}>
-    <header className={styles.workspaceHeader}><strong>EVOLVIA</strong><span>Área do participante</span></header>
     <div className={styles.workspace}>
     <nav className={styles.navigation} aria-label="Navegação do participante">
       <p className={styles.eyebrow}>MEUS EVENTOS</p>
