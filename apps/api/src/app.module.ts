@@ -14,6 +14,17 @@ import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { JWT_SIGN_OPTIONS, jwtSecret } from './access-shield';
 import { AuthController } from './auth.controller';
+import { PrismaPasswordRecoveryRateLimiter } from './auth/password-recovery-rate-limiter';
+import { PrismaPasswordRecoveryRequestStore } from './auth/password-recovery-prisma.store';
+import { PasswordRecoveryRequestService } from './auth/password-recovery-request.service';
+import { PrismaPasswordResetStore } from './auth/password-reset-prisma.store';
+import { PasswordResetService } from './auth/password-reset.service';
+import {
+  createPasswordRecoveryDelivery,
+  LoggerPasswordRecoveryDiagnostics,
+  PrismaPasswordRecoveryAudit,
+  readPasswordRecoveryPepper,
+} from './auth/password-recovery-adapters';
 import { AuthGuard } from './auth.guard';
 import { AuthService } from './auth.service';
 import { EmailVerificationService } from './email-verification.service';
@@ -311,6 +322,30 @@ import { TransmissionService } from './transmission.service';
     {
       provide: ExhibitorCompanyService,
       useFactory: (prisma: PrismaService) => new ExhibitorCompanyService(prisma),
+      inject: [PrismaService],
+    },
+    // Recuperacao de senha: o fluxo ja existia inteiro em src/auth/ e nao
+    // estava ligado a nada. Os servicos recebem um objeto de dependencias em
+    // vez de parametros injetados, dai a fabrica.
+    {
+      provide: PasswordRecoveryRequestService,
+      useFactory: (prisma: PrismaService) => new PasswordRecoveryRequestService({
+        store: new PrismaPasswordRecoveryRequestStore(prisma),
+        rateLimiter: new PrismaPasswordRecoveryRateLimiter(prisma),
+        delivery: createPasswordRecoveryDelivery(process.env),
+        audit: new PrismaPasswordRecoveryAudit(prisma),
+        diagnostics: new LoggerPasswordRecoveryDiagnostics(),
+        identifierPepper: readPasswordRecoveryPepper(process.env.PASSWORD_RECOVERY_IDENTIFIER_PEPPER),
+      }),
+      inject: [PrismaService],
+    },
+    {
+      provide: PasswordResetService,
+      useFactory: (prisma: PrismaService) => new PasswordResetService({
+        store: new PrismaPasswordResetStore(prisma),
+        audit: new PrismaPasswordRecoveryAudit(prisma),
+        diagnostics: new LoggerPasswordRecoveryDiagnostics(),
+      }),
       inject: [PrismaService],
     },
     EventCommunicationAudienceService,
