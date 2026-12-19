@@ -193,6 +193,15 @@ html[data-a11y-contrast="high"] body * {
   }
 }
 
+/* O atalho flutuante de acessibilidade fica fixo sobre a pagina: sem espaco
+   reservado ele cobre o que estiver no fim do documento — era assim que a
+   pilula "Acessibilidade" tapava os links do rodape publico. A reserva vale so
+   onde ele aparece, isto e, fora das telas que o embutem no cabecalho do
+   painel e ja escondem a variante flutuante. */
+body:has([data-a11y-chrome="floating"]):not(:has([data-shell="panel"])) {
+  padding-bottom: calc(var(--space-44) + var(--space-16) + env(safe-area-inset-bottom, 0px));
+}
+
 html[data-a11y-reading="on"] :where(#conteudo-principal p, #conteudo-principal li, #conteudo-principal dd, #conteudo-principal blockquote) {
   max-width: 66ch;
   line-height: 1.7;
