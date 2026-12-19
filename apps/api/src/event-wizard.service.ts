@@ -468,6 +468,28 @@ export class EventWizardService {
       }
       throw error;
     });
+    // Evento gratuito nao pode conservar lote com preco. normalizeRegistrationCatalog
+    // recusa esse estado ("Eventos gratuitos so podem possuir lotes com preco zero"),
+    // mas so roda ao salvar o catalogo; a troca de modelo acontece aqui e deixava os
+    // lotes intactos. O resultado era oferta publica anunciando valor e reserva
+    // gratuita nascendo com basePriceCents/finalPriceCents do preco antigo.
+    // findMany + update por lote em vez de updateMany: sao as formas que o
+    // repositorio ja usa neste modelo. Event.organizationId e String? e
+    // EventRegistrationLot.organizationId e String, dai o const local.
+    const organizationId = event.organizationId;
+    if (answers.registrationMode === RegistrationMode.FREE && organizationId) {
+      const lotesComPreco = await tx.eventRegistrationLot.findMany({
+        where: { eventId, organizationId },
+        select: { id: true, priceCents: true },
+      });
+      for (const lote of lotesComPreco) {
+        if (lote.priceCents === 0) continue;
+        await tx.eventRegistrationLot.update({
+          where: { id: lote.id },
+          data: { priceCents: 0 },
+        });
+      }
+    }
     return {
       ...answers,
       startDate: effective.startDate?.toISOString() ?? null,
