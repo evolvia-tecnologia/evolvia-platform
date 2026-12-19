@@ -220,7 +220,7 @@ export default function AccessibilityPanel({ inline = false }: { inline?: boolea
 
   const guide = preferences.guideBar === 'on' || preferences.guideMask === 'on';
 
-  return <div className={inline ? styles.inline : styles.floating} data-a11y-chrome="" data-a11y-speak="off">
+  return <div className={inline ? styles.inline : styles.floating} data-a11y-chrome={inline ? 'inline' : 'floating'} data-a11y-speak="off">
     {guide && <ReadingGuide bar={preferences.guideBar === 'on'} mask={preferences.guideMask === 'on'} />}
     <button
       ref={launcherRef}

@@ -13,11 +13,6 @@
   transform: translateY(calc(-100% - 24px));
 }
 
-/* O painel já oferece salto direto para o conteúdo após a navegação. */
-body:has([data-shell] a[href="#event-admin-content"]) > .content-skip {
-  display: none;
-}
-
 .content-skip:focus {
   transform: translateY(0);
   outline: 3px solid var(--color-focus-on-light);
@@ -154,6 +149,7 @@ html[data-a11y-contrast="high"] body * {
   --primary: var(--a11y-high-action) !important;
   --navy: #000000 !important;
   --border: var(--a11y-high-text) !important;
+  --color-border-interactive: var(--a11y-high-text) !important;
 }
 
 @media (prefers-contrast: more) {
@@ -193,7 +189,17 @@ html[data-a11y-contrast="high"] body * {
     --primary: var(--a11y-high-action) !important;
     --navy: #000000 !important;
     --border: var(--a11y-high-text) !important;
+    --color-border-interactive: var(--a11y-high-text) !important;
   }
+}
+
+/* O atalho flutuante de acessibilidade fica fixo sobre a pagina: sem espaco
+   reservado ele cobre o que estiver no fim do documento — era assim que a
+   pilula "Acessibilidade" tapava os links do rodape publico. A reserva vale so
+   onde ele aparece, isto e, fora das telas que o embutem no cabecalho do
+   painel e ja escondem a variante flutuante. */
+body:has([data-a11y-chrome="floating"]):not(:has([data-shell="panel"])) {
+  padding-bottom: calc(var(--space-44) + var(--space-16) + env(safe-area-inset-bottom, 0px));
 }
 
 html[data-a11y-reading="on"] :where(#conteudo-principal p, #conteudo-principal li, #conteudo-principal dd, #conteudo-principal blockquote) {
