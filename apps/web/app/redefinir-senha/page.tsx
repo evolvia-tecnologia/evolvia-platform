@@ -1,14 +1,16 @@
 'use client';
 
 import Link from 'next/link';
-import { FormEvent, Suspense, useState } from 'react';
+import { FormEvent, Suspense, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import PublicSiteHeader from '../../components/public-site-header';
 import { api } from '../../lib/api';
 import { toPublicAuthError } from '../../lib/public-auth-error';
+import { PASSWORD_MIN_LENGTH, getPasswordChecks } from '../../lib/password-policy';
 import styles from '../auth-layout.module.css';
 
-const SENHA_MIN_LENGTH = 8;
+// Teto bruto do campo, nao a regra: o limite real sao 72 bytes UTF-8, conferido
+// em getPasswordChecks junto com os outros quatro requisitos.
 const SENHA_MAX_LENGTH = 256;
 
 function RedefinirSenhaForm() {
@@ -21,10 +23,16 @@ function RedefinirSenhaForm() {
   const [loading, setLoading] = useState(false);
   const [erro, setErro] = useState('');
 
+  // A tela validava so o comprimento enquanto o servidor exigia cinco coisas
+  // (password-policy.ts). Dez minusculas com um digito passavam aqui e eram
+  // recusadas la, e o limite anunciado de 256 caracteres contradizia os 72
+  // bytes do bcrypt: a pessoa gastava a tentativa de um link de uso unico para
+  // descobrir a regra.
+  const requisitos = useMemo(() => getPasswordChecks(senha), [senha]);
+  const requisitosAtendidos = requisitos.filter((item) => item.complete).length;
   const erroDaSenha = (() => {
     if (!senha) return 'Informe a nova senha.';
-    if (senha.length < SENHA_MIN_LENGTH) return `A senha deve ter ao menos ${SENHA_MIN_LENGTH} caracteres.`;
-    if (senha.length > SENHA_MAX_LENGTH) return `A senha deve ter no máximo ${SENHA_MAX_LENGTH} caracteres.`;
+    if (requisitosAtendidos < requisitos.length) return 'A senha ainda não atende a todos os requisitos de segurança.';
     return '';
   })();
   const erroDaConfirmacao = (() => {
@@ -88,9 +96,10 @@ function RedefinirSenhaForm() {
               name="senha"
               type={mostrar ? 'text' : 'password'}
               required
+              minLength={PASSWORD_MIN_LENGTH}
               maxLength={SENHA_MAX_LENGTH}
               autoComplete="new-password"
-              placeholder="Pelo menos 8 caracteres"
+              placeholder="Crie uma senha forte"
               value={senha}
               aria-invalid={touched && Boolean(erroDaSenha)}
               aria-describedby={touched && erroDaSenha ? 'redefinir-senha-error' : undefined}
@@ -110,6 +119,20 @@ function RedefinirSenhaForm() {
           {touched && erroDaSenha && (
             <span className={styles.errorText} id="redefinir-senha-error">{erroDaSenha}</span>
           )}
+        </div>
+
+        <div className={styles.passwordGuidance}>
+          <span className={styles.passwordProgress} id="redefinir-password-progress" aria-live="polite">
+            Segurança da senha: {requisitosAtendidos} de {requisitos.length} requisitos atendidos.
+          </span>
+          <ul className={styles.requirements} id="redefinir-password-requirements">
+            {requisitos.map((item) => (
+              <li className={item.complete ? styles.requirementDone : undefined} key={item.label}>
+                <span className={styles.requirementMark} aria-hidden="true">{item.complete ? '✓' : '○'}</span>
+                <span>{item.label}</span>
+              </li>
+            ))}
+          </ul>
         </div>
 
         <div className={styles.field}>
