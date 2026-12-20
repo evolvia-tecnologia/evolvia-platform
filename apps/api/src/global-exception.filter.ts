@@ -90,9 +90,24 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         : [];
     const traceId = typeof request.traceId === 'string' ? request.traceId : 'trc_unavailable';
     const serverError = status >= 500;
+    // 503 nem sempre e falha: boa parte das vezes e um estado que a plataforma
+    // escolheu comunicar — recuperacao de senha ainda nao configurada, checkout
+    // em conciliacao. Tratar como 500 fazia essas mensagens, escritas com
+    // cuidado, chegarem ao usuario como "Ocorreu um erro interno. Utilize o
+    // codigo de rastreamento ao solicitar suporte." — quem lia achava que a
+    // plataforma tinha quebrado, e o suporte nao distinguia desconfiguracao de
+    // queda.
+    //
+    // A liberacao e por adesao explicita: so passa o 503 que trouxer code E
+    // message proprios no corpo da excecao. Quem lanca 503 com string solta —
+    // inclusive repassando error.message de origem interna — continua generico.
+    // Assim nada vaza por descuido: e preciso escrever o code para expor.
+    const disclosable503 = status === HttpStatus.SERVICE_UNAVAILABLE
+      && typeof body.code === 'string'
+      && typeof body.message === 'string';
     const message = status === HttpStatus.PAYLOAD_TOO_LARGE
       ? 'O envio excede o limite permitido. Imagens da Divulgação devem ter no máximo 5 MB.'
-      : serverError
+      : serverError && !disclosable503
       ? 'Ocorreu um erro interno. Utilize o código de rastreamento ao solicitar suporte.'
       : typeof body.message === 'string'
         ? body.message
@@ -119,7 +134,9 @@ export class GlobalExceptionFilter implements ExceptionFilter {
 
     response.status(status).json({
       error: {
-        code: serverError ? 'INTERNAL_ERROR' : typeof body.code === 'string' ? body.code : defaultCode(status),
+        code: serverError && !disclosable503
+          ? 'INTERNAL_ERROR'
+          : typeof body.code === 'string' ? body.code : defaultCode(status),
         message,
         status,
         traceId,
