@@ -18,13 +18,11 @@ const auth = readFileSync(new URL('../src/auth.controller.ts', import.meta.url),
 // recuperacao nao configurada, checkout em conciliacao. O usuario lia que a
 // plataforma tinha quebrado.
 
-test('o 503 que adere explicitamente preserva code e mensagem', () => {
-  assert.match(filtro, /const disclosable503 = status === HttpStatus\.SERVICE_UNAVAILABLE/u);
-  // Adesao exige os dois: code E message proprios no corpo da excecao.
-  const bloco = filtro.slice(filtro.indexOf('const disclosable503'), filtro.indexOf('const message ='));
-  assert.match(bloco, /typeof body\.code === 'string'/u);
-  assert.match(bloco, /typeof body\.message === 'string'/u);
-  assert.match(filtro, /serverError && !disclosable503\n\s*\? 'Ocorreu um erro interno/u);
+test('503 exige código autorizado e usa mensagem pública fixa', () => {
+  assert.match(filtro, /const publicMessage = status === HttpStatus\.SERVICE_UNAVAILABLE/u);
+  assert.match(filtro, /publicMessages\.get\(body\.code\)/u);
+  assert.match(filtro, /publicMessage \?\? 'Ocorreu um erro interno/u);
+  assert.match(filtro, /const disclosable503 = publicMessage !== undefined/u);
 });
 
 test('500 continua generico, e nada mais foi afrouxado', () => {
@@ -41,7 +39,7 @@ test('500 continua generico, e nada mais foi afrouxado', () => {
 test('503 com string solta continua generico', () => {
   // asaas-checkout chega a repassar error.message de origem interna num 503.
   // Sem code proprio, o filtro nao deixa passar — a adesao e que protege.
-  const bloco = filtro.slice(filtro.indexOf('const disclosable503'), filtro.indexOf('const message ='));
+  const bloco = filtro.slice(filtro.indexOf('const publicMessage ='), filtro.indexOf('const message ='));
   assert.doesNotMatch(bloco, /typeof raw === 'string'/u);
 });
 
