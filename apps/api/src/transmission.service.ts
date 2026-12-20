@@ -5,13 +5,14 @@ import { PrismaService } from './prisma.service';
 import {
   normalizeTransmission,
   readTransmission,
+  TRANSMISSION_CAPABILITY_CODE,
   TransmissionPolicyError,
   type TransmissionLink,
 } from './transmission-policy';
 
 const STAFF_ROLES = [MembershipRole.OWNER, MembershipRole.ADMIN, MembershipRole.MANAGER, MembershipRole.OPERATOR];
 const EDITOR_ROLES = [MembershipRole.OWNER, MembershipRole.ADMIN, MembershipRole.MANAGER];
-const CODE = 'transmission';
+const CODE = TRANSMISSION_CAPABILITY_CODE;
 
 @Injectable()
 export class TransmissionService {
