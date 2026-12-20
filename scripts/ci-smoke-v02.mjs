@@ -539,7 +539,11 @@ function assertPublicationBlockers(payload, expectedCodes) {
   assert.deepEqual(blockingCodes.sort(), [...expectedCodes].sort());
 }
 
-assertPublicationBlockers(publication, ['PUBLIC_MEDIA', 'REGISTRATION_TERMS', 'FINANCIAL_RESPONSIBILITY']);
+assertPublicationBlockers(publication, ['PUBLIC_MEDIA', 'REGISTRATION_TERMS', 'FINANCIAL_RESPONSIBILITY', 'ONLINE_ACCESS']);
+const pendingOnlineAccess = publication.checklist.items.find((item) => item.code === 'ONLINE_ACCESS');
+assert.ok(pendingOnlineAccess, 'evento hibrido precisa trazer o item de acesso online');
+assert.equal(pendingOnlineAccess.ready, false);
+assert.equal(pendingOnlineAccess.required, true);
 const pendingPublicMedia = publication.checklist.items.find((item) => item.code === 'PUBLIC_MEDIA');
 assert.ok(pendingPublicMedia);
 assert.equal(pendingPublicMedia.ready, false);
@@ -572,9 +576,34 @@ const publicationAfterLogo = await request(`/events/${wizardEventId}/publication
   token: ownerToken,
 });
 assert.equal(publicationAfterLogo.publication.revision, 2);
-assertPublicationBlockers(publicationAfterLogo, ['REGISTRATION_TERMS', 'FINANCIAL_RESPONSIBILITY']);
+assertPublicationBlockers(publicationAfterLogo, ['REGISTRATION_TERMS', 'FINANCIAL_RESPONSIBILITY', 'ONLINE_ACCESS']);
 assert.equal(
   publicationAfterLogo.checklist.items.find((item) => item.code === 'PUBLIC_MEDIA')?.ready,
+  true,
+);
+assert.equal(
+  publicationAfterLogo.checklist.items.find((item) => item.code === 'ONLINE_ACCESS')?.ready,
+  false,
+);
+
+// Configurar a transmissão libera o item de acesso online. Gravar a capability
+// nao mexe na revisao da divulgacao.
+await request(`/events/${wizardEventId}/transmission`, {
+  method: 'PUT',
+  token: ownerToken,
+  body: {
+    kind: 'VIDEOCONFERENCE',
+    title: 'Sala principal do smoke',
+    url: 'https://meet.evolvia-ci.example.com/go-no-go',
+  },
+});
+const publicationAfterTransmission = await request(`/events/${wizardEventId}/publication`, {
+  token: ownerToken,
+});
+assert.equal(publicationAfterTransmission.publication.revision, 2);
+assertPublicationBlockers(publicationAfterTransmission, ['REGISTRATION_TERMS', 'FINANCIAL_RESPONSIBILITY']);
+assert.equal(
+  publicationAfterTransmission.checklist.items.find((item) => item.code === 'ONLINE_ACCESS')?.ready,
   true,
 );
 
@@ -1320,6 +1349,18 @@ for (const [eventType, profileCode, format, subjectArea] of participantProfileSc
     body: { usage: 'LOGO', contentBase64: logoBase64, altText: 'Marca de teste',
       decorative: false, publicationRevision: editorial.publication.revision },
   });
+  // Online e hibrido so avancam com acesso online configurado. Presencial nem
+  // recebe o item, e a rota recusa o formato com 400 — por isso a condicao.
+  if (format === 'ONLINE' || format === 'HYBRID') {
+    await request(`/events/${eventId}/transmission`, {
+      method: 'PUT', token: ownerToken,
+      body: {
+        kind: 'VIDEOCONFERENCE',
+        title: `Sala da jornada ${profileCode}`,
+        url: 'https://meet.evolvia-ci.example.com/jornada',
+      },
+    });
+  }
   for (const targetStatus of ['HOMOLOGATION', 'READY_TO_PUBLISH', 'PUBLISHED']) {
     await request(`/events/${eventId}/publication/status`, {
       method: 'POST', token: ownerToken, expected: 201,

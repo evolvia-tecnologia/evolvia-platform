@@ -1,3 +1,9 @@
+// O codigo da capability que guarda a transmissao do evento. Exportado porque
+// o portao de publicacao tambem precisa dele: se a string divergir entre os
+// dois pontos, o portao passa a aprovar evento online sem acesso configurado
+// sem que nada reclame.
+export const TRANSMISSION_CAPABILITY_CODE = 'transmission';
+
 export const TRANSMISSION_KINDS = ['VIDEOCONFERENCE', 'LIVE', 'RECORDED'] as const;
 export type TransmissionKind = (typeof TRANSMISSION_KINDS)[number];
 
