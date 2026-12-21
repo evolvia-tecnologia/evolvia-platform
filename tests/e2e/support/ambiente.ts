@@ -18,7 +18,7 @@ export const temEventoPago = Boolean(ambiente.eventoSlugPago);
 export async function entrar(page: Page): Promise<void> {
   await page.goto('/login');
   await page.getByLabel(/e-?mail/iu).fill(ambiente.email);
-  await page.getByLabel(/senha/iu).fill(ambiente.senha);
+  await page.getByLabel('Senha', { exact: true }).fill(ambiente.senha);
   await page.getByRole('button', { name: /entrar|acessar/iu }).click();
   await page.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 30_000 });
 }

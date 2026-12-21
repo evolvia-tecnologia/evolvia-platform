@@ -85,14 +85,21 @@ jobs:
           EVOLVIA_E2E_EMAIL: ${{ secrets.EVOLVIA_E2E_EMAIL }}
           EVOLVIA_E2E_SENHA: ${{ secrets.EVOLVIA_E2E_SENHA }}
           EVOLVIA_E2E_EVENTO_ID: ${{ vars.EVOLVIA_E2E_EVENTO_ID }}
+          EVOLVIA_E2E_EVENTO_ONLINE_ID: ${{ vars.EVOLVIA_E2E_EVENTO_ONLINE_ID }}
           EVOLVIA_E2E_EVENTO_SLUG: ${{ vars.EVOLVIA_E2E_EVENTO_SLUG }}
           EVOLVIA_E2E_EVENTO_SLUG_PAGO: ${{ vars.EVOLVIA_E2E_EVENTO_SLUG_PAGO }}
         run: |
           test -s tests/e2e/package-lock.json || { echo "::error::package-lock.json nao versionado"; exit 1; }
           node - <<'NODE'
-          const keys = ['EVOLVIA_E2E_BASE_URL','EVOLVIA_E2E_DECLARED_DEPLOY_SHA','EVOLVIA_E2E_EMAIL','EVOLVIA_E2E_SENHA','EVOLVIA_E2E_EVENTO_ID','EVOLVIA_E2E_EVENTO_SLUG','EVOLVIA_E2E_EVENTO_SLUG_PAGO'];
+          const keys = ['EVOLVIA_E2E_BASE_URL','EVOLVIA_E2E_DECLARED_DEPLOY_SHA','EVOLVIA_E2E_EMAIL','EVOLVIA_E2E_SENHA','EVOLVIA_E2E_EVENTO_ID','EVOLVIA_E2E_EVENTO_ONLINE_ID','EVOLVIA_E2E_EVENTO_SLUG','EVOLVIA_E2E_EVENTO_SLUG_PAGO'];
           const missing = keys.filter((key) => !process.env[key]);
           if (missing.length) { console.error('::error::Fixtures/segredos ausentes: ' + missing.join(', ')); process.exit(1); }
+          const invalidSlugs = ['EVOLVIA_E2E_EVENTO_SLUG', 'EVOLVIA_E2E_EVENTO_SLUG_PAGO']
+            .filter((key) => !/^[a-z0-9-]+$/u.test(process.env[key]));
+          if (invalidSlugs.length) {
+            console.error('::error::Informe apenas o slug de evento de teste em: ' + invalidSlugs.join(', '));
+            process.exit(1);
+          }
           if (!/^[0-9a-f]{40}$/i.test(process.env.EVOLVIA_E2E_DECLARED_DEPLOY_SHA || '')) {
             console.error('::error::SHA do deploy informado invalido; exigir commit completo de 40 caracteres'); process.exit(1);
           }
@@ -115,6 +122,7 @@ jobs:
           EVOLVIA_E2E_EMAIL: ${{ secrets.EVOLVIA_E2E_EMAIL }}
           EVOLVIA_E2E_SENHA: ${{ secrets.EVOLVIA_E2E_SENHA }}
           EVOLVIA_E2E_EVENTO_ID: ${{ vars.EVOLVIA_E2E_EVENTO_ID }}
+          EVOLVIA_E2E_EVENTO_ONLINE_ID: ${{ vars.EVOLVIA_E2E_EVENTO_ONLINE_ID }}
           EVOLVIA_E2E_EVENTO_SLUG: ${{ vars.EVOLVIA_E2E_EVENTO_SLUG }}
           EVOLVIA_E2E_EVENTO_SLUG_PAGO: ${{ vars.EVOLVIA_E2E_EVENTO_SLUG_PAGO }}
         run: npm test
