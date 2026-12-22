@@ -14,11 +14,8 @@ const marcador = readFileSync(new URL('../lib/required-field-mark.ts', import.me
 // Estes casos existem para que a proxima tela que montar a ficha nao repita o
 // esquecimento.
 
-// O posto (event-desk.tsx) tem o mesmo defeito e a mesma correcao, mas o
-// arquivo tem 65.840 bytes e nao passa pelo transporte de escrita deste
-// conector, que corta em 64 KB. Vai como patch na PR, junto com o caso que o
-// cobre. Quando entrar, acrescente 'event-desk.tsx' a esta lista.
-const telasDaFicha = ['public-registration-form.tsx', 'public-registration-group-form.tsx'];
+// O posto usa o mesmo marcador compartilhado.
+const telasDaFicha = ['public-registration-form.tsx', 'public-registration-group-form.tsx', 'event-desk.tsx'];
 
 test('o marcador mora num lugar so', () => {
   assert.match(marcador, /export function sufixoObrigatorio\(required: boolean\)/u);
@@ -60,4 +57,11 @@ test('a edicao pelo participante fica de fora, de proposito', () => {
   const editor = ler('participant-registration-editor.tsx');
   const consentimento = editor.slice(editor.indexOf("if (field.type === 'CONSENT')"), editor.indexOf("if (field.type === 'SELECT'"));
   assert.doesNotMatch(consentimento, /required=\{field\.required\}/u);
+});
+
+test('o posto marca tambem categoria, lote e o codigo quando exigido', () => {
+  const posto = ler('event-desk.tsx');
+  assert.match(posto, /<label>Categoria \*/u);
+  assert.match(posto, /<label>Lote \*/u);
+  assert.match(posto, /Código de benefício ou convite\{sufixoObrigatorio\(context\.event\.registrationMode === 'INVITATION'\)\}/u);
 });
