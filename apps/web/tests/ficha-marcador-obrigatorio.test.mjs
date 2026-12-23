@@ -65,3 +65,12 @@ test('o posto marca tambem categoria, lote e o codigo quando exigido', () => {
   assert.match(posto, /<label>Lote \*/u);
   assert.match(posto, /Código de benefício ou convite\{sufixoObrigatorio\(context\.event\.registrationMode === 'INVITATION'\)\}/u);
 });
+
+test('o posto marca os ramos de consentimento, texto, selecao e opcoes', () => {
+  const posto = ler('event-desk.tsx');
+  const inicio = posto.indexOf('function DeskField(');
+  assert.ok(inicio >= 0);
+  const campo = posto.slice(inicio, posto.indexOf('\n}\n', inicio) + 3);
+  assert.match(campo, /<legend>\{field\.label\}\{sufixoObrigatorio\(field\.required\)\}<\/legend>/u);
+  assert.equal((campo.match(/<label>\{field\.label\}\{sufixoObrigatorio\(field\.required\)\}/gu) ?? []).length, 4);
+});
