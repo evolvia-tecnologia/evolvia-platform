@@ -30,6 +30,7 @@ import PrintSurface from './print-surface';
 import styles from './event-desk.module.css';
 import { DESK_HASH_MODE, DESK_MODE_TO_SLUG, deskHref, deskModeFromSlug, type DeskMode } from '../lib/desk-routes';
 import { evaGuideForDeskMode } from '../lib/eva-support-guides';
+import { sufixoObrigatorio } from '../lib/required-field-mark';
 
 type Capability = 'credential' | 'access_control' | 'material_delivery' | 'registration';
 type Field = {
@@ -286,17 +287,17 @@ function money(cents: number) {
 
 function DeskField({ field, value, onChange }: { field: Field; value: Answer | undefined; onChange: (value: Answer) => void }) {
   if (field.type === 'CONSENT') {
-    return <label>{field.label}
+    return <label>{field.label}{sufixoObrigatorio(field.required)}
       <input type="checkbox" checked={value === true} required={field.required} onChange={(event) => onChange(event.target.checked)} />
     </label>;
   }
   if (field.type === 'TEXTAREA') {
-    return <label>{field.label}
+    return <label>{field.label}{sufixoObrigatorio(field.required)}
       <textarea required={field.required} maxLength={2000} value={typeof value === 'string' ? value : ''} onChange={(event) => onChange(event.target.value)} />
     </label>;
   }
   if ((field.type === 'SELECT' || field.type === 'RADIO') && field.options) {
-    return <label>{field.label}
+    return <label>{field.label}{sufixoObrigatorio(field.required)}
       <select required={field.required} value={typeof value === 'string' ? value : ''} onChange={(event) => onChange(event.target.value)}>
         <option value="">Selecione</option>
         {field.options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
@@ -306,7 +307,7 @@ function DeskField({ field, value, onChange }: { field: Field; value: Answer | u
   if (field.type === 'CHECKBOX' && field.options) {
     const selected = Array.isArray(value) ? value : [];
     return <fieldset>
-      <legend>{field.label}</legend>
+      <legend>{field.label}{sufixoObrigatorio(field.required)}</legend>
       {field.options.map((option) => <label key={option.id}>
         <input type="checkbox" checked={selected.includes(option.id)} onChange={(event) => onChange(event.target.checked ? [...selected, option.id] : selected.filter((item) => item !== option.id))} />
         {option.label}
@@ -315,7 +316,7 @@ function DeskField({ field, value, onChange }: { field: Field; value: Answer | u
   }
   if (field.type === 'PHONE') return <InternationalPhoneInput label={field.label} value={String(value ?? '')} required={field.required} onChange={onChange} />;
   const type = field.type === 'EMAIL' ? 'email' : field.type === 'DATE' ? 'date' : field.type === 'NUMBER' ? 'number' : 'text';
-  return <label>{field.label}
+  return <label>{field.label}{sufixoObrigatorio(field.required)}
     <input type={type} required={field.required} autoComplete="off" value={typeof value === 'string' || typeof value === 'number' ? value : ''} onChange={(event) => onChange(type === 'number' && event.target.value !== '' ? Number(event.target.value) : event.target.value)} />
   </label>;
 }
@@ -1095,19 +1096,19 @@ function EventDeskSession({ eventId, initialMode }: { eventId: string; initialMo
         <h3>{publicDeskRegisterTitle(context.event.profileCode, context.event.eventType)}</h3>
         <p>Somente lote gratuito confirma a vaga aqui. {publicRegistrationNoun(context.event.profileCode, context.event.eventType) === 'ingresso' ? 'Ingresso pago' : 'Inscrição paga'} segue na página pública, e o protocolo volta para a busca.</p>
         {context.event.registrationMode === 'INVITATION' && <p>Este evento exige um código de convite válido.</p>}
-        <label>Categoria
+        <label>Categoria *
           <select value={categoryId} onChange={(event) => { setCategoryId(event.target.value); setLotId(''); }} required>
             <option value="">Selecione</option>
             {context.categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </label>
-        <label>Lote
+        <label>Lote *
           <select value={lotId} onChange={(event) => setLotId(event.target.value)} required>
             <option value="">Selecione</option>
             {(category?.lots ?? []).map((item) => <option key={item.id} value={item.id}>{item.name} · {item.priceCents === 0 ? 'Gratuito' : money(item.priceCents)}</option>)}
           </select>
         </label>
-        <label>Código de benefício ou convite
+        <label>Código de benefício ou convite{sufixoObrigatorio(context.event.registrationMode === 'INVITATION')}
           <input value={benefitCode} onChange={(event) => setBenefitCode(event.target.value)} autoComplete="off" required={context.event.registrationMode === 'INVITATION'} />
         </label>
         {fields.map((field) => <DeskField key={field.code} field={field} value={answers[field.code]} onChange={(next) => {

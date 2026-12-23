@@ -18,6 +18,7 @@ import EvaScreenSupport from './eva-screen-support';
 import RegistrationHoldNotice from './registration-hold-notice';
 import RegistrationRefundNotice from './registration-refund-notice';
 import styles from './public-registration-form.module.css';
+import { sufixoObrigatorio } from '../lib/required-field-mark';
 
 // O formulario marcava obrigatoriedade so nos termos e no telefone. Todo o
 // resto — inclusive o CPF, que e campo essencial e portanto obrigatorio em
@@ -25,14 +26,6 @@ import styles from './public-registration-form.module.css';
 // enviar e receber "Confira os campos obrigatorios" sem saber qual. O marcador
 // agora sai de um lugar so, para nenhum ramo novo esquecer dele.
 //
-// Devolve sufixo em vez de concatenar no rotulo de proposito: o rotulo precisa
-// seguir sendo o primeiro filho do <label>, que e como registration-entry-
-// interaction.test.mjs localiza cada campo. Juntar os dois numa string so
-// quebra aquele teste — e quebrou, no primeiro CI desta correcao.
-function sufixoObrigatorio(required: boolean) {
-  return required ? ' *' : '';
-}
-
 type Field = { code: string; label: string; type: string; required: boolean; help?: string; options?: Array<{ id: string; label: string }>; appliesToCategoryIds?: string[] };
 type Lot = { id: string; name: string; priceCents: number; remaining: number | null; endsAt: string };
 type Category = { id: string; name: string; description: string | null; proofRequirement: string; lots: Lot[] };
