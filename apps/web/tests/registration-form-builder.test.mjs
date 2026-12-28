@@ -105,3 +105,7 @@ test('editor de opções oferece teclado, foco, alvos de toque e reflow mobile',
   assert.match(builder, /type="button"/u);
   assert.match(builder, /autoFocus=\{focusOptionId === option\.id\}/u);
 });
+
+test('caixas de seleção da prévia mantêm tamanho fixo', () => {
+  assert.match(css, /\.previewField input\[type=checkbox\], \.previewField input\[type=radio\] \{ width: 1\.25rem; height: 1\.25rem;/u);
+});

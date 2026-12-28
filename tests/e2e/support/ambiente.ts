@@ -1,3 +1,5 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Locator, Page, TestInfo } from '@playwright/test';
 
 /** Credenciais e identificadores vem do ambiente; nunca ficam no repositorio. */
@@ -14,18 +16,65 @@ export const temAutenticacao = Boolean(ambiente.email && ambiente.senha && ambie
 export const temEventoPublico = Boolean(ambiente.eventoSlug);
 export const temEventoPago = Boolean(ambiente.eventoSlugPago);
 
-/** Login real pela interface. Falha ruidosamente: sessao ausente invalida o teste. */
+type Sessao = { token: string; usuario: string; destino: string };
+
+function arquivoDaSessao(): string | null {
+  const diretorio = process.env.EVOLVIA_E2E_SESSAO_DIR;
+  return diretorio ? join(diretorio, 'sessao.json') : null;
+}
+
+/**
+ * Abre a sessao do organizador. O primeiro acesso da execucao faz login real
+ * pela interface; os seguintes reaproveitam essa sessao, porque
+ * /auth/login aceita no maximo 8 tentativas por conta a cada 15 minutos.
+ * Falha ruidosamente: sessao ausente invalida o teste.
+ */
 export async function entrar(page: Page): Promise<void> {
+  const arquivo = arquivoDaSessao();
   await page.goto('/login');
+
+  if (arquivo && existsSync(arquivo)) {
+    const sessao = JSON.parse(readFileSync(arquivo, 'utf8')) as Sessao;
+    await page.evaluate(({ token, usuario }) => {
+      localStorage.setItem('evolvia_token', token);
+      localStorage.setItem('evolvia_user', usuario);
+    }, sessao);
+    await page.goto(sessao.destino);
+    return;
+  }
+
   await page.getByLabel(/e-?mail/iu).fill(ambiente.email);
   await page.getByLabel('Senha', { exact: true }).fill(ambiente.senha);
   await page.getByRole('button', { name: /entrar|acessar/iu }).click();
   await page.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 30_000 });
+
+  if (!arquivo) return;
+  const dados = await page.evaluate(() => ({
+    token: localStorage.getItem('evolvia_token'),
+    usuario: localStorage.getItem('evolvia_user'),
+  }));
+  if (dados.token && dados.usuario) {
+    const sessao: Sessao = { token: dados.token, usuario: dados.usuario, destino: new URL(page.url()).pathname };
+    writeFileSync(arquivo, JSON.stringify(sessao), { mode: 0o600 });
+  }
+}
+
+/** Alertas da aplicacao, sem o anunciador de rota que o Next.js injeta em toda pagina. */
+export function alertasDaAplicacao(page: Page): Locator {
+  return page.locator('[role="alert"]:not(#__next-route-announcer__)');
+}
+
+/** Lista dos campos da etiqueta; o painel tem outras listas ordenadas. */
+export const LISTA_DE_CAMPOS_DA_ETIQUETA = 'ol:has(button[aria-label^="Descer "])';
+
+export function camposDaEtiqueta(page: Page): Locator {
+  return page.locator(`${LISTA_DE_CAMPOS_DA_ETIQUETA} > li`);
 }
 
 export async function abrirEtiquetas(page: Page): Promise<void> {
-  await page.goto(`/eventos/${encodeURIComponent(ambiente.eventoId)}/painel/check-in#etiquetas`);
+  await page.goto(`/eventos/${encodeURIComponent(ambiente.eventoId)}/painel/check-in/etiquetas`);
   await page.getByRole('heading', { name: /configura(ç|c)(ã|a)o de etiquetas/iu }).waitFor();
+  await camposDaEtiqueta(page).first().waitFor();
 }
 
 /**
@@ -122,9 +171,19 @@ async function inspecionar(
     for (const el of Array.from(base.querySelectorAll(consulta))) {
       if (!visivel(el)) continue;
       const r = el.getBoundingClientRect();
-      const largura = Math.round(r.width);
-      const altura = Math.round(r.height);
+      let largura = Math.round(r.width);
+      let altura = Math.round(r.height);
       const direita = Math.round(r.right);
+      if (modo === 'alvos') {
+        // O rotulo associado tambem ativa o controle e compoe o alvo.
+        for (const rotulo of Array.from((el as HTMLInputElement).labels ?? [])) {
+          const area = rotulo.getBoundingClientRect();
+          if (area.width >= largura && area.height >= altura) {
+            largura = Math.round(area.width);
+            altura = Math.round(area.height);
+          }
+        }
+      }
       const interessa = modo === 'transbordo'
         ? r.right > limiteDireito
         : largura < 44 || altura < 44;

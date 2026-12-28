@@ -244,6 +244,13 @@ export async function verificarWcagSemAxe(
     )).filter(visivel);
     for (const el of controles) {
       const estilo = getComputedStyle(el);
+      // 1.4.11 isenta controles inativos e os desenhados pelo navegador.
+      if ((el as HTMLInputElement).disabled) continue;
+      const tipo = (el as HTMLInputElement).type;
+      if ((tipo === 'checkbox' || tipo === 'radio') && estilo.appearance !== 'none') continue;
+      // Botao identificado pelo proprio texto nao depende da borda.
+      const ehBotao = el.tagName === 'BUTTON' || el.getAttribute('role') === 'button';
+      if (ehBotao && (el.textContent ?? '').trim()) continue;
       const largura = parseFloat(estilo.borderTopWidth);
       if (!largura || estilo.borderTopStyle === 'none') continue;
       const borda = lerCor(estilo.borderTopColor);
@@ -271,6 +278,12 @@ export async function verificarWcagSemAxe(
     // ---- 2.5.8 alvo de toque ------------------------------------------------
     for (const el of controles) {
       const r = el.getBoundingClientRect();
+      // O rotulo associado tambem ativa o controle e compoe o alvo.
+      const rotulos = Array.from((el as HTMLInputElement).labels ?? []);
+      if (rotulos.some((rotulo) => {
+        const area = rotulo.getBoundingClientRect();
+        return area.width >= 24 && area.height >= 24;
+      })) continue;
       if (r.width < 24 || r.height < 24) {
         const nome = el.getAttribute('aria-label')
           || el.closest('label')?.textContent?.trim()

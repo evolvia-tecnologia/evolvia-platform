@@ -26,9 +26,15 @@ Aqui os testes exercitam a interface real, em navegador real.
 | `EVOLVIA_E2E_BASE_URL` | sim | URL do ambiente. Sem ela nada roda. |
 | `EVOLVIA_E2E_EMAIL` | para `@autenticado` | Conta de organizador |
 | `EVOLVIA_E2E_SENHA` | para `@autenticado` | Senha |
-| `EVOLVIA_E2E_EVENTO_ID` | para `@autenticado` | Evento com credenciamento ativo |
+| `EVOLVIA_E2E_EVENTO_ID` | para `@autenticado` | ID interno de um evento presencial com credenciamento ativo |
 | `EVOLVIA_E2E_EVENTO_SLUG` | para evento público | Evento publicado |
-| `EVOLVIA_E2E_EVENTO_SLUG_PAGO` | para compra múltipla | Evento publicado e pago |
+| `EVOLVIA_E2E_EVENTO_SLUG_PAGO` | para compra múltipla | Evento publicado e pago, com PDF dos termos, política de reembolso publicada e pagamento habilitado |
+| `EVOLVIA_E2E_EVENTO_ONLINE_ID` | para Transmissão | Evento online ou híbrido |
+| `EVOLVIA_E2E_EVENTO_IMPRESSAO_ID` | opcional | Evento publicado com inscrição confirmada; sem ela, usa `EVOLVIA_E2E_EVENTO_ID` |
+| `EVOLVIA_E2E_PERMITIR_ESCRITA_LEGAL` | para gravar dados legais | `1` autoriza sobrescrever o perfil legal da organização de teste; exigida pelo workflow de homologação |
+
+O login pela interface acontece uma vez por execução. Os demais casos reaproveitam
+essa sessão, guardada num diretório temporário privado que é apagado ao final.
 
 Os blocos sem variável são **ignorados com motivo explícito**, nunca aprovados
 em silêncio.

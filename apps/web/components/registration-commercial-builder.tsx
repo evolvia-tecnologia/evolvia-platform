@@ -1,5 +1,6 @@
 'use client';
 
+import { defaultLotEnd } from '../lib/registration-lot-period';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
@@ -78,11 +79,10 @@ function hydrateCategories(categories: Category[]) {
   }));
 }
 
-function initialPeriod() {
+function initialPeriod(eventEndDate?: string | null) {
   const startsAt = new Date();
   startsAt.setMinutes(startsAt.getMinutes() - startsAt.getMinutes() % 15, 0, 0);
-  const endsAt = new Date(startsAt);
-  endsAt.setDate(endsAt.getDate() + 7);
+  const endsAt = defaultLotEnd(startsAt, eventEndDate);
   return { startsAt: localDateTime(startsAt.toISOString()), endsAt: localDateTime(endsAt.toISOString()) };
 }
 
@@ -92,11 +92,11 @@ function nextAvailableIndex(codes: string[], prefix: string) {
   return index;
 }
 
-function newLot(index: number): Lot {
+function newLot(index: number, eventEndDate?: string | null): Lot {
   return {
     code: `lote_${index + 1}`,
     name: `Lote ${index + 1}`,
-    ...initialPeriod(),
+    ...initialPeriod(eventEndDate),
     quantity: null,
     priceCents: 0,
     priceInput: '0,00',
@@ -105,7 +105,7 @@ function newLot(index: number): Lot {
   };
 }
 
-function newCategory(index: number): Category {
+function newCategory(index: number, eventEndDate?: string | null): Category {
   return {
     code: `categoria_${index + 1}`,
     name: `Categoria ${index + 1}`,
@@ -114,7 +114,7 @@ function newCategory(index: number): Category {
     proofRequirement: 'NONE',
     active: true,
     sortOrder: index,
-    lots: [newLot(0)],
+    lots: [newLot(0, eventEndDate)],
   };
 }
 
@@ -228,7 +228,7 @@ export default function RegistrationCommercialBuilder({ eventId }: { eventId: st
   function addCategory() {
     setCategories((current) => [
       ...current,
-      newCategory(nextAvailableIndex(current.map((category) => category.code), 'categoria')),
+      newCategory(nextAvailableIndex(current.map((category) => category.code), 'categoria'), payload?.event.endDate),
     ]);
   }
   const saveButton = (
@@ -277,7 +277,7 @@ export default function RegistrationCommercialBuilder({ eventId }: { eventId: st
         {categories.length === 0 && <div className={styles.empty}>
           <h3>Comece pela primeira categoria</h3>
           <p>Exemplos: Participante, Estudante, Profissional ou Convidado.</p>
-          <button className={styles.primary} type="button" onClick={() => setCategories([newCategory(0)])}>Criar primeira categoria</button>
+          <button className={styles.primary} type="button" onClick={() => setCategories([newCategory(0, payload.event.endDate)])}>Criar primeira categoria</button>
         </div>}
 
         <div className={styles.categories}>
@@ -317,7 +317,7 @@ export default function RegistrationCommercialBuilder({ eventId }: { eventId: st
               </fieldset>)}
             </div>
             <div className={styles.lotActions}>
-              <button className={styles.secondary} type="button" onClick={() => updateCategory(categoryIndex, { lots: [...category.lots, newLot(nextAvailableIndex(category.lots.map((lot) => lot.code), 'lote'))] })}>Adicionar lote</button>
+              <button className={styles.secondary} type="button" onClick={() => updateCategory(categoryIndex, { lots: [...category.lots, newLot(nextAvailableIndex(category.lots.map((lot) => lot.code), 'lote'), payload.event.endDate)] })}>Adicionar lote</button>
             </div>
           </fieldset>)}
         </div>

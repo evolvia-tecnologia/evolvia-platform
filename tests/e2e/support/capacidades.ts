@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
+import { camposDaEtiqueta } from './ambiente';
 
 /**
  * Deteccao de capacidade da versao implantada.
@@ -86,7 +87,7 @@ async function presente(alvo: Locator, teto = TETO): Promise<boolean> {
 export async function temBarraDeFormatacao(page: Page): Promise<Capacidade> {
   return {
     nome: 'barra de formatacao da etiqueta (alinhamento, negrito, cor, fonte, tamanho)',
-    presente: await presente(page.locator('ol li').first().getByLabel(/alinhamento de/iu)),
+    presente: await presente(camposDaEtiqueta(page).first().getByLabel(/alinhamento de/iu)),
     origem: 'PR #614',
   };
 }

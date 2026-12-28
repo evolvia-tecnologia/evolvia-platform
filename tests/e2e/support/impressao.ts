@@ -77,9 +77,25 @@ const PREVIA = 'Prévia da etiqueta';
 const SUPERFICIE = 'Etiqueta para impressão';
 const BOTAO = /^imprimir etiqueta$/iu;
 
+function credencial(page: Page) {
+  return page.getByRole('region', { name: 'Credencial para impressão' });
+}
+
+/** Seleciona a primeira inscricao confirmada da lista de impressao. */
+export async function selecionarCredencial(page: Page): Promise<void> {
+  const lista = page.getByRole('table', { name: /confer(ê|e)ncia de participantes/iu });
+  const disponivel = lista.getByRole('button', { name: BOTAO, disabled: false }).first();
+  await expect(disponivel,
+    'o evento de impressao precisa estar publicado e ter uma inscricao confirmada. '
+    + 'Use EVOLVIA_E2E_EVENTO_IMPRESSAO_ID quando o evento principal estiver em configuracao.')
+    .toBeVisible({ timeout: 20_000 });
+  await disponivel.click();
+  await expect(credencial(page)).toBeVisible({ timeout: 20_000 });
+}
+
 /** Mede as quatro camadas no estado atual da tela. */
 export async function medirCamadas(page: Page, chamadas: string[]): Promise<Camadas> {
-  const previa = page.getByLabel(PREVIA).first();
+  const previa = credencial(page).getByLabel(PREVIA).first();
   await expect(previa,
     `a tela precisa mostrar "${PREVIA}" para que este teste tenha o que medir. `
     + 'Se nao mostra, o crachá nao foi selecionado e a verificacao do gate nao '
@@ -106,9 +122,9 @@ export async function medirCamadas(page: Page, chamadas: string[]): Promise<Cama
   return {
     fitWarning: fit === 'true',
     avisoVisivel: await page.getByRole('alert')
-      .filter({ hasText: /pode n(ã|a)o caber|n(ã|a)o est(á|a) dispon(í|i)vel|sem campos preenchidos/iu })
+      .filter({ hasText: /n(ã|a)o fica leg(í|i)vel|n(ã|a)o comportam|c(ó|o)digo de barras inv(á|a)lido|pode n(ã|a)o caber|n(ã|a)o est(á|a) dispon(í|i)vel|sem campos preenchidos/iu })
       .first().isVisible().catch(() => false),
-    botaoDesabilitado: await page.getByRole('button', { name: BOTAO }).first().isDisabled(),
+    botaoDesabilitado: await credencial(page).getByRole('button', { name: BOTAO }).isDisabled(),
     superficieMontada: await page.getByLabel(SUPERFICIE).count(),
     guardaDeMidia: await page.locator('style[data-evolvia-invalid-label-print-guard]').count(),
     atalhoBloqueado,
@@ -118,7 +134,7 @@ export async function medirCamadas(page: Page, chamadas: string[]): Promise<Cama
 
 /** Aciona o botão de impressão, mesmo desabilitado, para provar que nada sai. */
 export async function tentarImprimir(page: Page): Promise<void> {
-  const botao = page.getByRole('button', { name: BOTAO }).first();
+  const botao = credencial(page).getByRole('button', { name: BOTAO });
   // `force` de propósito: um botao desabilitado nao recebe clique real, e o que
   // se quer provar e que nem forcando sai impressao.
   await botao.click({ force: true }).catch(() => { /* desabilitado: esperado */ });

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import {
-  abrirEtiquetas, alvosDeToque, anexarJson, culpadosDeTransbordo,
+  abrirEtiquetas, alvosDeToque, camposDaEtiqueta, LISTA_DE_CAMPOS_DA_ETIQUETA, anexarJson, culpadosDeTransbordo,
   entrar, indicadorDeFoco, semRolagemHorizontal, temAutenticacao,
 } from '../support/ambiente';
 import { varrerAcessibilidade } from '../support/acessibilidade';
@@ -23,7 +23,7 @@ test.describe('Editor de etiquetas por categoria @autenticado', () => {
   // ---- presentes na base do #625 (develop): assercao integral ---------------
 
   test('campos, ordem e persistencia da selecao @gate-etiqueta', async ({ page }) => {
-    const itens = page.locator('ol li');
+    const itens = camposDaEtiqueta(page);
     await expect(itens.first()).toBeVisible();
     const antes = await itens.allInnerTexts();
     expect(antes.length, 'o modelo inicial precisa trazer campos').toBeGreaterThan(1);
@@ -40,19 +40,23 @@ test.describe('Editor de etiquetas por categoria @autenticado', () => {
     // Persistencia real: so o servidor confirma. Recarregar prova a gravacao.
     await page.reload();
     await expect(page.getByRole('heading', { name: /configura(ç|c)(ã|a)o de etiquetas/iu })).toBeVisible();
-    await expect(itens.first(), 'a ordem salva precisa sobreviver ao recarregamento').toHaveText(depois[0]);
+    await expect.poll(async () => (await itens.allInnerTexts())[0],
+      { message: 'a ordem salva precisa sobreviver ao recarregamento' }).toBe(depois[0]);
   });
 
   test('restaurar padrao devolve o modelo inicial', async ({ page }) => {
     await page.getByRole('button', { name: /^remover /iu }).first().click();
-    const reduzido = await page.locator('ol li').count();
+    const reduzido = await camposDaEtiqueta(page).count();
     await page.getByRole('button', { name: /restaurar padr(ã|a)o/iu }).click();
-    expect(await page.locator('ol li').count(), 'restaurar precisa recompor os campos').toBeGreaterThan(reduzido);
+    expect(await camposDaEtiqueta(page).count(), 'restaurar precisa recompor os campos').toBeGreaterThan(reduzido);
   });
 
   test('a previa da etiqueta acompanha os campos escolhidos', async ({ page }) => {
     const previa = page.getByLabel('Prévia da etiqueta');
     await expect(previa).toBeVisible();
+    // Sem modelo salvo a previa mostra a etiqueta historica ate a primeira edicao.
+    const preparar = page.getByRole('button', { name: 'Preparar modelo padrão desta categoria' });
+    if (await preparar.count()) await preparar.click();
     const linhasAntes = await previa.locator('p').count();
     await page.getByRole('button', { name: /^remover /iu }).first().click();
     await expect(previa.locator('p')).toHaveCount(linhasAntes - 1);
@@ -101,9 +105,9 @@ test.describe('Editor de etiquetas por categoria @autenticado', () => {
       + JSON.stringify(foco.depois)).not.toEqual([]);
 
     // Operacao real: Enter precisa reordenar, nao so deixar a lista visivel.
-    const antes = await page.locator('ol li').allInnerTexts();
+    const antes = await camposDaEtiqueta(page).allInnerTexts();
     await page.keyboard.press('Enter');
-    const depois = await page.locator('ol li').allInnerTexts();
+    const depois = await camposDaEtiqueta(page).allInnerTexts();
     expect(depois[0],
       'Enter no botao "descer" precisa reordenar de verdade; conferir apenas '
       + 'que a lista continua visivel passaria sem o teclado operar nada')
@@ -116,7 +120,9 @@ test.describe('Editor de etiquetas por categoria @autenticado', () => {
     const capacidade = await temBarraDeFormatacao(page);
     test.skip(!capacidade.presente, motivoDeSkip(capacidade));
 
-    const primeiro = page.locator('ol li').first();
+    // Parte do modelo padrao para que cada execucao altere e salve de fato.
+    await page.getByRole('button', { name: /restaurar padr(ã|a)o/iu }).click();
+    const primeiro = camposDaEtiqueta(page).first();
     const alinhamento = primeiro.getByLabel(/alinhamento de/iu);
     const negrito = primeiro.getByRole('checkbox', { name: /negrito/iu });
     const cor = primeiro.getByLabel(/cor de/iu);
@@ -137,7 +143,7 @@ test.describe('Editor de etiquetas por categoria @autenticado', () => {
 
     await page.reload();
     await expect(page.getByRole('heading', { name: /configura(ç|c)(ã|a)o de etiquetas/iu })).toBeVisible();
-    const recarregado = page.locator('ol li').first();
+    const recarregado = camposDaEtiqueta(page).first();
     await expect(recarregado.getByLabel(/alinhamento de/iu)).toHaveValue('center');
     await expect(recarregado.getByRole('checkbox', { name: /negrito/iu })).toBeChecked();
     await expect(recarregado.getByLabel(/cor de/iu)).toHaveValue('#1d4ed8');
@@ -149,7 +155,8 @@ test.describe('Editor de etiquetas por categoria @autenticado', () => {
     const capacidade = await temBarraDeFormatacao(page);
     test.skip(!capacidade.presente, motivoDeSkip(capacidade));
 
-    const primeiro = page.locator('ol li').first();
+    await page.getByRole('button', { name: /restaurar padr(ã|a)o/iu }).click();
+    const primeiro = camposDaEtiqueta(page).first();
     await primeiro.getByLabel(/alinhamento de/iu).selectOption('right');
     await primeiro.getByRole('checkbox', { name: /negrito/iu }).check();
     await primeiro.getByLabel(/cor de/iu).selectOption('#be123c');
@@ -179,7 +186,7 @@ test.describe('Editor de etiquetas por categoria @autenticado', () => {
    * anexo. Agora cada linha vem marcada e o anexo diz qual limiar e qual.
    */
   test('alvos de toque atendem ao minimo @a11y', async ({ page }, testInfo) => {
-    const abaixoDaMeta = await alvosDeToque(page, 'ol');
+    const abaixoDaMeta = await alvosDeToque(page, LISTA_DE_CAMPOS_DA_ETIQUETA);
     const reprovados = abaixoDaMeta.filter((c) => c.abaixoDe24);
     await anexarJson(testInfo, 'alvos-de-toque.json', {
       norma: '2.5.8 (AA): 24x24 CSS px -- reprova',

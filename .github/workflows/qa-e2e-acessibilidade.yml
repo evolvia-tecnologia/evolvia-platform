@@ -92,16 +92,26 @@ jobs:
           EVOLVIA_E2E_EVENTO_ONLINE_ID: ${{ vars.EVOLVIA_E2E_EVENTO_ONLINE_ID }}
           EVOLVIA_E2E_EVENTO_SLUG: ${{ vars.EVOLVIA_E2E_EVENTO_SLUG }}
           EVOLVIA_E2E_EVENTO_SLUG_PAGO: ${{ vars.EVOLVIA_E2E_EVENTO_SLUG_PAGO }}
+          EVOLVIA_E2E_EVENTO_IMPRESSAO_ID: ${{ vars.EVOLVIA_E2E_EVENTO_IMPRESSAO_ID }}
+          EVOLVIA_E2E_PERMITIR_ESCRITA_LEGAL: ${{ vars.EVOLVIA_E2E_PERMITIR_ESCRITA_LEGAL }}
         run: |
           test -s tests/e2e/package-lock.json || { echo "::error::package-lock.json nao versionado"; exit 1; }
           node - <<'NODE'
           const keys = ['EVOLVIA_E2E_BASE_URL','EVOLVIA_E2E_DECLARED_DEPLOY_SHA','EVOLVIA_E2E_EMAIL','EVOLVIA_E2E_SENHA','EVOLVIA_E2E_EVENTO_ID','EVOLVIA_E2E_EVENTO_ONLINE_ID','EVOLVIA_E2E_EVENTO_SLUG','EVOLVIA_E2E_EVENTO_SLUG_PAGO'];
+          const problems = [];
           const missing = keys.filter((key) => !process.env[key]);
-          if (missing.length) { console.error('::error::Fixtures/segredos ausentes: ' + missing.join(', ')); process.exit(1); }
+          if (missing.length) problems.push('Fixtures/segredos ausentes: ' + missing.join(', '));
           const invalidSlugs = ['EVOLVIA_E2E_EVENTO_SLUG', 'EVOLVIA_E2E_EVENTO_SLUG_PAGO']
-            .filter((key) => !/^[a-z0-9-]+$/u.test(process.env[key]));
-          if (invalidSlugs.length) {
-            console.error('::error::Informe apenas o slug de evento de teste em: ' + invalidSlugs.join(', '));
+            .filter((key) => process.env[key] && !/^[a-z0-9-]+$/u.test(process.env[key]));
+          if (invalidSlugs.length) problems.push('Informe apenas o slug de evento de teste em: ' + invalidSlugs.join(', '));
+          const invalidIds = ['EVOLVIA_E2E_EVENTO_ID', 'EVOLVIA_E2E_EVENTO_ONLINE_ID', 'EVOLVIA_E2E_EVENTO_IMPRESSAO_ID']
+            .filter((key) => process.env[key] && !/^[a-z0-9_-]+$/iu.test(process.env[key]));
+          if (invalidIds.length) problems.push('Informe apenas o ID interno do evento de teste em: ' + invalidIds.join(', '));
+          if (process.env.EVOLVIA_E2E_PERMITIR_ESCRITA_LEGAL !== '1') {
+            problems.push('Defina EVOLVIA_E2E_PERMITIR_ESCRITA_LEGAL=1 para uma organizacao ficticia; sem isso a suite completa termina com skip');
+          }
+          if (problems.length) {
+            for (const problem of problems) console.error('::error::' + problem);
             process.exit(1);
           }
           if (!/^[0-9a-f]{40}$/i.test(process.env.EVOLVIA_E2E_DECLARED_DEPLOY_SHA || '')) {
@@ -129,6 +139,8 @@ jobs:
           EVOLVIA_E2E_EVENTO_ONLINE_ID: ${{ vars.EVOLVIA_E2E_EVENTO_ONLINE_ID }}
           EVOLVIA_E2E_EVENTO_SLUG: ${{ vars.EVOLVIA_E2E_EVENTO_SLUG }}
           EVOLVIA_E2E_EVENTO_SLUG_PAGO: ${{ vars.EVOLVIA_E2E_EVENTO_SLUG_PAGO }}
+          EVOLVIA_E2E_EVENTO_IMPRESSAO_ID: ${{ vars.EVOLVIA_E2E_EVENTO_IMPRESSAO_ID }}
+          EVOLVIA_E2E_PERMITIR_ESCRITA_LEGAL: ${{ vars.EVOLVIA_E2E_PERMITIR_ESCRITA_LEGAL }}
         run: npm test
       - name: Rejeitar suite vazia ou com skips
         id: validar_resultado

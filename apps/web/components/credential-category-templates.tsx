@@ -316,7 +316,7 @@ export default function CredentialCategoryTemplates({
               </button>
             </div>
           </div>
-          <aside className={styles.preview} aria-label="Prévia do crachá da categoria">
+          <aside className={styles.preview} aria-label="Prévia do crachá da categoria" tabIndex={0}>
             <h4>Prévia única da impressão · {selectedCategory?.name}</h4>
             <p role="status">{isEditing
               ? 'Rascunho não salvo. A impressão continua usando a configuração anterior até você salvar este modelo.'

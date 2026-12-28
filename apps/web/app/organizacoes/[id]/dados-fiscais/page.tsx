@@ -4,21 +4,15 @@ import Link from 'next/link';
 import { FormEvent, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { ApiError, api, getToken } from '../../../../lib/api';
+import {
+  EMPTY_LEGAL_PROFILE as empty,
+  editableLegalProfile,
+  legalProfilePayload,
+  type LegalProfile as Profile,
+} from '../../../../lib/organization-legal-profile';
 import styles from './page.module.css';
 
-type Kind = 'PERSON' | 'COMPANY';
-type Profile = {
-  kind: Kind; legalName: string; tradeName: string | null; taxId: string;
-  contactEmail: string; postalCode: string; street: string; number: string;
-  complement: string | null; district: string; city: string; state: string;
-  asaasWalletId: string | null;
-};
 type Response = { profile: Profile | null; revision: number; verified: false };
-const empty: Profile = {
-  kind: 'COMPANY', legalName: '', tradeName: '', taxId: '', contactEmail: '',
-  postalCode: '', street: '', number: '', complement: '', district: '', city: '', state: '',
-  asaasWalletId: '',
-};
 
 export default function OrganizationLegalPage() {
   const { id } = useParams<{ id: string }>();
@@ -39,7 +33,7 @@ export default function OrganizationLegalPage() {
     setLoading(true);
     api<Response>(`/organizations/${encodeURIComponent(id)}/legal-profile`)
       .then((result) => {
-        if (result.profile) setProfile(result.profile);
+        if (result.profile) setProfile(editableLegalProfile(result.profile));
         setRevision(result.revision);
       })
       .catch((reason) => { setLoadFailed(true); setError(reason instanceof Error ? reason.message : 'Não foi possível carregar os dados da organização.'); })
@@ -57,9 +51,9 @@ export default function OrganizationLegalPage() {
     setSaving(true); setError(''); setSaved(false);
     try {
       const result = await api<Response>(`/organizations/${encodeURIComponent(id)}/legal-profile`, {
-        method: 'PUT', body: JSON.stringify({ ...profile, expectedRevision: revision }),
+        method: 'PUT', body: JSON.stringify(legalProfilePayload(profile, revision)),
       });
-      if (result.profile) setProfile(result.profile);
+      if (result.profile) setProfile(editableLegalProfile(result.profile));
       setRevision(result.revision);
       setSaved(true);
     } catch (reason) {

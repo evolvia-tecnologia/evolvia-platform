@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { ambiente, anexarJson, entrar, temAutenticacao } from '../support/ambiente';
 import {
-  espiarImpressao, medirCamadas, tentarImprimir, verificarEspiao,
+  espiarImpressao, medirCamadas, selecionarCredencial, tentarImprimir, verificarEspiao,
 } from '../support/impressao';
 
 /**
@@ -48,12 +48,14 @@ test.describe('Bloqueio de impressao de etiqueta ilegivel @autenticado', () => {
     const { chamadas } = await espiarImpressao(page);
 
     await entrar(page);
-    await page.goto(`/eventos/${encodeURIComponent(ambiente.eventoId)}/painel/check-in#impressao`);
+    const eventoId = process.env.EVOLVIA_E2E_EVENTO_IMPRESSAO_ID || ambiente.eventoId;
+    await page.goto(`/eventos/${encodeURIComponent(eventoId)}/painel/check-in/impressao`);
 
     // Primeiro prova que o instrumento funciona. Sem isto, qualquer "0 chamadas"
     // seria inconclusivo -- foi o furo que me pegou na primeira medicao.
     await verificarEspiao(page, chamadas);
 
+    await selecionarCredencial(page);
     const antes = await medirCamadas(page, chamadas);
     await tentarImprimir(page);
     const depois = await medirCamadas(page, chamadas);

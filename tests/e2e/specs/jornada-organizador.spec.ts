@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { anexarJson, temAutenticacao } from '../support/ambiente';
+import { alertasDaAplicacao, anexarJson, temAutenticacao } from '../support/ambiente';
 import {
-  abrirPainel, eventos, ficticio, painel, pdfFicticio,
+  abrirOperacaoDoEvento, abrirPainel, eventos, ficticio, painel, pdfFicticio,
   reabrirComNovaSessao, temEventoOnline, temEventoPresencial,
 } from '../support/organizador';
 
@@ -63,8 +63,19 @@ function nomeDoLote(page: Page, categoria = 1, lote = 1): Locator {
  */
 async function garantirCategoriaEmEdicao(page: Page): Promise<void> {
   const primeira = page.getByRole('button', { name: 'Criar primeira categoria' });
-  if (await primeira.count()) { await primeira.click(); return; }
   const adicionar = page.getByRole('button', { name: 'Adicionar categoria' }).first();
+  await expect(primeira.or(adicionar).first()).toBeVisible();
+  if (await primeira.count()) { await primeira.click(); return; }
+  // Descarta categorias criadas por execucoes anteriores desta jornada, para
+  // que o evento de teste nao acumule itens ate o limite de 100.
+  const grupos = page.getByRole('group', { name: /^Categoria \d+$/u });
+  for (let indice = await grupos.count(); indice >= 1; indice -= 1) {
+    const grupo = grupoCategoria(page, indice);
+    const nome = await grupo.getByLabel('Nome', { exact: true }).first().inputValue();
+    if (/^Corrida 5km-TESTE-\d+$/u.test(nome)) {
+      await grupo.getByRole('button', { name: 'Remover categoria', exact: true }).click();
+    }
+  }
   await expect(adicionar, 'a tela precisa oferecer "Adicionar categoria" ou "Criar primeira categoria"')
     .toBeVisible();
   await adicionar.click();
@@ -88,7 +99,7 @@ test.describe('Jornada 1 — fundacao, categoria e termos @autenticado @jornada'
     await garantirCategoriaEmEdicao(page);
 
     const indice = await page.getByRole('group', { name: /^Categoria \d+$/u }).count();
-    (await nomeDaCategoria(page, indice)).fill(nomeCategoria);
+    await (await nomeDaCategoria(page, indice)).fill(nomeCategoria);
     await nomeDoLote(page, indice, 1).fill(nomeLote);
 
     // O botao so habilita quando ha mudanca pendente (canSave = dirty && ...).
@@ -98,14 +109,16 @@ test.describe('Jornada 1 — fundacao, categoria e termos @autenticado @jornada'
 
     // O componente confirma por role=status; erro vem por role=alert.
     await expect(page.getByRole('status').filter({ hasText: /salvos/iu })).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(alertasDaAplicacao(page)).toHaveCount(0);
 
     // Persistencia real: sessao limpa, login de novo, o dado tem de voltar do servidor.
     await reabrirComNovaSessao(page, painel.categoriasLotes(id));
-    await expect(page.getByText(nomeCategoria, { exact: false }),
+    // Os nomes ficam nos valores dos campos, nao em texto solto.
+    await expect(grupoCategoria(page, indice),
       'a categoria precisa sobreviver a um novo login').toBeVisible({ timeout: 20_000 });
-    await expect(page.getByText(nomeLote, { exact: false }),
-      'o lote precisa sobreviver a um novo login').toBeVisible({ timeout: 20_000 });
+    await expect(await nomeDaCategoria(page, indice)).toHaveValue(nomeCategoria);
+    await expect(nomeDoLote(page, indice, 1),
+      'o lote precisa sobreviver a um novo login').toHaveValue(nomeLote);
     await anexarJson(testInfo, 'jornada-1.json', { eventoId: id, nomeCategoria, nomeLote });
   });
 
@@ -269,7 +282,9 @@ test.describe('Jornada 3 — evento presencial nao oferece Transmissao @autentic
 
   test('jornada-3: evento presencial nao oferece Transmissao na sidebar @gate-permissao', async ({ page }) => {
     await abrirPainel(page, painel.visaoGeral(eventos.presencial));
-    const navegacao = page.getByRole('navigation', { name: /navega(ç|c)(ã|a)o do evento/iu });
+    // O grupo comeca recolhido: sem abri-lo, a ausencia nao provaria nada.
+    const navegacao = await abrirOperacaoDoEvento(page);
+    await expect(navegacao.getByRole('link', { name: /^Credenciamento/u })).toBeVisible();
     await expect(navegacao.getByRole('link', { name: /transmiss(ã|a)o/iu }),
       'evento presencial nao deve oferecer Transmissao no menu').toHaveCount(0);
   });
@@ -278,21 +293,21 @@ test.describe('Jornada 3 — evento presencial nao oferece Transmissao @autentic
     await abrirPainel(page, painel.visaoGeral(eventos.presencial));
     const resposta = await page.goto(painel.transmissao(eventos.presencial));
     const status = resposta?.status() ?? 0;
-    const recusaVisivel = await page.getByRole('alert').filter({
+    if (status >= 400) return;
+    // O painel carrega no cliente; esperar o aviso em vez de contar na hora.
+    await expect(page.getByRole('alert').filter({
       hasText: /indispon(í|i)vel|n(ã|a)o dispon(í|i)vel|somente.*online|h(í|i)brido/iu,
-    }).count();
-    expect(status >= 400 || recusaVisivel > 0,
-      `acesso direto deveria ser recusado; status=${status}, aviso=${recusaVisivel}`).toBe(true);
+    }), `acesso direto deveria ser recusado; status=${status}`).toBeVisible();
   });
 
   test('jornada-3: Totens aparece dentro de Credenciamento', async ({ page }) => {
     await abrirPainel(page, painel.visaoGeral(eventos.presencial));
-    // Conferido: event-workspace.tsx tem role="group" aria-label="Secretaria e
-    // credenciamento", com Credenciamento e Totens dentro.
-    const grupo = page.getByRole('group', { name: /secretaria e credenciamento/iu });
+    // organizer-nav.ts agrupa Credenciamento e Totens em "Operação do evento".
+    const grupo = await abrirOperacaoDoEvento(page);
+    await expect(grupo.getByRole('link', { name: /^Credenciamento/u })).toBeVisible();
     const totens = grupo.getByRole('link', { name: /totens/iu });
     await expect(totens).toBeVisible();
-    await expect(totens).toHaveAttribute('href', /\/painel\/check-in#totens$/u);
+    await expect(totens).toHaveAttribute('href', /\/painel\/check-in\/totens$/u);
   });
 });
 
@@ -302,10 +317,10 @@ test.describe('Jornada 4 — evento online oferece Transmissao @autenticado @jor
 
   test('jornada-4: evento online oferece Transmissao', async ({ page }) => {
     await abrirPainel(page, painel.visaoGeral(eventos.online));
-    const navegacao = page.getByRole('navigation', { name: /navega(ç|c)(ã|a)o do evento/iu });
+    const navegacao = await abrirOperacaoDoEvento(page);
     await expect(navegacao.getByRole('link', { name: /transmiss(ã|a)o/iu })).toBeVisible();
     await abrirPainel(page, painel.transmissao(eventos.online));
-    await expect(page.getByRole('heading', { name: /transmiss(ã|a)o/iu }).first()).toBeVisible();
+    await expect(page.getByRole('heading', { name: /link para quem est(á|a) inscrito/iu })).toBeVisible();
   });
 });
 
