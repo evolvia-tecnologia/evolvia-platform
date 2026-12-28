@@ -38,7 +38,7 @@ export class AuthService {
       const result = await this.prisma.$transaction(async (tx) => {
         const user = await tx.user.create({
           data: { name, email, passwordHash },
-          select: { id: true, name: true, email: true, createdAt: true },
+          select: { id: true, name: true, email: true, createdAt: true, credentialVersion: true },
         });
         const organization = await tx.organization.create({
           data: {
@@ -75,9 +75,11 @@ export class AuthService {
         this.logger.warn(`email_verification_issue_failed status=${error instanceof HttpException ? error.getStatus() : 'unexpected'}`);
         emailVerificationSent = false;
       }
+      const { credentialVersion, ...user } = result.user;
       return {
-        ...result,
-        token: await this.jwt.signAsync({ sub: result.user.id, email: result.user.email }),
+        organization: result.organization,
+        user,
+        token: await this.jwt.signAsync({ sub: user.id, email: user.email, credentialVersion }),
         emailVerificationRequired: true,
         emailVerificationSent,
       };
@@ -94,13 +96,14 @@ export class AuthService {
     const email = dto.email.trim().toLowerCase();
     const passwordHash = await bcrypt.hash(dto.password, 12);
     try {
-      const user = await this.prisma.$transaction(async (tx) => {
+      const createdUser = await this.prisma.$transaction(async (tx) => {
         const created = await tx.user.create({
           data: { name: dto.name.trim(), email, passwordHash },
-          select: { id: true, name: true, email: true },
+          select: { id: true, name: true, email: true, credentialVersion: true },
         });
         return created;
       });
+      const { credentialVersion, ...user } = createdUser;
       let emailVerificationSent = true;
       try {
         await this.emailVerification.issue(user.id);
@@ -110,7 +113,7 @@ export class AuthService {
       }
       return {
         user,
-        token: await this.jwt.signAsync({ sub: user.id, email: user.email }),
+        token: await this.jwt.signAsync({ sub: user.id, email: user.email, credentialVersion }),
         emailVerificationRequired: true,
         emailVerificationSent,
       };
@@ -131,7 +134,7 @@ export class AuthService {
     }
     return {
       user: { id: user.id, name: user.name, email: user.email },
-      token: await this.jwt.signAsync({ sub: user.id, email: user.email }),
+      token: await this.jwt.signAsync({ sub: user.id, email: user.email, credentialVersion: user.credentialVersion }),
     };
   }
 }
