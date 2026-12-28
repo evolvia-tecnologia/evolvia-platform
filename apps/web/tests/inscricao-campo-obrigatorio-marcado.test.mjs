@@ -6,6 +6,14 @@ const formulario = readFileSync(
   new URL('../components/public-registration-form.tsx', import.meta.url),
   'utf8',
 );
+// O marcador saiu deste componente para lib/required-field-mark.ts quando as
+// outras telas da ficha — grupo e posto — precisaram dele. O contrato que
+// estes casos protegem nao mudou: marcador num lugar so, como no separado.
+// Mudou o lugar.
+const marcador = readFileSync(
+  new URL('../lib/required-field-mark.ts', import.meta.url),
+  'utf8',
+);
 
 // Observado em homologacao em 18/12/2026, no evento fictricio QA 17-12:
 // preenchi tudo menos o CPF e enviei. O formulario recusou, o foco saltou para
@@ -15,7 +23,9 @@ const formulario = readFileSync(
 // portanto obrigatorio em qualquer evento da plataforma, e parecia opcional.
 
 test('o marcador de obrigatoriedade sai de um lugar so', () => {
-  assert.match(formulario, /function sufixoObrigatorio\(required: boolean\)/u);
+  assert.match(marcador, /export function sufixoObrigatorio\(required: boolean\)/u);
+  assert.match(formulario, /from '\.\.\/lib\/required-field-mark'/u);
+  assert.doesNotMatch(formulario, /function sufixoObrigatorio\(/u);
   // Montado a mao em cada ramo e como o defeito nasceu: dois lembraram, cinco
   // esqueceram.
   assert.doesNotMatch(formulario, /\{field\.required \? ' \*' : ''\}/u);
@@ -49,7 +59,7 @@ test('o rotulo continua sendo o primeiro filho do label', () => {
   // aquele teste — e quebrou, no primeiro CI desta correcao. Por isso o
   // marcador e no separado, e nao parte da string.
   assert.doesNotMatch(formulario, /\$\{label\} \*/u);
-  assert.match(formulario, /return required \? ' \*' : '';/u);
+  assert.match(marcador, /return required \? ' \*' : '';/u);
 });
 
 test('o telefone continua marcando por conta propria', () => {
