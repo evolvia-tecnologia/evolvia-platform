@@ -105,7 +105,11 @@ services:
     networks: [evolvia-internal]
 
   web:
-    build: ./apps/web
+    build:
+      context: ./apps/web
+      args:
+        EVOLVIA_PUBLIC_BASE_URL: ${EVOLVIA_PUBLIC_BASE_URL:-http://localhost:3000}
+        EVOLVIA_PUBLIC_INDEXING: ${EVOLVIA_PUBLIC_INDEXING:-0}
     restart: unless-stopped
     environment:
       NODE_ENV: production

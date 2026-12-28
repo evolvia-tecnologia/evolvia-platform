@@ -7,6 +7,13 @@ FROM deps AS builder
 WORKDIR /app
 ARG EVOLVIA_API_INTERNAL_URL=http://api:4000
 ENV EVOLVIA_API_INTERNAL_URL=$EVOLVIA_API_INTERNAL_URL
+# Páginas estáticas gravam canonical e metadataBase no build. Sem estes
+# argumentos a imagem nasce com http://localhost:3000, mesmo que o contêiner
+# receba a URL pública depois.
+ARG EVOLVIA_PUBLIC_BASE_URL=http://localhost:3000
+ARG EVOLVIA_PUBLIC_INDEXING=0
+ENV EVOLVIA_PUBLIC_BASE_URL=$EVOLVIA_PUBLIC_BASE_URL
+ENV EVOLVIA_PUBLIC_INDEXING=$EVOLVIA_PUBLIC_INDEXING
 COPY . .
 RUN npm run typecheck
 RUN npm run build
