@@ -13,6 +13,10 @@
   transform: translateY(calc(-100% - 24px));
 }
 
+.content-skip:has(+ #conteudo-principal a.skip-link[href="#main-content"]):has(+ #conteudo-principal main#main-content[tabindex="-1"]) {
+  display: none;
+}
+
 .content-skip:focus {
   transform: translateY(0);
   outline: 3px solid var(--color-focus-on-light);

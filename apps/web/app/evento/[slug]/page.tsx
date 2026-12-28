@@ -150,7 +150,9 @@ export default async function PublicEventPage({ params }: { params: Promise<{ sl
   return <>
     <RecordPublicVisit slug={event.event.slug} />
     <a className="skip-link" href="#main-content">Pular para o conteúdo principal</a>
-    <main id="main-content" className={styles.page} tabIndex={-1}>
+    <div className={styles.page}>
+    <PublicSiteHeader current="evento" />
+    <main id="main-content" tabIndex={-1}>
     {/* A chave preserva o fiber Fragment: um filho RSC suspenso não repete a hidratação do main. */}
     <Fragment key="public-event-content">
       {jsonLd && <script
@@ -158,12 +160,11 @@ export default async function PublicEventPage({ params }: { params: Promise<{ sl
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, '\\u003c') }}
       />}
 
-    <PublicSiteHeader current="evento" />
-
       <PublicEventPresentation event={event} registrationMode={registrationMode} categories={offer?.categories ?? []} programContent={program?.activities.length ? <PublicEventProgram program={program} wide={publicProgramWideLayout(event.publication.themeConfig)} /> : null} />
       {isRunningProfile(event.event.eventType) && <PublicSportsLanding event={event} registrationOpen={registrationMode !== null} shirtSizes={registration.shirtSizes} athletePrompts={registration.athletePrompts} />}
     </Fragment>
     </main>
+    </div>
   </>;
 }
 
