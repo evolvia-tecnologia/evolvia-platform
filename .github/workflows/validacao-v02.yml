@@ -368,6 +368,16 @@ jobs:
             ps --all
           exit 1
 
+      - name: Executar o fluxo funcional
+        env:
+          EVOLVIA_API_URL: http://127.0.0.1:4000
+        run: |
+          node scripts/ci-smoke-v02.mjs
+          node scripts/ci-smoke-a4.mjs
+          node scripts/ci-smoke-a5.mjs
+          node scripts/ci-smoke-a6.mjs
+
+      # Depois do fluxo funcional: consultar /eventos antes guardaria o catálogo vazio em cache.
       - name: Conferir origem pública e volumes da inscrição
         shell: bash
         run: |
@@ -382,15 +392,6 @@ jobs:
             exec -T api cat /proc/self/mountinfo)"
           grep -Fq ' /app/data/registration-terms ' <<<"$montagens"
           grep -Fq ' /app/data/registration-category-proofs ' <<<"$montagens"
-
-      - name: Executar o fluxo funcional
-        env:
-          EVOLVIA_API_URL: http://127.0.0.1:4000
-        run: |
-          node scripts/ci-smoke-v02.mjs
-          node scripts/ci-smoke-a4.mjs
-          node scripts/ci-smoke-a5.mjs
-          node scripts/ci-smoke-a6.mjs
 
       - name: Capturar evidência visual de /eventos
         if: ${{ needs.detectar_mudancas_arm64.outputs.web == 'true' }}

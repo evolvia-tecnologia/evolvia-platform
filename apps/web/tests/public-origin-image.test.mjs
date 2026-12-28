@@ -62,3 +62,9 @@ test('termos e comprovantes da inscrição ficam em volumes persistentes', () =>
   assert.match(compose, /^  evolvia_registration_terms_data:$/mu);
   assert.match(compose, /^  evolvia_registration_proofs_data:$/mu);
 });
+
+test('a conferência do CI consulta o catálogo depois do fluxo funcional', () => {
+  const fluxo = workflow.indexOf('- name: Executar o fluxo funcional');
+  const conferencia = workflow.indexOf('- name: Conferir origem pública e volumes da inscrição');
+  assert.ok(fluxo > 0 && conferencia > fluxo);
+});
