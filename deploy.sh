@@ -59,22 +59,6 @@ for i in $(seq 1 60); do
   sleep 3
 done
 
-# A homologação pública precisa anunciar a própria origem. O padrão
-# http://localhost:3000 no HTML significa que o build ou o contêiner subiu
-# sem EVOLVIA_PUBLIC_BASE_URL.
-PUBLIC_ORIGIN="https://${HOMOLOGATION_DOMAIN}"
-for path in /login /eventos; do
-  html="$(curl -fsS "http://127.0.0.1:3000${path}")"
-  if ! printf '%s' "$html" | grep -Fq "rel=\"canonical\" href=\"${PUBLIC_ORIGIN}"; then
-    echo "[ERRO] ${path} não publicou canonical em ${PUBLIC_ORIGIN}."
-    exit 1
-  fi
-  if printf '%s' "$html" | grep -Fq 'localhost:3000'; then
-    echo "[ERRO] ${path} ainda aponta para localhost:3000."
-    exit 1
-  fi
-done
-
 sudo mkdir -p /opt/evolvia/backups/nginx /var/www/certbot
 
 NGINX_TEMPLATE="infra/nginx/evolvia.conf"

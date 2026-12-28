@@ -60,6 +60,9 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       EVOLVIA_MEDIA_ROOT: /app/data/media
       EVOLVIA_SCIENTIFIC_FILES_ROOT: /app/data/scientific-files
+      EVOLVIA_TERMS_ROOT: /app/data/registration-terms
+      EVOLVIA_CATEGORY_PROOF_ROOT: /app/data/registration-category-proofs
+      EVOLVIA_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-}
       EVOLVIA_PUBLIC_BASE_URL: ${EVOLVIA_PUBLIC_BASE_URL:-http://localhost:3000}
       EVOLVIA_CI_MODE: ${EVOLVIA_CI_MODE:-0}
       EVOLVIA_EMAIL_DELIVERY_ENDPOINT: ${EVOLVIA_EMAIL_DELIVERY_ENDPOINT:-}
@@ -89,6 +92,8 @@ services:
     volumes:
       - evolvia_media_data:/app/data/media
       - evolvia_scientific_files_data:/app/data/scientific-files
+      - evolvia_registration_terms_data:/app/data/registration-terms
+      - evolvia_registration_proofs_data:/app/data/registration-category-proofs
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -110,11 +115,13 @@ services:
       args:
         EVOLVIA_PUBLIC_BASE_URL: ${EVOLVIA_PUBLIC_BASE_URL:-http://localhost:3000}
         EVOLVIA_PUBLIC_INDEXING: ${EVOLVIA_PUBLIC_INDEXING:-0}
+        EVOLVIA_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-}
     restart: unless-stopped
     environment:
       NODE_ENV: production
       HOSTNAME: "0.0.0.0"
       PORT: "3000"
+      EVOLVIA_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-}
       EVOLVIA_PUBLIC_BASE_URL: ${EVOLVIA_PUBLIC_BASE_URL:-http://localhost:3000}
       EVOLVIA_PUBLIC_INDEXING: ${EVOLVIA_PUBLIC_INDEXING:-0}
     depends_on:
@@ -135,6 +142,8 @@ volumes:
   evolvia_redis_data:
   evolvia_media_data:
   evolvia_scientific_files_data:
+  evolvia_registration_terms_data:
+  evolvia_registration_proofs_data:
 
 networks:
   evolvia-internal:

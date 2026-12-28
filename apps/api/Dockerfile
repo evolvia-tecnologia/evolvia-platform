@@ -38,5 +38,7 @@ COPY scripts/verify-sandbox-nfse.mjs ./scripts/verify-sandbox-nfse.mjs
 RUN node --input-type=module -e "import { verifySandboxNfse } from './scripts/verify-sandbox-nfse.mjs'; if (typeof verifySandboxNfse !== 'function') process.exit(1)"
 COPY scripts/verify-sandbox-evidence.mjs ./scripts/verify-sandbox-evidence.mjs
 RUN node --input-type=module -e "import { inspectSandboxEvidenceConfig } from './scripts/verify-sandbox-evidence.mjs'; if (typeof inspectSandboxEvidenceConfig !== 'function') process.exit(1)"
+COPY public-origin-entrypoint.sh ./public-origin-entrypoint.sh
 EXPOSE 4000
+ENTRYPOINT ["sh", "/app/public-origin-entrypoint.sh"]
 CMD ["node", "dist/main.js"]

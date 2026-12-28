@@ -12,11 +12,13 @@ ENV EVOLVIA_API_INTERNAL_URL=$EVOLVIA_API_INTERNAL_URL
 # receba a URL pública depois.
 ARG EVOLVIA_PUBLIC_BASE_URL=http://localhost:3000
 ARG EVOLVIA_PUBLIC_INDEXING=0
+ARG EVOLVIA_COMPOSE_PROJECT=
 ENV EVOLVIA_PUBLIC_BASE_URL=$EVOLVIA_PUBLIC_BASE_URL
 ENV EVOLVIA_PUBLIC_INDEXING=$EVOLVIA_PUBLIC_INDEXING
+ENV EVOLVIA_COMPOSE_PROJECT=$EVOLVIA_COMPOSE_PROJECT
 COPY . .
 RUN npm run typecheck
-RUN npm run build
+RUN sh ./public-origin-entrypoint.sh npm run build
 
 FROM node:22.23-alpine AS runner
 WORKDIR /app
@@ -29,6 +31,8 @@ RUN addgroup --system --gid 1001 nodejs \
 COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+COPY public-origin-entrypoint.sh ./public-origin-entrypoint.sh
 USER nextjs
 EXPOSE 3000
+ENTRYPOINT ["sh", "/app/public-origin-entrypoint.sh"]
 CMD ["node", "server.js"]
