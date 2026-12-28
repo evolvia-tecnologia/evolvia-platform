@@ -66,12 +66,16 @@ test('somente GET autenticado, sem cache compartilhado nem autenticação em URL
   assert.equal(Reflect.getMetadata('method', handler), 0);
   assert.ok(Reflect.getMetadata('__headers__', handler).some(h => h.name === 'Cache-Control' && h.value === 'private, no-store'));
   let verified = 0;
-  const guard = new AuthGuard({ verifyAsync: async () => { verified++; return { sub: 'actor-test', email: 'actor@evento.test' }; } });
+  const prisma = { user: { findUnique: async () => ({ credentialVersion: 0 }) } };
+  const guard = new AuthGuard(
+    { verifyAsync: async () => { verified++; return { sub: 'actor-test', email: 'actor@evento.test' }; } },
+    prisma,
+  );
   const request = { headers: {}, query: { token: 'fake-token' } };
   const context = { switchToHttp: () => ({ getRequest: () => request }) };
   await assert.rejects(guard.canActivate(context), e => e.getStatus() === 401); assert.equal(verified, 0);
   request.headers.authorization = 'Bearer fake'; assert.equal(await guard.canActivate(context), true);
   assert.equal(request.user.id, 'actor-test');
-  const expired = new AuthGuard({ verifyAsync: async () => { throw Error('expired'); } });
+  const expired = new AuthGuard({ verifyAsync: async () => { throw Error('expired'); } }, prisma);
   await assert.rejects(expired.canActivate(context), e => e.getStatus() === 401);
 });
