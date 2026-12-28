@@ -35,17 +35,19 @@ function extrairRegex(texto: string, nome: string): RegExp {
   return new RegExp(m[1], m[2]);
 }
 
-/** Extrai o padrao de nome de arquivo, que e literal dentro da funcao. */
-function extrairPadraoNome(texto: string): RegExp {
-  const m = /if\s*\(!\/(\^.+?)\/([a-z]*)\.test\(cleaned\)\)/u.exec(texto);
-  if (!m) throw new Error('Nao achei o padrao de nome de arquivo.');
-  return new RegExp(m[1], m[2]);
-}
-
-function nomeLimpo(valor: string): string {
-  // Mesma normalizacao de registrationTermsFileName, antes do teste do padrao.
-  const base = valor.split(/[\\/]/u).pop()?.normalize('NFKC').trim() ?? '';
-  return base.replace(/[^\p{L}\p{N} ._()-]/gu, '');
+/**
+ * Carrega registrationTermsFileName do fonte e a executa de verdade. A funcao
+ * so depende de `invalid`, trocado aqui por um lancamento simples; se a
+ * assinatura mudar, falha explicitamente em vez de medir uma copia da regra.
+ */
+function carregarNomeArquivo(texto: string): (valor: string) => string {
+  const assinatura = 'export function registrationTermsFileName(value: string): string {';
+  const inicio = texto.indexOf(assinatura);
+  const fim = inicio < 0 ? -1 : texto.indexOf('\n}\n', inicio);
+  if (inicio < 0 || fim < 0) throw new Error('Nao achei registrationTermsFileName com a assinatura esperada.');
+  const corpo = texto.slice(inicio + assinatura.length, fim);
+  const recusar = (mensagem: string) => { throw new Error(mensagem); };
+  return new Function('invalid', `return function registrationTermsFileName(value) {${corpo}\n};`)(recusar);
 }
 
 test.describe('Consentimento: PDF de termos @consentimento @gate-consentimento', () => {
@@ -104,48 +106,32 @@ test.describe('Consentimento: PDF de termos @consentimento @gate-consentimento',
   });
 
   test('o nome do arquivo recusa travessia de caminho e extensao errada', async () => {
-    const padrao = extrairPadraoNome(await fonte());
+    const nomeArquivo = carregarNomeArquivo(await fonte());
+    const aceita = (valor: string) => {
+      try { nomeArquivo(valor); return true; } catch { return false; }
+    };
     // Travessia: so o ultimo segmento sobrevive, e ele precisa casar.
-    expect(padrao.test(nomeLimpo('../../etc/passwd')), 'travessia nao pode passar').toBe(false);
-    expect(padrao.test(nomeLimpo('C:\\Windows\\System32\\termos.pdf')), 'o basename valido passa').toBe(true);
-    expect(padrao.test(nomeLimpo('termos.pdf.exe'))).toBe(false);
-    expect(padrao.test(nomeLimpo('termos.html'))).toBe(false);
-    expect(padrao.test(nomeLimpo('.pdf')), 'precisa comecar com letra ou numero').toBe(false);
-    expect(padrao.test(nomeLimpo('termos de inscricao (2026).pdf'))).toBe(true);
+    expect(aceita('../../etc/passwd'), 'travessia nao pode passar').toBe(false);
+    expect(nomeArquivo('C:\\Windows\\System32\\termos.pdf'), 'o basename valido passa').toBe('termos.pdf');
+    expect(aceita('termos.pdf.exe')).toBe(false);
+    expect(aceita('termos.html')).toBe(false);
+    expect(aceita('.pdf'), 'precisa comecar com letra ou numero').toBe(false);
+    expect(aceita('termos de inscricao (2026).pdf')).toBe(true);
     // Caractere perigoso e removido antes do teste, nao aceito.
-    expect(nomeLimpo('term<script>os.pdf')).toBe('termscriptos.pdf');
+    expect(nomeArquivo('term<script>os.pdf')).toBe('termscriptos.pdf');
   });
 
-  // ---- a divergencia que a CL-05 pede verificar --------------------------
+  // ---- limite de fileName: decidido na #646 ------------------------------
 
-  test('o limite real de fileName e 120 caracteres', async ({}, testInfo) => {
-    const padrao = extrairPadraoNome(await fonte());
-
-    // Procura o maior nome aceito, em vez de confiar na leitura do padrao.
-    let maior = 0;
-    for (let total = 5; total <= 200; total += 1) {
-      const nome = `a${'b'.repeat(total - 5)}.pdf`;
-      if (nome.length !== total) break;
-      if (padrao.test(nomeLimpo(nome))) maior = total;
+  test('nome longo e aceito e encurtado para no maximo 75 caracteres', async () => {
+    const nomeArquivo = carregarNomeArquivo(await fonte());
+    for (const total of [75, 120, 200]) {
+      const original = `a${'b'.repeat(total - 5)}.pdf`;
+      const salvo = nomeArquivo(original);
+      expect(salvo.length, `${total} caracteres viram no maximo 75`).toBeLessThanOrEqual(75);
+      expect(salvo).toMatch(/^ab+\.pdf$/u);
     }
-    testInfo.annotations.push({
-      type: 'divergencia-requisito-codigo',
-      description: `A CL-05 fala de "limite real fileName 120". Medido no padrao do `
-        + `fonte, o maior nome aceito tem ${maior} caracteres. O padrao e `
-        + `{0,70} apos o primeiro caractere, mais ".pdf": 1 + 70 + 4 = 75.`,
-    });
-
-    expect(
-      maior,
-      `O maior nome de arquivo aceito tem ${maior} caracteres, nao 120.\n\n`
-      + 'O padrao em registrationTermsFileName e\n'
-      + '  /^[\\p{L}\\p{N}][\\p{L}\\p{N} ._()-]{0,70}\\.pdf$/iu\n'
-      + 'ou seja 1 caractere inicial + ate 70 + ".pdf" = 75 no maximo.\n\n'
-      + 'Um teste de homologacao escrito contra 120 enviaria um nome de 120 '
-      + 'caracteres esperando aceite e receberia recusa — e seria lido como '
-      + 'defeito do produto, nao como requisito desatualizado.\n\n'
-      + 'Decidir qual numero vale. Se 120 e o requisito, o padrao precisa virar '
-      + '{0,115}. Se 75 e o certo, corrigir a CL-05. Nao alterei nenhum dos dois.',
-    ).toBe(120);
+    // O encurtamento nao pode deixar espaco antes da extensao.
+    expect(nomeArquivo(`a${'b'.repeat(69)} ${'c'.repeat(40)}.pdf`)).toBe(`a${'b'.repeat(69)}.pdf`);
   });
 });
