@@ -90,10 +90,21 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         : [];
     const traceId = typeof request.traceId === 'string' ? request.traceId : 'trc_unavailable';
     const serverError = status >= 500;
+    // Only fixed, explicitly authorized public messages may escape the 5xx mask.
+    const publicMessages = new Map<string, string>([
+      ['PASSWORD_RECOVERY_UNAVAILABLE', 'Recuperação de senha indisponível no momento. Fale com o suporte.'],
+      ['PASSWORD_RESET_SUSPENDED', 'Redefinição de senha temporariamente suspensa. Tente novamente mais tarde.'],
+      ['PASSWORD_RESET_UNAVAILABLE', 'Não foi possível redefinir a senha agora. Tente novamente.'],
+    ]);
+    const publicMessage = status === HttpStatus.SERVICE_UNAVAILABLE
+      && typeof body.code === 'string'
+      && typeof body.message === 'string'
+      ? publicMessages.get(body.code) : undefined;
+    const disclosable503 = publicMessage !== undefined;
     const message = status === HttpStatus.PAYLOAD_TOO_LARGE
       ? 'O envio excede o limite permitido. Imagens da Divulgação devem ter no máximo 5 MB.'
       : serverError
-      ? 'Ocorreu um erro interno. Utilize o código de rastreamento ao solicitar suporte.'
+      ? publicMessage ?? 'Ocorreu um erro interno. Utilize o código de rastreamento ao solicitar suporte.'
       : typeof body.message === 'string'
         ? body.message
         : typeof raw === 'string'
@@ -119,7 +130,9 @@ export class GlobalExceptionFilter implements ExceptionFilter {
 
     response.status(status).json({
       error: {
-        code: serverError ? 'INTERNAL_ERROR' : typeof body.code === 'string' ? body.code : defaultCode(status),
+        code: serverError && !disclosable503
+          ? 'INTERNAL_ERROR'
+          : typeof body.code === 'string' ? body.code : defaultCode(status),
         message,
         status,
         traceId,
