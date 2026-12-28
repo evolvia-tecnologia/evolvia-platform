@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { anexarJson, temAutenticacao } from '../support/ambiente';
+import { alertasDaAplicacao, anexarJson, temAutenticacao } from '../support/ambiente';
 import { abrirPainel, eventos, ficticio, painel, reabrirComNovaSessao, temEventoPresencial } from '../support/organizador';
 
 /**
@@ -32,8 +32,18 @@ const TIPOS = [
  * um <div> container, nao de botao algum.
  */
 async function adicionarBeneficioDisponivel(page: Page): Promise<{ nome: string; aceitaDesconto: boolean }> {
+  await expect(page.getByRole('button', { name: /^\+ Convite\b/u })).toBeVisible();
+  // Descarta codigos criados por execucoes anteriores desta jornada.
+  const grupos = gruposDeBeneficio(page);
+  for (let indice = (await grupos.count()) - 1; indice >= 0; indice -= 1) {
+    const grupo = grupos.nth(indice);
+    const codigo = await grupo.locator('input[id$="-code"]').inputValue();
+    const remover = grupo.getByRole('button', { name: 'Remover código', exact: true });
+    if (/^CUPOM-TESTE-\d+$/u.test(codigo) && await remover.count()) await remover.click();
+  }
   for (const tipo of TIPOS) {
-    const botao = page.getByRole('button', { name: tipo.rotulo, exact: true });
+    // O nome acessivel inclui a descricao curta do tipo.
+    const botao = page.getByRole('button', { name: new RegExp(`^\\${tipo.rotulo}\\b`, 'u') });
     if (await botao.count() && await botao.first().isEnabled()) {
       await botao.first().click();
       return { nome: tipo.nome, aceitaDesconto: tipo.aceitaDesconto };
@@ -44,6 +54,11 @@ async function adicionarBeneficioDisponivel(page: Page): Promise<{ nome: string;
     + '"+ Convite", que o componente nao condiciona ao modo pago. '
     + 'Se nem ele aparece, a tela nao carregou ou mudou de desenho.',
   );
+}
+
+/** Todos os fieldsets de beneficio; o indice da legenda e a posicao na lista. */
+function gruposDeBeneficio(page: Page): Locator {
+  return page.getByRole('group', { name: /^(Convite|Cupom|Cortesia) \d+$/u });
 }
 
 /** Fieldset do beneficio: <legend> e "<Tipo> <indice>", ex. "Convite 1". */
@@ -61,12 +76,12 @@ test.describe('Jornada 2 — cupons e convites @autenticado @jornada', () => {
 
     await abrirPainel(page, painel.beneficios(id));
     const tipo = await adicionarBeneficioDisponivel(page);
-    const indice = await page.getByRole('group', { name: new RegExp(`^${tipo.nome} \\d+$`, 'u') }).count();
+    const indice = await gruposDeBeneficio(page).count();
     const grupo = grupoBeneficio(page, tipo.nome, indice);
     await expect(grupo).toBeVisible();
 
     // "Codigo" exato: /codigo/i casaria tambem com a caixa "Codigo ativo".
-    const campoCodigo = grupo.getByLabel('Código', { exact: true });
+    const campoCodigo = grupo.getByRole('textbox', { name: /^Código\b/u });
     await expect(campoCodigo,
       'o campo Codigo fica disabled depois do primeiro salvamento; '
       + 'este caso espera um beneficio novo').toBeEnabled();
@@ -77,18 +92,19 @@ test.describe('Jornada 2 — cupons e convites @autenticado @jornada', () => {
       await grupo.getByLabel(/desconto/iu).fill('10');
     }
 
-    // Unico "Salvar beneficios" da tela, type=submit dentro do <form>.
-    const salvar = page.getByRole('button', { name: 'Salvar benefícios' });
+    // Cabecalho e rodape do <form> repetem o mesmo submit.
+    const salvar = page.getByRole('button', { name: 'Salvar benefícios' }).last();
     await expect(salvar, 'editar o codigo deveria habilitar o salvamento').toBeEnabled();
     await salvar.click();
 
     // Confirmacao positiva: o componente usa role=status no sucesso.
     await expect(page.getByRole('status').filter({ hasText: /salvos/iu })).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(alertasDaAplicacao(page)).toHaveCount(0);
 
     await reabrirComNovaSessao(page, painel.beneficios(id));
-    await expect(page.getByText(codigo, { exact: false }),
-      'o beneficio precisa voltar do servidor apos novo login').toBeVisible({ timeout: 20_000 });
+    const salvo = page.locator('input[id^="benefit-"][id$="-code"]');
+    await expect.poll(async () => salvo.evaluateAll((campos) => campos.map((campo) => (campo as HTMLInputElement).value)),
+      { message: 'o beneficio precisa voltar do servidor apos novo login', timeout: 20_000 }).toContain(codigo);
     await anexarJson(testInfo, 'jornada-2.json', { eventoId: id, codigo, tipo: tipo.nome });
   });
 
@@ -101,27 +117,11 @@ test.describe('Jornada 2 — cupons e convites @autenticado @jornada', () => {
     // Deliberado: nao concluimos pagamento nem consumimos o cupom.
   });
 
-  /**
-   * PERGUNTA DE PRODUTO, nao defeito declarado.
-   *
-   * A CL-04 pede "botao Salvar rodape em beneficios". Neste componente o unico
-   * "Salvar beneficios" esta no sectionHeading, no TOPO da tela, dentro do
-   * <form>. Nao existe barra de rodape aqui. Ou o requisito nao foi
-   * implementado, ou o PR #582 mudou o desenho e a CL-04 ficou desatualizada.
-   *
-   * Este teste fixa o comportamento ATUAL. Se a barra de rodape chegar, ele
-   * falha e obriga a atualizar a expectativa de forma consciente.
-   */
-  test('jornada-2c: onde esta o botao de salvar beneficios, hoje', async ({ page }, testInfo) => {
+  test('jornada-2c: salvar beneficios no cabecalho e no rodape', async ({ page }) => {
     await abrirPainel(page, painel.beneficios(eventos.presencial));
-    const salvar = page.getByRole('button', { name: 'Salvar benefícios' });
-    await expect(salvar, 'a tela precisa ter "Salvar benefícios"').toHaveCount(1);
-    testInfo.annotations.push({
-      type: 'pergunta-de-produto',
-      description: 'A CL-04 fala de "botao Salvar rodape em beneficios". Hoje o botao '
-        + 'esta no cabecalho da secao, nao em barra de rodape, e ha apenas um. '
-        + 'Decidir se o requisito vale (e falta implementar) ou se a CL-04 esta '
-        + 'desatualizada em relacao ao PR #582.',
-    });
+    const formulario = page.getByRole('form', { name: 'Benefícios do evento' });
+    const salvar = formulario.getByRole('button', { name: 'Salvar benefícios', exact: true });
+    await expect(salvar, 'a tela oferece "Salvar benefícios" no cabecalho e no rodape').toHaveCount(2);
+    await expect(salvar.last()).toBeVisible();
   });
 });

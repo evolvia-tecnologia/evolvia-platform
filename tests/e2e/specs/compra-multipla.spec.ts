@@ -29,6 +29,46 @@ function fichaDoParticipante(page: Page, indice: number): Locator {
   return page.getByRole('group', { name: new RegExp(`^Participante ${indice}$`, 'u') });
 }
 
+
+/** Preenche a ficha inteira: o formulario so envia com todos os obrigatorios. */
+async function preencherFicha(page: Page, indice: number, documento: string): Promise<void> {
+  const ficha = fichaDoParticipante(page, indice);
+  await ficha.getByRole('combobox', { name: /^Categoria\b/u }).selectOption({ index: 1 });
+  await ficha.getByRole('combobox', { name: /^Lote\b/u }).selectOption({ index: 1 });
+
+  const campoDocumento = ficha.getByRole('textbox', { name: /documento|cpf/iu }).first();
+  await expect(campoDocumento,
+    'identity_document e campo essencial e nao pode faltar na ficha; '
+    + 'sem ele este teste passaria por colisao de strings vazias, nao por '
+    + 'documento repetido').toBeVisible();
+  await campoDocumento.fill(documento);
+
+  for (const campo of await ficha.locator('select[required]').all()) {
+    if (!(await campo.inputValue())) await campo.selectOption({ index: 1 });
+  }
+  for (const campo of await ficha.locator('input[required]:not([type="checkbox"]), textarea[required]').all()) {
+    if (await campo.inputValue()) continue;
+    const tipo = await campo.getAttribute('type');
+    const valor = tipo === 'email' ? `participante${indice}@example.invalid`
+      : tipo === 'tel' ? `+551198765430${indice}`
+        : tipo === 'number' ? '1'
+          : tipo === 'date' ? '1990-01-01'
+            : `Participante Teste ${indice}`;
+    await campo.fill(valor);
+  }
+  for (const grupo of await ficha.locator('fieldset').all()) {
+    const legenda = await grupo.locator('legend').innerText();
+    if (legenda.trim().endsWith('*')) await grupo.getByRole('checkbox').first().check();
+  }
+  await expect(ficha.getByRole('checkbox', { name: /aceito os termos/iu }),
+    'o evento pago precisa ter o PDF dos termos publicado').toBeEnabled();
+  await expect(ficha.getByRole('checkbox', { name: /política de reembolso/iu }),
+    'o evento pago precisa ter a política de reembolso publicada').toBeEnabled();
+  for (const aceite of await ficha.locator('input[type="checkbox"][required]').all()) {
+    await aceite.check();
+  }
+}
+
 test.describe('Compra multipla @publico', () => {
   test.skip(!temEventoPago, 'Defina EVOLVIA_E2E_EVENTO_SLUG_PAGO com um evento publicado e pago.');
 
@@ -64,35 +104,9 @@ test.describe('Compra multipla @publico', () => {
       if (req.method() === 'POST' && req.url().includes('/registration/orders')) requisicoes.push(req.url());
     });
 
-    for (const indice of [1, 2]) {
-      const ficha = fichaDoParticipante(page, indice);
-      await ficha.getByLabel('Categoria', { exact: true }).selectOption({ index: 1 });
-      await ficha.getByLabel('Lote', { exact: true }).selectOption({ index: 1 });
-
-      /**
-       * O campo tem codigo `identity_document` e rotulo
-       * "CPF ou documento estrangeiro". Ele e ESSENCIAL em
-       * registration-category-fields.ts: o Map de campos ja nasce semeado com
-       * ESSENTIAL_FIELDS, entao `enabled: false` na configuracao do evento nao
-       * o remove. Logo, exigir sua presenca e correto.
-       *
-       * A versao anterior deste teste preenchia o documento dentro de
-       * `if (await documento.count())`. Isso abria um caminho de FALSO VERDE:
-       * sem o campo, os dois participantes ficariam com documento vazio, e a
-       * checagem do componente
-       *     new Set(identities).size !== identities.length
-       * dispararia igual — por colisao de strings VAZIAS, nao por documento
-       * repetido. O teste passaria afirmando algo que nao testou.
-       */
-      const documento = ficha.getByLabel(/documento|cpf/iu).first();
-      await expect(documento,
-        'identity_document e campo essencial e nao pode faltar na ficha; '
-        + 'sem ele este teste passaria por colisao de strings vazias, nao por '
-        + 'documento repetido').toBeVisible();
-      await documento.fill('52998224725');
-
-      await ficha.getByRole('checkbox', { name: /aceito os termos/iu }).check();
-    }
+    // identity_document e essencial em registration-category-fields.ts. Exigir
+    // o campo evita passar por colisao de documentos vazios.
+    for (const indice of [1, 2]) await preencherFicha(page, indice, '52998224725');
 
     await page.getByRole('button', { name: /calcular valor do pedido/iu }).click();
     await expect(page.getByRole('alert').filter({ hasText: /documento diferente/iu })).toBeVisible();
@@ -106,14 +120,10 @@ test.describe('Compra multipla @publico', () => {
     // recusasse qualquer compra multipla passaria no teste anterior.
     await page.goto(rota());
     const documentos = ['52998224725', '15350946056'];
-    for (const indice of [1, 2]) {
-      const ficha = fichaDoParticipante(page, indice);
-      await ficha.getByLabel('Categoria', { exact: true }).selectOption({ index: 1 });
-      await ficha.getByLabel('Lote', { exact: true }).selectOption({ index: 1 });
-      await ficha.getByLabel(/documento|cpf/iu).first().fill(documentos[indice - 1]);
-      await ficha.getByRole('checkbox', { name: /aceito os termos/iu }).check();
-    }
+    for (const indice of [1, 2]) await preencherFicha(page, indice, documentos[indice - 1]);
     await page.getByRole('button', { name: /calcular valor do pedido/iu }).click();
+    await expect(page.getByRole('status').filter({ hasText: /^Prévia:/u }),
+      'com documentos distintos o calculo precisa chegar a previa').toBeVisible();
     await expect(page.getByRole('alert').filter({ hasText: /documento diferente/iu })).toHaveCount(0);
     await anexarJson(testInfo, 'compra-multipla-distintos.json', { documentosDistintos: true });
     // Deliberado: paramos aqui. Nao clicamos em reservar nem em pagar.

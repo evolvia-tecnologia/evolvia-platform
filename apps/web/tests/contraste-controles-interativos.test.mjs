@@ -97,3 +97,10 @@ test('o modo de alto contraste tambem sobrescreve a borda interativa', () => {
   );
   assert.ok(forcados.length >= 2, 'esperava os blocos de alto contraste e de prefers-contrast');
 });
+
+test('os campos do painel do evento usam a borda de contraste conferido', () => {
+  const painel = readFileSync(new URL('../components/event-admin-dashboard.module.css', import.meta.url), 'utf8');
+  const regra = painel.split('\n').find((linha) => linha.startsWith('.page .content :is(input') && linha.includes('border:'));
+  assert.ok(regra, 'regra dos campos do painel nao encontrada');
+  assert.match(regra, /border: 1px solid var\(--color-border-interactive\)/u);
+});

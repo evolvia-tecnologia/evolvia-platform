@@ -16,7 +16,7 @@
 .labelPreview { max-width: 100%; overflow: auto; }
 .search input, .search select, .activity select, .register input:not([type="checkbox"]):not([type="radio"]), .register select, .register textarea {
   min-height: var(--space-44);
-  border: 1px solid var(--color-border-strong);
+  border: 1px solid var(--color-border-interactive);
   border-radius: var(--radius-control);
   padding: var(--space-8) var(--space-12);
   background: var(--color-surface);
@@ -46,7 +46,7 @@
 .links strong { color: var(--color-text-strong); }
 .links input {
   min-height: var(--space-44);
-  border: 1px solid var(--color-border-strong);
+  border: 1px solid var(--color-border-interactive);
   border-radius: var(--radius-control);
   padding: var(--space-8) var(--space-12);
   background: var(--color-surface);
@@ -124,7 +124,7 @@
   min-height: var(--space-44);
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid var(--color-border-strong);
+  border: 1px solid var(--color-border-interactive);
   border-radius: var(--radius-control);
   padding: var(--space-8) var(--space-12);
   background: var(--color-surface);
@@ -190,5 +190,5 @@
 .participantTableScroll .kitActions { gap: var(--space-8); align-items: center; }
 .participantTableScroll .kitActions button { min-height: 36px; padding: 7px 10px; font-size: var(--font-size-sm); white-space: nowrap; }
 .participantTableScroll .kitActions label { display: grid; gap: 6px; min-width: min(100%, 300px); }
-.participantTableScroll input { min-height: 40px; border: 1px solid var(--color-border-strong); background: var(--color-surface); color: var(--color-text); border-radius: var(--radius-control); padding: 8px 10px; font: inherit; }
+.participantTableScroll input { min-height: 40px; border: 1px solid var(--color-border-interactive); background: var(--color-surface); color: var(--color-text); border-radius: var(--radius-control); padding: 8px 10px; font: inherit; }
 @media (max-width: 700px) { .participantTableScroll .kitActions button { width: auto; flex: 1 1 auto; } }

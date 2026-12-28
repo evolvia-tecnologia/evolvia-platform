@@ -55,6 +55,7 @@ if (!inventario && process.env.EVOLVIA_E2E_DECLARED_DEPLOY_SHA) {
 
 export default defineConfig({
   testDir: './specs',
+  globalSetup: './support/sessao-global.ts',
   // Os testes autenticados escrevem configuracao de etiqueta; serializar evita
   // que duas execucoes disputem a mesma categoria do mesmo evento.
   workers: process.env.CI ? 1 : undefined,

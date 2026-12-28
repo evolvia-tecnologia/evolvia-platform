@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { ambiente, entrar } from './ambiente';
 
 export const eventos = {
@@ -11,7 +11,8 @@ export const temEventoOnline = Boolean(eventos.online);
 
 /** Dados ficticios, estaveis por execucao, nunca PII real. */
 export function ficticio(prefixo: string): string {
-  const carimbo = new Date().toISOString().slice(0, 16).replace(/[-:T]/gu, '');
+  // Milissegundos: dois projetos podem rodar o mesmo caso no mesmo minuto.
+  const carimbo = new Date().toISOString().slice(0, 23).replace(/[-:T.]/gu, '');
   return `${prefixo}-TESTE-${carimbo}`;
 }
 
@@ -64,15 +65,36 @@ export async function abrirPainel(page: Page, caminho: string): Promise<void> {
    * 1,5s por teste, que e o preco de nao depender de corrida.
    */
   const mostrarMenu = page.getByRole('button', { name: /mostrar menu lateral/iu }).first();
+  let menuAberto = false;
   try {
     await mostrarMenu.waitFor({ state: 'visible', timeout: 1_500 });
     await mostrarMenu.click();
+    menuAberto = true;
   } catch {
     // Desktop: o botao nao existe e a navegacao ja esta na arvore.
   }
 
   await page.getByRole('navigation', { name: /navega(ç|c)(ã|a)o do evento/iu })
     .waitFor({ timeout: 30_000 });
+
+  // Em tela estreita o menu aberto cobre o conteudo. Depois de comprovar a
+  // navegacao, recolhe o menu para que o restante do caso alcance a pagina.
+  if (menuAberto) {
+    await page.getByRole('button', { name: /ocultar menu lateral/iu }).first().click();
+    await expect(mostrarMenu).toBeVisible();
+  }
+}
+
+/** Expande o grupo "Operacao do evento" do menu lateral e devolve seus links. */
+export async function abrirOperacaoDoEvento(page: Page): Promise<Locator> {
+  const mostrarMenu = page.getByRole('button', { name: /mostrar menu lateral/iu }).first();
+  if (await mostrarMenu.isVisible()) await mostrarMenu.click();
+  const navegacao = page.getByRole('navigation', { name: /navega(ç|c)(ã|a)o do evento/iu });
+  const grupo = navegacao.getByRole('button', { name: 'Operação do evento', exact: true });
+  await expect(grupo).toBeVisible();
+  if ((await grupo.getAttribute('aria-expanded')) !== 'true') await grupo.click();
+  await expect(grupo).toHaveAttribute('aria-expanded', 'true');
+  return navegacao.getByRole('region', { name: 'Operação do evento', exact: true });
 }
 
 /** Reabre em sessao limpa: prova persistencia no servidor, nao em cache local. */

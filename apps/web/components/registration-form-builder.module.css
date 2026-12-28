@@ -57,3 +57,5 @@
 .previewChoiceItem{display:flex;align-items:center;gap:var(--space-8);min-height:44px;font-weight:var(--font-weight-regular)}
 .previewChoiceItem input{width:auto;min-width:20px;accent-color:var(--color-brand-blue-600)}
 @media(max-width:700px){.optionRow{grid-template-columns:44px minmax(0,1fr)}.optionRemove{grid-column:2;justify-self:start}.optionEditor>.secondary{width:100%}}
+/* As regras de campo da prévia não podem esticar caixas de seleção. */
+.previewField input[type=checkbox], .previewField input[type=radio] { width: 1.25rem; height: 1.25rem; min-width: 1.25rem; min-height: 1.25rem; flex: 0 0 1.25rem; padding: 0; }

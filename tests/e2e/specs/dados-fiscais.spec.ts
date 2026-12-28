@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { anexarJson, temAutenticacao } from '../support/ambiente';
+import { alertasDaAplicacao, anexarJson, temAutenticacao } from '../support/ambiente';
 import { abrirPainel, eventos, painel, temEventoPresencial } from '../support/organizador';
 
 /**
@@ -85,6 +85,10 @@ function campos(kind: Kind) {
   };
 }
 
+/** Campos cujo texto de ajuda faz parte do nome acessivel. */
+const campoComAjuda = (page: Page, rotulo: string) =>
+  page.getByRole('textbox', { name: new RegExp(`^${rotulo}(?:\\s|$)`, 'u') });
+
 const salvar = (page: Page) => page.getByRole('button', { name: 'Salvar dados da organização' });
 const sucesso = (page: Page) => page.getByRole('status').filter({ hasText: /dados salvos/iu });
 const permitirEscrita = process.env.EVOLVIA_E2E_PERMITIR_ESCRITA_LEGAL === '1';
@@ -117,7 +121,7 @@ test.describe('Dados legais da organizacao @autenticado', () => {
     await tipo.getByLabel('Pessoa jurídica').check();
     const pj = campos('COMPANY');
     await expect(page.getByLabel(pj.nome, { exact: true })).toBeVisible();
-    await expect(page.getByLabel(pj.documento, { exact: true })).toBeVisible();
+    await expect(campoComAjuda(page, pj.documento)).toBeVisible();
     await expect(page.getByLabel('Nome fantasia (opcional)', { exact: true }),
       'nome fantasia existe apenas em pessoa juridica').toBeVisible();
 
@@ -126,7 +130,7 @@ test.describe('Dados legais da organizacao @autenticado', () => {
     const pf = campos('PERSON');
     await expect(page.getByLabel(pf.nome, { exact: true }),
       `em pessoa fisica o rotulo vira "${pf.nome}"`).toBeVisible();
-    await expect(page.getByLabel(pf.documento, { exact: true }),
+    await expect(campoComAjuda(page, pf.documento),
       `em pessoa fisica o rotulo vira "${pf.documento}"`).toBeVisible();
     await expect(page.getByLabel('Nome fantasia (opcional)', { exact: true }),
       'nome fantasia nao se aplica a pessoa fisica e precisa sair da tela').toHaveCount(0);
@@ -174,7 +178,7 @@ test.describe('Dados legais da organizacao @autenticado', () => {
     const { nome, documento } = campos('COMPANY');
 
     await page.getByLabel(nome, { exact: true }).fill('EVOLVIA TESTES HOMOLOGACAO LTDA');
-    await page.getByLabel(documento, { exact: true }).fill(DOCUMENTOS.COMPANY);
+    await campoComAjuda(page, documento).fill(DOCUMENTOS.COMPANY);
     await page.getByLabel('E-mail de contato', { exact: true }).fill('homologacao@exemplo.invalid');
     await page.getByLabel('CEP', { exact: true }).fill('01001000');
     await page.getByLabel('Logradouro', { exact: true }).fill('Praca da Se');
@@ -183,11 +187,11 @@ test.describe('Dados legais da organizacao @autenticado', () => {
     await page.getByLabel('Cidade', { exact: true }).fill('Sao Paulo');
     await page.getByLabel('UF', { exact: true }).fill('SP');
 
-    const carteira = page.getByLabel('Carteira Asaas para repasse', { exact: true });
+    const carteira = campoComAjuda(page, 'Carteira Asaas para repasse');
     await carteira.fill(CHAVE_DE_API_FALSA);
     await salvar(page).click();
 
-    const erro = page.getByRole('alert');
+    const erro = alertasDaAplicacao(page);
     await expect(erro,
       'uma chave de API no campo da carteira precisa ser RECUSADA pelo servidor. '
       + 'O aviso no rotulo pede; organizerWallet() em '
@@ -230,7 +234,7 @@ test.describe('Dados legais da organizacao @autenticado', () => {
     const { nome, documento } = campos('COMPANY');
 
     await page.getByLabel(nome, { exact: true }).fill('EVOLVIA TESTES HOMOLOGACAO LTDA');
-    await page.getByLabel(documento, { exact: true }).fill(DOCUMENTOS.COMPANY);
+    await campoComAjuda(page, documento).fill(DOCUMENTOS.COMPANY);
     await page.getByLabel('E-mail de contato', { exact: true }).fill('homologacao@exemplo.invalid');
     await page.getByLabel('CEP', { exact: true }).fill('01001000');
     await page.getByLabel('Logradouro', { exact: true }).fill('Praca da Se');
@@ -238,7 +242,7 @@ test.describe('Dados legais da organizacao @autenticado', () => {
     await page.getByLabel('Bairro', { exact: true }).fill('Centro');
     await page.getByLabel('Cidade', { exact: true }).fill('Sao Paulo');
     await page.getByLabel('UF', { exact: true }).fill('SP');
-    await page.getByLabel('Carteira Asaas para repasse', { exact: true }).fill(CARTEIRA_VALIDA);
+    await campoComAjuda(page, 'Carteira Asaas para repasse').fill(CARTEIRA_VALIDA);
 
     await salvar(page).click();
 
