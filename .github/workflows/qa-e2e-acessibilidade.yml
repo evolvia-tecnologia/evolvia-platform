@@ -72,6 +72,10 @@ jobs:
       image: mcr.microsoft.com/playwright:v1.49.1-noble
     timeout-minutes: 45
     environment: homologacao
+    env:
+      # The container runs as root while $HOME (/github/home) belongs to pwuser;
+      # Firefox refuses to launch in that combination.
+      HOME: /root
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
