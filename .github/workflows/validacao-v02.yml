@@ -377,6 +377,22 @@ jobs:
           node scripts/ci-smoke-a5.mjs
           node scripts/ci-smoke-a6.mjs
 
+      # Depois do fluxo funcional: consultar /eventos antes guardaria o catálogo vazio em cache.
+      - name: Conferir origem pública e volumes da inscrição
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          for caminho in /login /eventos; do
+            pagina="$(curl -fsS --max-time 15 "http://127.0.0.1:3000${caminho}")"
+            grep -Fq "rel=\"canonical\" href=\"${EVOLVIA_PUBLIC_BASE_URL}" <<<"$pagina"
+          done
+          montagens="$(docker compose \
+            --env-file .env.ci \
+            -p "$COMPOSE_PROJECT_NAME" \
+            exec -T api cat /proc/self/mountinfo)"
+          grep -Fq ' /app/data/registration-terms ' <<<"$montagens"
+          grep -Fq ' /app/data/registration-category-proofs ' <<<"$montagens"
+
       - name: Capturar evidência visual de /eventos
         if: ${{ needs.detectar_mudancas_arm64.outputs.web == 'true' }}
         env:
@@ -698,6 +714,25 @@ jobs:
                 "Destino recebido: ${redirect_url:-ausente}."
               ;;
           esac
+
+          for caminho in /login /eventos; do
+            pagina="$(curl \
+              --fail \
+              --silent \
+              --show-error \
+              --max-time 15 \
+              --retry 2 \
+              --retry-delay 2 \
+              "${HOMOLOGATION_URL}${caminho}" || true)"
+            if grep -Fq "rel=\"canonical\" href=\"${HOMOLOGATION_URL}" <<<"$pagina" \
+              && ! grep -Fq 'http://localhost:3000' <<<"$pagina"; then
+              echo "Origem pública comprovada em ${caminho}."
+            else
+              registrar_erro \
+                "Origem pública divergente" \
+                "${caminho} não publicou o endereço canônico em ${HOMOLOGATION_URL}."
+            fi
+          done
 
           if [[ "$validacao_falhou" -ne 0 ]]; then
             exit 1
