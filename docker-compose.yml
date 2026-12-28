@@ -65,6 +65,22 @@ services:
       EVOLVIA_EMAIL_DELIVERY_ENDPOINT: ${EVOLVIA_EMAIL_DELIVERY_ENDPOINT:-}
       EVOLVIA_EMAIL_DELIVERY_TOKEN: ${EVOLVIA_EMAIL_DELIVERY_TOKEN:-}
       EVOLVIA_EMAIL_FROM: ${EVOLVIA_EMAIL_FROM:-}
+      # A recuperacao de senha le estas cinco. Sem a passagem aqui elas nunca
+      # chegam ao contêiner, e isPasswordRecoveryConfigured devolve false por
+      # mais que o .env do servidor esteja preenchido: a funcionalidade fica
+      # impossivel de ligar. Faltavam desde a PR que ligou o fluxo.
+      #
+      # Os dois peppers precisam de 32 caracteres ou mais. Ausentes, a API
+      # ainda sobe, com pepper aleatorio por processo — os limites por
+      # identidade e por origem param de valer entre reinicios.
+      PASSWORD_RECOVERY_ENABLED: ${PASSWORD_RECOVERY_ENABLED:-}
+      PASSWORD_RECOVERY_IDENTIFIER_PEPPER: ${PASSWORD_RECOVERY_IDENTIFIER_PEPPER:-}
+      PASSWORD_RECOVERY_ORIGIN_PEPPER: ${PASSWORD_RECOVERY_ORIGIN_PEPPER:-}
+      # Corte de incidente, separado da chave de ativacao.
+      PASSWORD_RECOVERY_RESET_DISABLED: ${PASSWORD_RECOVERY_RESET_DISABLED:-}
+      # Atras de proxy, sem esta lista o limite por origem junta todo mundo
+      # no endereco do proprio proxy.
+      PASSWORD_RECOVERY_TRUSTED_PROXIES: ${PASSWORD_RECOVERY_TRUSTED_PROXIES:-}
       ASAAS_MODE: ${ASAAS_MODE:-}
       ASAAS_ENVIRONMENT: ${ASAAS_ENVIRONMENT:-sandbox}
       ASAAS_ALLOW_PRODUCTION: ${ASAAS_ALLOW_PRODUCTION:-false}
