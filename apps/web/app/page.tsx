@@ -52,8 +52,9 @@ export default function HomePage() {
 
   return <>
     <a className="skip-link" href="#main-content">Pular para o conteúdo principal</a>
-    <main id="main-content" className={`shell ${styles.viewport}`} tabIndex={-1}>
+    <div className={`shell ${styles.viewport}`}>
     <PublicSiteHeader current="home" />
+    <main id="main-content" tabIndex={-1}>
     <PublicDiscoveryStrip />
 
     <section className="container hero" aria-labelledby="home-hero-title">
@@ -78,6 +79,7 @@ export default function HomePage() {
       <PublicEventsPreview />
       <PublicPlatformGuide />
     </main>
+    </div>
     <PublicSiteFooter />
   </>;
 }

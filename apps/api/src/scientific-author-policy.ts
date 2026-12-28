@@ -220,6 +220,25 @@ function normalizeCoauthors(value: unknown): AuthorCoauthorInput[] {
   });
 }
 
+const CORRECTABLE_STATUSES = new Set(['SUBMITTED', 'UNDER_REVIEW', 'ACCEPTED_WITH_CHANGES']);
+
+export function canAuthorCorrectSubmission(status: string): boolean {
+  return CORRECTABLE_STATUSES.has(status);
+}
+
+export function authorSubmissionTextLimitError(
+  input: Pick<AuthorSubmissionInput, 'title' | 'keywords'>,
+  rules: { titleMaxLength: number; minKeywords: number; maxKeywords: number },
+): string | null {
+  if (input.title.length > rules.titleMaxLength) {
+    return 'Título acima do limite deste evento.';
+  }
+  if (input.keywords.length < rules.minKeywords || input.keywords.length > rules.maxKeywords) {
+    return 'A quantidade de palavras-chave não atende às regras do evento.';
+  }
+  return null;
+}
+
 export function assertAuthorRoster(
   submitterEmail: string,
   input: Pick<AuthorSubmissionInput, 'coauthors' | 'submitterPresenter' | 'submitterCorresponding' | 'institution' | 'submitterSortOrder'>,

@@ -9,14 +9,14 @@
     "start": "next start -H 0.0.0.0 -p 3000"
   },
   "dependencies": {
-    "ckeditor5": "49.2.1",
-    "next": "15.5.29",
+    "ckeditor5": "49.3.1",
+    "next": "15.5.31",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "react-test-renderer": "19.3.1",
     "typescript": "5.9.3"
