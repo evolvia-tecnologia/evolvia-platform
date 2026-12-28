@@ -104,9 +104,13 @@ export class AuthController {
     // existir, enviamos instrucoes") sem enviar nada — isto e, mentir para quem
     // esta sem acesso a propria conta.
     if (!isPasswordRecoveryConfigured(process.env)) {
-      throw new ServiceUnavailableException(
-        'Recuperação de senha indisponível no momento. Fale com o suporte.',
-      );
+      // code proprio: o filtro so deixa passar a mensagem do 503 que adere
+      // explicitamente. Sem ele, quem esta sem acesso a conta le "Ocorreu um
+      // erro interno" e acha que a plataforma quebrou.
+      throw new ServiceUnavailableException({
+        code: 'PASSWORD_RECOVERY_UNAVAILABLE',
+        message: 'Recuperação de senha indisponível no momento. Fale com o suporte.',
+      });
     }
     assertAccessRate(request, 'password-recovery', 10);
     const originKey = createPasswordRecoveryOriginKey({
@@ -134,9 +138,10 @@ export class AuthController {
     // valido mesmo com os pedidos novos desligados: link em transito tem de
     // chegar ao fim, ou a parada de rotina deixa gente trancada fora da conta.
     if (isPasswordResetDisabled(process.env)) {
-      throw new ServiceUnavailableException(
-        'Redefinição de senha temporariamente suspensa. Tente novamente mais tarde.',
-      );
+      throw new ServiceUnavailableException({
+        code: 'PASSWORD_RESET_SUSPENDED',
+        message: 'Redefinição de senha temporariamente suspensa. Tente novamente mais tarde.',
+      });
     }
     assertAccessRate(request, 'password-reset', 10);
     try {
@@ -154,9 +159,10 @@ export class AuthController {
         throw new HttpException(error.message, HttpStatus.BAD_REQUEST);
       }
       if (error instanceof PasswordResetUnavailableError) {
-        throw new ServiceUnavailableException(
-          'Não foi possível redefinir a senha agora. Tente novamente.',
-        );
+        throw new ServiceUnavailableException({
+          code: 'PASSWORD_RESET_UNAVAILABLE',
+          message: 'Não foi possível redefinir a senha agora. Tente novamente.',
+        });
       }
       throw error;
     }
