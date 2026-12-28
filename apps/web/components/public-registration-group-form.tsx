@@ -9,6 +9,7 @@ type Field = { code: string; label: string; type: string; required: boolean; hel
 type Lot = { id: string; name: string; priceCents: number; remaining: number | null };
 type Category = { id: string; name: string; proofRequirement: string; remaining?: number | null; lots: Lot[] };
 import RegistrationHoldNotice from './registration-hold-notice';
+import { sufixoObrigatorio } from '../lib/required-field-mark';
 
 type Options = {
   reservationMinutes?: number;
@@ -296,7 +297,7 @@ export default function PublicRegistrationGroupForm({ slug, initialOrderId }: { 
           return <fieldset key={index}>
             <legend>Participante {index + 1}</legend>
             <div className={styles.grid}>
-              <label>Categoria
+              <label>Categoria *
                 <select required value={entry.categoryId} onChange={(event) => changeEntry(index, { categoryId: event.target.value, lotId: '', answers: { terms_acceptance: false } })}>
                   <option value="">Selecione</option>
                   {options.categories.filter((item) => item.proofRequirement !== 'REQUIRED_BEFORE_PAYMENT'
@@ -304,7 +305,7 @@ export default function PublicRegistrationGroupForm({ slug, initialOrderId }: { 
                     <option key={item.id} value={item.id}>{item.name}</option>)}
                 </select>
               </label>
-              <label>Lote
+              <label>Lote *
                 <select required value={entry.lotId} onChange={(event) => changeEntry(index, { lotId: event.target.value })}>
                   <option value="">Selecione</option>
                   {category?.lots.filter((lot) => lot.priceCents > 0 && lot.remaining !== 0).map((lot) =>
@@ -314,10 +315,10 @@ export default function PublicRegistrationGroupForm({ slug, initialOrderId }: { 
               {fields.map((field) => {
                 const value = entry.answers[field.code];
                 if (field.type === 'CONSENT') return <label className={styles.check} key={field.code}>
-                  <input type="checkbox" required={field.required} checked={value === true} onChange={(event) => changeAnswer(index, field.code, event.target.checked)} /> {field.label}
+                  <input type="checkbox" required={field.required} checked={value === true} onChange={(event) => changeAnswer(index, field.code, event.target.checked)} /> {field.label}{sufixoObrigatorio(field.required)}
                 </label>;
                 if (field.type === 'CHECKBOX' && field.options) return <fieldset key={field.code} className={styles.options}>
-                  <legend>{field.label}</legend>
+                  <legend>{field.label}{sufixoObrigatorio(field.required)}</legend>
                   {field.options.map((option) => <label className={styles.check} key={option.id}>
                     <input type="checkbox" checked={Array.isArray(value) && value.includes(option.id)}
                       onChange={(event) => changeAnswer(index, field.code, event.target.checked
@@ -325,11 +326,11 @@ export default function PublicRegistrationGroupForm({ slug, initialOrderId }: { 
                         : (Array.isArray(value) ? value : []).filter((item) => item !== option.id))} /> {option.label}
                   </label>)}
                 </fieldset>;
-                if (field.type === 'TEXTAREA') return <label key={field.code}>{field.label}
+                if (field.type === 'TEXTAREA') return <label key={field.code}>{field.label}{sufixoObrigatorio(field.required)}
                   <textarea required={field.required} maxLength={2000} value={String(value ?? '')}
                     onChange={(event) => changeAnswer(index, field.code, event.target.value)} />
                 </label>;
-                if ((field.type === 'SELECT' || field.type === 'RADIO') && field.options) return <label key={field.code}>{field.label}
+                if ((field.type === 'SELECT' || field.type === 'RADIO') && field.options) return <label key={field.code}>{field.label}{sufixoObrigatorio(field.required)}
                   <select required={field.required} value={String(value ?? '')} onChange={(event) => changeAnswer(index, field.code, event.target.value)}>
                     <option value="">Selecione</option>
                     {field.options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
@@ -337,7 +338,7 @@ export default function PublicRegistrationGroupForm({ slug, initialOrderId }: { 
                 </label>;
                 const type = field.type === 'EMAIL' ? 'email' : field.type === 'PHONE' ? 'tel' :
                   field.type === 'NUMBER' ? 'number' : field.type === 'DATE' ? 'date' : 'text';
-                return <label key={field.code}>{field.label}
+                return <label key={field.code}>{field.label}{sufixoObrigatorio(field.required)}
                   <input required={field.required} type={type} maxLength={type === 'text' ? 180 : undefined}
                     value={String(value ?? '')} onChange={(event) => changeAnswer(index, field.code,
                       type === 'number' ? (event.target.value === '' ? undefined : Number(event.target.value)) : event.target.value)} />
