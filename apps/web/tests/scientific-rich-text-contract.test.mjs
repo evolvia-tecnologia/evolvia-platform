@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { validateScientificRichText as validate } from '../lib/scientific-rich-text-contract.ts';
+
+test('scientific symbols and combined marks survive without counting markup', () => {
+  const input = { version: 1, runs: [{ text: 'p < 0.05', bold: true, italic: true }, { text: '\nA > B' }] };
+  assert.deepEqual(validate(input, 14), { document: input, plainText: 'p < 0.05\nA > B' });
+  assert.throws(() => validate(input, 13));
+});
+test('rejects HTML fields, event handlers, links, unknown versions and invalid marks', () => {
+  for (const run of [{ text: 'x', html: '<img src=x onerror=alert(1)>' }, { text: 'x', href: 'javascript:alert(1)' }, { text: 'x', onclick: 'alert(1)' }, { text: 'x', bold: 'true' }]) {
+    assert.throws(() => validate({ version: 1, runs: [run] }, 100));
+  }
+  assert.throws(() => validate({ version: 2, runs: [] }, 100));
+});
+test('literal markup remains text only; renderer must use text nodes, never innerHTML', () => {
+  const text = '<script>alert(1)</script>';
+  assert.equal(validate({ version: 1, runs: [{ text }] }, 100).plainText, text);
+});
+test('rejects excessive runs and control characters', () => {
+  assert.throws(() => validate({ version: 1, runs: [{ text: 'a' }, { text: 'b' }] }, 10, 1));
+  assert.throws(() => validate({ version: 1, runs: [{ text: 'a\u0000' }] }, 10));
+});
