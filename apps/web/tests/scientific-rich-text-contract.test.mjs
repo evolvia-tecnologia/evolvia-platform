@@ -21,3 +21,13 @@ test('rejects excessive runs and control characters', () => {
   assert.throws(() => validate({ version: 1, runs: [{ text: 'a' }, { text: 'b' }] }, 10, 1));
   assert.throws(() => validate({ version: 1, runs: [{ text: 'a\u0000' }] }, 10));
 });
+
+test('accepts exact empty limit and rejects nonempty text at zero limit', () => {
+  assert.deepEqual(validate({ version: 1, runs: [] }, 0), { document: { version: 1, runs: [] }, plainText: '' });
+  assert.throws(() => validate({ version: 1, runs: [{ text: 'x' }] }, 0));
+});
+test('rejects nested markup payloads and invalid limit configuration', () => {
+  assert.throws(() => validate({ version: 1, runs: [{ text: { html: '<svg onload=alert(1)>' } }] }, 100));
+  assert.throws(() => validate({ version: 1, runs: [], html: '<script>' }, 100));
+  for (const limit of [-1, NaN, Infinity, 1.5]) assert.throws(() => validate({ version: 1, runs: [] }, limit));
+});
