@@ -38,3 +38,12 @@ test('editor hydration escapes literal markup and preserves fixed marks and line
   assert.throws(() => scientificRichTextToEditorHtml(input, 1));
   assert.throws(() => scientificRichTextToEditorHtml({ version: 1, runs: [{ text: 'x', href: 'https://example.com' }] }, 100));
 });
+
+
+test('rejects prototype-bearing runs and escapes entity-shaped payloads', () => {
+  const inherited = Object.create({ bold: true });
+  inherited.text = 'x';
+  assert.throws(() => validate({ version: 1, runs: [inherited] }, 100));
+  const text = '&lt;svg onload=alert(1)&gt;';
+  assert.equal(scientificRichTextToEditorHtml({ version: 1, runs: [{ text }] }, 100), '<p>&amp;lt;svg onload=alert(1)&amp;gt;</p>');
+});
