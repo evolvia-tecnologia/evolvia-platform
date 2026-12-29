@@ -1,0 +1,26 @@
+// Candidate scientific persistence contract. No HTML, URLs or executable attributes.
+export type ScientificTextRun = { text: string; bold?: true; italic?: true };
+export type ScientificRichText = { version: 1; runs: ScientificTextRun[] };
+
+// Limits are supplied by the caller; existing event-specific limits remain authoritative.
+export function validateScientificRichText(input: unknown, maxText: number, maxRuns = 1000): { document: ScientificRichText; plainText: string } {
+  if (!Number.isSafeInteger(maxText) || maxText < 0 || !Number.isSafeInteger(maxRuns) || maxRuns < 1) throw new Error('Invalid limits');
+  const record = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value) &&
+    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+  if (!record(input) || Object.keys(input).some(key => key !== 'version' && key !== 'runs') ||
+      input.version !== 1 || !Array.isArray(input.runs) || input.runs.length > maxRuns) throw new Error('Invalid scientific document');
+  const runs: ScientificTextRun[] = [];
+  let length = 0;
+  for (const run of input.runs) {
+    if (!record(run) || Object.keys(run).some(key => !['text', 'bold', 'italic'].includes(key)) ||
+        typeof run.text !== 'string' || !run.text.length ||
+        (Object.hasOwn(run, 'bold') && run.bold !== true) ||
+        (Object.hasOwn(run, 'italic') && run.italic !== true) ||
+        /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(run.text)) throw new Error('Invalid scientific run');
+    length += run.text.length;
+    if (length > maxText) throw new Error('Scientific text limit exceeded');
+    runs.push({ text: run.text, ...(run.bold === true ? { bold: true as const } : {}), ...(run.italic === true ? { italic: true as const } : {}) });
+  }
+  return { document: { version: 1, runs }, plainText: runs.map(run => run.text).join('') };
+}
