@@ -24,3 +24,16 @@ export function validateScientificRichText(input: unknown, maxText: number, maxR
   }
   return { document: { version: 1, runs }, plainText: runs.map(run => run.text).join('') };
 }
+
+// Serialize only validated text and fixed formatting tags for editor hydration.
+// Never interpolate raw text into HTML; mathematical comparisons remain intact.
+export function scientificRichTextToEditorHtml(input: unknown, maxText: number, maxRuns = 1000): string {
+  const { document } = validateScientificRichText(input, maxText, maxRuns);
+  const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  return '<p>' + document.runs.map(run => {
+    let html = escape(run.text).replace(/\r\n|\r|\n/g, '<br>');
+    if (run.italic) html = '<i>' + html + '</i>';
+    if (run.bold) html = '<strong>' + html + '</strong>';
+    return html;
+  }).join('') + '</p>';
+}
