@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateScientificRichText as validate } from '../lib/scientific-rich-text-contract.ts';
+import { validateScientificRichText as validate, scientificRichTextToEditorHtml } from '../lib/scientific-rich-text-contract.ts';
 
 test('scientific symbols and combined marks survive without counting markup', () => {
   const input = { version: 1, runs: [{ text: 'p < 0.05', bold: true, italic: true }, { text: '\nA > B' }] };
@@ -30,4 +30,11 @@ test('rejects nested markup payloads and invalid limit configuration', () => {
   assert.throws(() => validate({ version: 1, runs: [{ text: { html: '<svg onload=alert(1)>' } }] }, 100));
   assert.throws(() => validate({ version: 1, runs: [], html: '<script>' }, 100));
   for (const limit of [-1, NaN, Infinity, 1.5]) assert.throws(() => validate({ version: 1, runs: [] }, limit));
+});
+
+test('editor hydration escapes literal markup and preserves fixed marks and line breaks', () => {
+  const input = { version: 1, runs: [{ text: '<img src=x onerror=alert(1)> &', bold: true, italic: true }, { text: '\np < 0.05' }] };
+  assert.equal(scientificRichTextToEditorHtml(input, 100), '<p><strong><i>&lt;img src=x onerror=alert(1)&gt; &amp;</i></strong><br>p &lt; 0.05</p>');
+  assert.throws(() => scientificRichTextToEditorHtml(input, 1));
+  assert.throws(() => scientificRichTextToEditorHtml({ version: 1, runs: [{ text: 'x', href: 'https://example.com' }] }, 100));
 });
