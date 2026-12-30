@@ -8,6 +8,7 @@ import { PrismaClient } from '@prisma/client';
 import { AuthorizationService } from '../dist/authorization.service.js';
 import { RegistrationReservationsService } from '../dist/registration-reservations.service.js';
 import { RegistrationWaitlistService } from '../dist/registration-waitlist.service.js';
+const readableTerms = { exists: async () => true };
 
 const migrationSql = await readFile(
   new URL('../prisma/migrations/20261007060000_registration_waitlist/migration.sql', import.meta.url),
@@ -21,7 +22,8 @@ const reservations = new RegistrationReservationsService(
   prisma,
   { isConfigured: () => false },
   { notifyRegistrationConfirmed: async () => {} },
-);
+  {},
+  readableTerms);
 const waitlist = new RegistrationWaitlistService(prisma, authorization, reservations);
 const people = {};
 let organizationId;

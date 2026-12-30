@@ -1,11 +1,12 @@
 import { Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 
 export abstract class RegistrationTermsDocumentStorage {
   abstract write(storageKey: string, bytes: Buffer): Promise<void>;
   abstract read(storageKey: string): Promise<Buffer>;
+  abstract exists(storageKey: string): Promise<boolean>;
   abstract rollbackNewWrite(storageKey: string): Promise<void>;
 }
 
@@ -44,6 +45,15 @@ export class LocalRegistrationTermsDocumentStorage extends RegistrationTermsDocu
       return await readFile(this.safePath(storageKey));
     } catch {
       throw new NotFoundException('Documento dos termos não encontrado.');
+    }
+  }
+
+  async exists(storageKey: string): Promise<boolean> {
+    try {
+      const info = await stat(this.safePath(storageKey));
+      return info.isFile();
+    } catch {
+      return false;
     }
   }
 

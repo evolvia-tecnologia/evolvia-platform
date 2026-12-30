@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EventPublicationService } from '../dist/event-publication/event-publication.service.js';
+const termsStorage = { exists: async () => true };
 
 const event = {
   id: 'evt_single_day',
@@ -58,7 +59,7 @@ test('checklist aceita evento de um dia com início definido e sem data de térm
     findSectionsByScope: async () => [],
   };
 
-  const service = new EventPublicationService(prisma, authorization, repository);
+  const service = new EventPublicationService(prisma, authorization, repository, termsStorage);
   const payload = await service.getAdmin('user_1', event.id);
   const dates = payload.checklist.items.find((item) => item.code === 'EVENT_DATES');
 
@@ -78,4 +79,8 @@ test('checklist aceita evento de um dia com início definido e sem data de térm
   const ready = await service.getAdmin('user_1', event.id);
   assert.equal(ready.registrationTermsReady, true);
   assert.equal(ready.permissions.canSubmitForHomologation, true);
+  const missing = new EventPublicationService(prisma, authorization, repository, { exists: async () => false });
+  const unreadable = await missing.getAdmin('user_1', event.id);
+  assert.equal(unreadable.registrationTermsReady, false);
+  assert.equal(unreadable.checklist.items.find((item) => item.code === 'REGISTRATION_TERMS').ready, false);
 });

@@ -20,6 +20,7 @@ import {
 import { lookalikeSignals, LookalikeFingerprint } from './event-lookalike.policy';
 import { assertPublicationRichTextSafe } from '../publication-text-style';
 import { normalizeEventPublicationTheme } from './event-publication-theme.policy';
+import { RegistrationTermsDocumentStorage } from '../registration-terms-document.storage';
 
 type EventScope = {
   id: string;
@@ -61,6 +62,7 @@ export class EventPublicationService {
     private readonly prisma: PrismaService,
     private readonly authorization: AuthorizationService,
     private readonly repository: EventPublicationRepository,
+    private readonly termsStorage: RegistrationTermsDocumentStorage,
   ) {}
 
   async getAdmin(userId: string, eventId: string) {
@@ -613,17 +615,18 @@ export class EventPublicationService {
         organizationId: event.organizationId,
         state: RegistrationTermsDocumentState.ACTIVE,
       },
-      select: { id: true },
+      select: { id: true, storageKey: true },
     });
+    const registrationTermsReady = Boolean(terms && await this.termsStorage.exists(terms.storageKey));
     if (event.registrationMode !== RegistrationMode.PAID) {
-      return { registrationTermsReady: Boolean(terms), financialReady: true };
+      return { registrationTermsReady, financialReady: true };
     }
     const [responsibility, profile] = await Promise.all([
       db.eventFinancialResponsibility.findUnique({ where: { eventId: event.id } }),
       db.organizationLegalProfile.findUnique({ where: { organizationId: event.organizationId } }),
     ]);
     return {
-      registrationTermsReady: Boolean(terms),
+      registrationTermsReady,
       financialReady: Boolean(responsibility && profile
         && responsibility.organizationId === event.organizationId
         && responsibility.sellerLegalProfileRevision === profile.revision),

@@ -12,12 +12,12 @@ import { asaasStubPaidWebhook } from '../dist/asaas-checkout-policy.js';
 
 import { RegistrationRefundService } from '../dist/registration-refund.service.js';
 import { requirePersistedGroupRefundConsent } from '../dist/registration-order-refund-acceptance.js';
+const readableTerms = { exists: async () => true };
 
 const prisma = new PrismaClient();
 const refunds = new RegistrationRefundService(prisma, {});
 const reservations = new RegistrationReservationsService(
-  prisma, { isConfigured: () => false }, { notifyRegistrationConfirmed: async () => {} }, refunds,
-);
+  prisma, { isConfigured: () => false }, { notifyRegistrationConfirmed: async () => {} }, refunds, readableTerms);
 const grouped = new RegistrationOrderCheckoutService(prisma, {}, {}, {});
 const run = randomBytes(8).toString('hex');
 after(() => prisma.$disconnect());
@@ -126,7 +126,7 @@ test('G2.10 PostgreSQL: raw SQLSTATE 40001 rolls back every write and retries th
       return typeof value === 'function' ? value.bind(target) : value;
     },
   });
-  const service = new RegistrationReservationsService(client, {}, {}, refunds);
+  const service = new RegistrationReservationsService(client, {}, {}, refunds, readableTerms);
   const result = await service.reserveOrder(ctx.event.slug, order(ctx, 'retry'), randomUUID());
   assert.equal(attempts, 2);
   assert.equal(result.entryCount, 2);
@@ -330,7 +330,7 @@ test('G2.10/G2.11: failure after consent persistence rolls back order, entries, 
     },
   };
   const service = new RegistrationReservationsService(prisma,
-    { isConfigured: () => false }, { notifyRegistrationConfirmed: async () => {} }, failAfterPersistence);
+    { isConfigured: () => false }, { notifyRegistrationConfirmed: async () => {} }, failAfterPersistence, readableTerms);
   await assert.rejects(
     () => service.reserveOrder(ctx.event.slug, order(ctx, 'consent-rollback'), randomUUID()),
     /forced-consent-persistence-failure/u,
@@ -358,7 +358,7 @@ test('G2.10 reinicia a transação inteira após SQLSTATE 40001 de uma leitura c
       return callback(tx);
     }, options),
   };
-  const service = new RegistrationReservationsService(coordinated, {}, {}, refunds);
+  const service = new RegistrationReservationsService(coordinated, {}, {}, refunds, readableTerms);
   const result = await service.reserveOrder(ctx.event.slug, order(ctx, 'raw'), randomUUID());
   assert.equal(attempts, 2);
   assert.equal(result.entryCount, 2);

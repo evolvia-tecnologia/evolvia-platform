@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { RegistrationReservationsService, canonicalPayload } from '../dist/registration-reservations.service.js';
 import { normalizePublicRegistration } from '../dist/registration-reservations-policy.js';
+const readableTerms = { exists: async () => true };
 
 const input = { categoryId: 'category_001', lotId: 'lot_0001', answers: {
   full_name: 'Participante Ficticio', preferred_name: 'Participante',
@@ -27,7 +28,7 @@ function fixture(mode) {
       return mode === 'missing' ? null : winner;
     }},
   };
-  const service = new RegistrationReservationsService(prisma,{isConfigured:()=>false},{notifyRegistrationConfirmed:async()=>{notifications++;}},{});
+  const service = new RegistrationReservationsService(prisma,{isConfigured:()=>false},{notifyRegistrationConfirmed:async()=>{notifications++;}},{}, readableTerms);
   return { service, counts:()=>({notifications,reads}) };
 }
 test('individual P2002 replays scoped winner without notification', async () => {
@@ -63,7 +64,7 @@ test('individual existing replay rejects a foreign tenant before any writes', as
     },
   };
   const service = new RegistrationReservationsService(prisma, { isConfigured: () => false },
-    { notifyRegistrationConfirmed: async () => { notifications++; } }, {});
+    { notifyRegistrationConfirmed: async () => { notifications++; } }, {}, readableTerms);
   await assert.rejects(() => service.reserve('evento-teste', input, key), error => error.getStatus?.() === 409);
   assert.equal(transactions, 1);
   assert.equal(notifications, 0);

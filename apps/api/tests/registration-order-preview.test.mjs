@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { RegistrationReservationsService } from '../dist/registration-reservations.service.js';
+const readableTerms = { exists: async () => true };
 
 const fields = ['full_name', 'preferred_name', 'identity_document', 'email', 'phone', 'terms_acceptance']
   .map((code) => ({ code, label: code, required: true }));
@@ -47,7 +48,7 @@ function previewService(view = options) {
     new Proxy({}, { get() { throw new Error('Prisma não deve ser acessado'); } }),
     new Proxy({}, { get() { throw new Error('Asaas não deve ser acessado'); } }),
     new Proxy({}, { get() { throw new Error('Webhook não deve ser acessado'); } }),
-  );
+    {}, readableTerms);
   service.getOptions = async (slug) => {
     assert.equal(slug, 'congresso-qa');
     return view;
@@ -246,7 +247,7 @@ test('getOptions oculta lotes com categoria esgotada e preserva fila habilitada'
     } },
     eventFinancialResponsibility: { findUnique: async () => null },
   };
-  const service = new RegistrationReservationsService(prisma, { isConfigured: () => false }, {});
+  const service = new RegistrationReservationsService(prisma, { isConfigured: () => false }, {}, {}, readableTerms);
   const result = await service.getOptions('congresso-qa');
   assert.deepEqual(result.categories.map((category) => category.id), ['category_open']);
   assert.equal(result.categories[0].lots[0].id, 'lot_open');
@@ -255,7 +256,11 @@ test('getOptions oculta lotes com categoria esgotada e preserva fila habilitada'
   assert.equal(result.categories[0].lots[0].remaining, 1);
   assert.deepEqual(result.waitlist.map((item) => item.lotId), ['lot_full']);
   assert.equal(result.waitlist[0].categoryId, 'category_full');
+  assert.equal(result.terms.fileName, 'termos.pdf');
+  const missingFile = new RegistrationReservationsService(prisma, { isConfigured: () => false }, {}, {}, { exists: async () => false });
+  assert.equal((await missingFile.getOptions('congresso-qa')).terms, null);
 });
+
 
 test('prévia diferencia erro de ficha (400) de falha interna sem expor detalhes ao cliente', async () => {
   // O normalizador aceita a ficha base, mas o formulário publicado exige

@@ -115,6 +115,25 @@ test('falha de auditoria não confirma recuperação e remove somente o novo PDF
 });
 
 
+test('metadado do organizador permanece quando o PDF ativo não pode ser lido', async () => {
+  const prisma = {
+    eventRegistrationTermsDocument: {
+      findFirst: async ({ where }) => {
+        assert.equal(where.organizationId, event.organizationId);
+        assert.equal(where.eventId, event.id);
+        return { fileName: 'termos.pdf', byteSize: 52, version: 1, storageKey: 'corg000001/cevent00001/12345678-1234-1234-1234-123456789abc.pdf' };
+      },
+    },
+  };
+  const missing = new RegistrationTermsDocumentService(prisma, {}, new EventMutationPolicy(), { exists: async () => false });
+  assert.deepEqual(await missing.current(event.organizationId, event.id), {
+    fileName: 'termos.pdf', byteSize: 52, version: 1, available: false,
+  });
+  assert.equal(await missing.activeFileAvailable(event.organizationId, event.id), false);
+  const present = new RegistrationTermsDocumentService(prisma, {}, new EventMutationPolicy(), { exists: async () => true });
+  assert.equal((await present.current(event.organizationId, event.id)).available, true);
+});
+
 test('restaura os mesmos bytes no caminho da versão publicada e conserva os aceites', async () => {
   const checksum = createHash('sha256').update(Buffer.from(pdf.contentBase64, 'base64')).digest('hex');
   const h = harness({ restoreHash: checksum });
