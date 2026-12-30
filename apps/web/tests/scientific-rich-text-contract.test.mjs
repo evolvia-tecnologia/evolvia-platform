@@ -47,3 +47,11 @@ test('rejects prototype-bearing runs and escapes entity-shaped payloads', () => 
   const text = '&lt;svg onload=alert(1)&gt;';
   assert.equal(scientificRichTextToEditorHtml({ version: 1, runs: [{ text }] }, 100), '<p>&amp;lt;svg onload=alert(1)&amp;gt;</p>');
 });
+
+
+test('astral code points count once across formatted runs', () => {
+  const input = { version: 1, runs: [{ text: '🧬', bold: true }, { text: 'β' }] };
+  assert.equal(validate(input, 2).plainText, '🧬β');
+  assert.throws(() => validate(input, 1));
+  assert.equal(scientificRichTextToEditorHtml(input, 2), '<p><strong>🧬</strong>β</p>');
+});
