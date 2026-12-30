@@ -18,7 +18,8 @@ export function validateScientificRichText(input: unknown, maxText: number, maxR
         (Object.hasOwn(run, 'bold') && run.bold !== true) ||
         (Object.hasOwn(run, 'italic') && run.italic !== true) ||
         /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(run.text)) throw new Error('Invalid scientific run');
-    length += run.text.length;
+    // Count Unicode code points rather than UTF-16 code units.
+    length += Array.from(run.text).length;
     if (length > maxText) throw new Error('Scientific text limit exceeded');
     runs.push({ text: run.text, ...(run.bold === true ? { bold: true as const } : {}), ...(run.italic === true ? { italic: true as const } : {}) });
   }
