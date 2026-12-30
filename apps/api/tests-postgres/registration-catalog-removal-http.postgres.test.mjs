@@ -24,6 +24,7 @@ import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
+const readableTerms = { exists: async () => true };
 
 // jwtSecret() é avaliado na montagem do JwtModule, portanto no IMPORT do
 // AppModule. O segredo tem de existir antes disso, e por isso os imports da
@@ -49,8 +50,7 @@ const reservations = new RegistrationReservationsService(
   db,
   { isConfigured: () => false },
   { notifyRegistrationConfirmed: async () => {} },
-  refunds,
-);
+  refunds, readableTerms);
 const waitlist = new RegistrationWaitlistService(db, new AuthorizationService(db), reservations);
 
 const run = randomBytes(5).toString('hex');

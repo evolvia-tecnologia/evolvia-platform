@@ -15,7 +15,9 @@ test('construtor é encontrável no painel sem prometer inscrição pública', (
 
 test('o organizador anexa o PDF que abre no aceite dos termos', () => {
   assert.match(builder, /Anexar PDF/u);
+  assert.match(builder, /Reanexar o mesmo PDF/u);
   assert.match(builder, /Abrir PDF anexado/u);
+  assert.match(builder, /A inscrição pública permanece bloqueada até essa restauração/u);
   const openTerms = builder.slice(builder.indexOf('async function openTerms'), builder.indexOf('async function publish'));
   assert.ok(openTerms.indexOf("window.open('', '_blank')") < openTerms.indexOf('await fetch'));
   assert.match(openTerms, /preview\.location\.href = url/u);

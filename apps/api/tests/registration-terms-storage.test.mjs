@@ -26,8 +26,17 @@ test('grava e lê PDF no volume configurado sem deixar temporário', async (t) =
   await storage.write(key, bytes);
   assert.deepEqual(await storage.read(key), bytes);
   assert.deepEqual(await readdir(join(root, 'org1/event1')), [key.split('/').at(-1)]);
+  assert.equal(await storage.exists(key), true);
   await storage.rollbackNewWrite(key);
+  assert.equal(await storage.exists(key), false);
   await assert.rejects(storage.read(key), (error) => error.getStatus() === 404);
+}));
+
+test('existência recusa chave inválida e caminho que não é arquivo', async (t) => fixture(t, async (root) => {
+  const storage = new LocalRegistrationTermsDocumentStorage();
+  assert.equal(await storage.exists('../fora.pdf'), false);
+  await mkdir(join(root, key), { recursive: true });
+  assert.equal(await storage.exists(key), false);
 }));
 
 test('configuração ausente ou vazia usa o diretório padrão local', async (t) => fixture(t, async (root) => {

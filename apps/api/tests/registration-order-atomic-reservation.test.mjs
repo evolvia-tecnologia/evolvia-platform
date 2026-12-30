@@ -3,6 +3,7 @@ import test from 'node:test';
 import { Prisma } from '@prisma/client';
 import { RegistrationReservationsService } from '../dist/registration-reservations.service.js';
 import orderPolicy from '../dist/registration-order-policy.js';
+const readableTerms = { exists: async () => true };
 
 const eventId = 'event_multi_001';
 const organizationId = 'org_multi_001';
@@ -30,7 +31,7 @@ function payload() {
   return { entries, billing: { payer: party, recipient: party } };
 }
 
-function fixture({ capacity = 2, occupied = 0, replay = null } = {}) {
+function fixture({ capacity = 2, occupied = 0, replay = null, termsReadable = true } = {}) {
   const writes = { orders: [], reservations: [], entries: [], audits: [] };
   const reads = { categories: 0, lots: 0, reservationGroups: [], waitlistGroups: [] };
   const tx = {
@@ -125,9 +126,19 @@ function fixture({ capacity = 2, occupied = 0, replay = null } = {}) {
       assert.equal(writes.audits.length, 0, 'consent precedes the successful reservation audit');
       return { acceptedCount: 2 };
     },
-  });
+  }, { exists: async () => termsReadable });
   return { service, writes, reads, getIsolation: () => isolation };
 }
+
+test('reserva recusa aceite quando o PDF dos termos não pode ser lido', async () => {
+  const { service, writes } = fixture({ termsReadable: false });
+  await assert.rejects(
+    () => service.reserveOrder('congresso-teste', payload(), 'missing-terms-file-20261230'),
+    (error) => error.getStatus?.() === 400 && /não está disponível para consulta/u.test(error.message),
+  );
+  assert.equal(writes.orders.length, 0);
+  assert.equal(writes.reservations.length, 0);
+});
 
 test('G2.10 reserves two identities atomically with one persisted order, tenant-scoped entries and no external checkout', async () => {
   const { service, writes, reads, getIsolation } = fixture();

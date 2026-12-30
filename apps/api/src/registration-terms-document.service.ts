@@ -12,6 +12,7 @@ export type RegistrationTermsSummary = {
   fileName: string;
   byteSize: number;
   version: number;
+  available: boolean;
 };
 
 const PUBLIC_TERMS_HEADERS = {
@@ -34,9 +35,23 @@ export class RegistrationTermsDocumentService {
   async current(organizationId: string, eventId: string): Promise<RegistrationTermsSummary | null> {
     const document = await this.prisma.eventRegistrationTermsDocument.findFirst({
       where: { organizationId, eventId, state: RegistrationTermsDocumentState.ACTIVE },
-      select: { fileName: true, byteSize: true, version: true },
+      select: { fileName: true, byteSize: true, version: true, storageKey: true },
     });
-    return document;
+    if (!document) return null;
+    return {
+      fileName: document.fileName,
+      byteSize: document.byteSize,
+      version: document.version,
+      available: await this.storage.exists(document.storageKey),
+    };
+  }
+
+  async activeFileAvailable(organizationId: string, eventId: string): Promise<boolean> {
+    const document = await this.prisma.eventRegistrationTermsDocument.findFirst({
+      where: { organizationId, eventId, state: RegistrationTermsDocumentState.ACTIVE },
+      select: { storageKey: true },
+    });
+    return Boolean(document && await this.storage.exists(document.storageKey));
   }
 
   async attach(userId: string, eventId: string, input: unknown) {
@@ -91,7 +106,7 @@ export class RegistrationTermsDocumentService {
             action: 'registration.terms_document_restored', entityType: 'EventRegistrationTermsDocument',
             entityId: latest.id, metadata: { version: latest.version } as Prisma.InputJsonObject,
           } });
-          return { fileName: latest.fileName, byteSize: latest.byteSize, version: latest.version };
+          return { fileName: latest.fileName, byteSize: latest.byteSize, version: latest.version, available: true };
         }
         if (restoring) throw new ConflictException('Os termos mudaram durante a recuperação. Recarregue e tente novamente.');
         this.assertAttachable(locked[0].status, latest !== null);
@@ -124,7 +139,7 @@ export class RegistrationTermsDocumentService {
             metadata: { version: created.version, byteSize: created.byteSize, checksumSha256: created.checksumSha256 } as Prisma.InputJsonObject,
           },
         });
-        return { fileName: created.fileName, byteSize: created.byteSize, version: created.version };
+        return { fileName: created.fileName, byteSize: created.byteSize, version: created.version, available: true };
       });
       return summary;
     } catch (error) {

@@ -11,6 +11,7 @@ import type { ConfirmedRegistrationNotice } from './integration-foundation.polic
 import { PrismaService } from './prisma.service';
 import { podeOperar } from './platform-moderation-enforcement';
 import { RegistrationRefundService } from './registration-refund.service';
+import { RegistrationTermsDocumentStorage } from './registration-terms-document.storage';
 import { RegistrationCategoryValidationError, publicRegistrationFields, validateCategoryAnswers } from './registration-category-fields';
 import { AsaasCheckoutGateway } from './asaas-checkout.gateway';
 import { PaidEventCommissionError, negotiatedCommissionPercent, normalizeFeeBearer } from './paid-event-commission.policy';
@@ -93,6 +94,7 @@ export class RegistrationReservationsService {
     private readonly asaas: AsaasCheckoutGateway,
     private readonly webhooks: IntegrationFoundationService,
     private readonly refunds: RegistrationRefundService,
+    private readonly termsStorage: RegistrationTermsDocumentStorage,
   ) {}
 
   /**
@@ -160,14 +162,25 @@ export class RegistrationReservationsService {
   private async publicTerms(organizationId: string, eventId: string, slug: string) {
     const document = await this.prisma.eventRegistrationTermsDocument.findFirst({
       where: { organizationId, eventId, state: RegistrationTermsDocumentState.ACTIVE },
-      select: { fileName: true, version: true },
+      select: { fileName: true, version: true, storageKey: true },
     });
-    if (!document) return null;
+    if (!document || !(await this.termsStorage.exists(document.storageKey))) return null;
     return {
       fileName: document.fileName,
       version: document.version,
       url: `/api/public/events/${encodeURIComponent(slug)}/registration/terms`,
     };
+  }
+
+  private async requireReadableTerms<T extends { storageKey: string }>(
+    terms: T | null,
+    missingMessage: string,
+  ): Promise<T> {
+    if (!terms) throw new BadRequestException(missingMessage);
+    if (!(await this.termsStorage.exists(terms.storageKey))) {
+      throw new BadRequestException('O PDF dos termos de inscrição não está disponível para consulta. A organização precisa restaurar o arquivo antes de aceitar inscrições.');
+    }
+    return terms;
   }
 
   private async platformCommission(eventId: string) {
@@ -483,11 +496,10 @@ export class RegistrationReservationsService {
             throw new BadRequestException('Compras por convite exigem validação individual.');
           }
           const { schema, formVersion } = await this.resolveFormSchema(tx, event);
-          const terms = await tx.eventRegistrationTermsDocument.findFirst({
+          const terms = await this.requireReadableTerms(await tx.eventRegistrationTermsDocument.findFirst({
             where: { eventId: event.id, organizationId: event.organizationId, state: RegistrationTermsDocumentState.ACTIVE },
-            select: { id: true, version: true, checksumSha256: true },
-          });
-          if (!terms) throw new BadRequestException('Os termos e a Política de Privacidade precisam estar publicados.');
+            select: { id: true, version: true, checksumSha256: true, storageKey: true },
+          }), 'Os termos e a Política de Privacidade precisam estar publicados.');
           for (const entry of order.entries) {
             try {
               validateCategoryAnswers(validateGroupedRefundConsent(entry.answers, event.registrationMode === RegistrationMode.PAID), publicRegistrationFields(schema, entry.categoryId), entry.categoryId);
@@ -851,11 +863,10 @@ export class RegistrationReservationsService {
           await this.expireStaleReservations(tx, event.id, event.organizationId);
 
           const { schema, formVersion } = await this.resolveFormSchema(tx, event);
-          const terms = await tx.eventRegistrationTermsDocument.findFirst({
+          const terms = await this.requireReadableTerms(await tx.eventRegistrationTermsDocument.findFirst({
             where: { eventId: event.id, organizationId: event.organizationId, state: RegistrationTermsDocumentState.ACTIVE },
-            select: { id: true, version: true, checksumSha256: true },
-          });
-          if (!terms) throw new BadRequestException('Os termos de inscrição e a Política de Privacidade do evento ainda não foram configurados pela organização.');
+            select: { id: true, version: true, checksumSha256: true, storageKey: true },
+          }), 'Os termos de inscrição e a Política de Privacidade do evento ainda não foram configurados pela organização.');
           try {
             validateCategoryAnswers(input.answers, publicRegistrationFields(schema, input.categoryId), input.categoryId);
           } catch (error) {

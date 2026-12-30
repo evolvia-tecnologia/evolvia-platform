@@ -178,6 +178,9 @@ export class RegistrationFormsService {
         select: { id: true, version: true },
       });
       if (!terms) throw new BadRequestException('Anexe o PDF dos termos de inscrição e da Política de Privacidade antes de preservar a versão.');
+      if (!(await this.termsDocuments.activeFileAvailable(scope.organizationId, scope.eventId))) {
+        throw new BadRequestException('O PDF dos termos não está disponível. Reanexe o mesmo arquivo antes de preservar a versão.');
+      }
       const version = form.publishedVersion + 1;
       await tx.eventRegistrationFormVersion.create({
         data: {

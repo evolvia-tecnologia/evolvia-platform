@@ -28,6 +28,7 @@ import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
+const readableTerms = { exists: async () => true };
 
 const { RegistrationReservationsService } = await import('../dist/registration-reservations.service.js');
 
@@ -51,8 +52,7 @@ const servico = new RegistrationReservationsService(
   prisma,
   naoDeveriaSerUsado('asaas'),
   naoDeveriaSerUsado('webhooks'),
-  naoDeveriaSerUsado('refunds'),
-);
+  naoDeveriaSerUsado('refunds'), readableTerms);
 
 const INDISPONIVEL = /Inscrições indisponíveis para este evento/u;
 

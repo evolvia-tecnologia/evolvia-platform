@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { UpdateEventPublicationDto } from '../dist/event-publication/event-publication.dto.js';
 import { EventPublicationService } from '../dist/event-publication/event-publication.service.js';
+const termsStorage = { exists: async () => true };
 
 const event = {
   id: 'evt_1234567890',
@@ -95,7 +96,7 @@ test('leitura administrativa exige membership no organizationId canônico do eve
       throw new Error('membership negada');
     },
   };
-  const service = new EventPublicationService(makePrisma(), authorization, makeRepository());
+  const service = new EventPublicationService(makePrisma(), authorization, makeRepository(), termsStorage);
 
   await assert.rejects(() => service.getAdmin('user_1', event.id), /membership negada/);
   assert.equal(checkedOrganizationId, event.organizationId);
@@ -111,7 +112,7 @@ test('OPERATOR não consegue mutar conteúdo editorial mesmo conhecendo o eventI
   const authorization = {
     requireMembership: async () => ({ role: 'OPERATOR' }),
   };
-  const service = new EventPublicationService(prisma, authorization, makeRepository());
+  const service = new EventPublicationService(prisma, authorization, makeRepository(), termsStorage);
 
   await assert.rejects(
     () => service.updateAdmin('user_1', event.id, { revision: 0, shortDescription: 'Teste' }),
@@ -128,7 +129,7 @@ test('revisão otimista bloqueia sobrescrita de edição concorrente', async () 
   const repository = makeRepository({
     findByScope: async () => current,
   });
-  const service = new EventPublicationService(makePrisma(), authorization, repository);
+  const service = new EventPublicationService(makePrisma(), authorization, repository, termsStorage);
 
   await assert.rejects(
     () => service.updateAdmin('user_1', event.id, { revision: 1, shortDescription: 'Versão antiga' }),
@@ -140,7 +141,7 @@ test('payload administrativo expõe permissões efetivas sem conceder edição a
   const authorization = {
     requireMembership: async () => ({ role: 'VIEWER' }),
   };
-  const service = new EventPublicationService(makePrisma(), authorization, makeRepository());
+  const service = new EventPublicationService(makePrisma(), authorization, makeRepository(), termsStorage);
 
   const payload = await service.getAdmin('user_1', event.id);
 
@@ -172,7 +173,7 @@ test('OWNER em SETUP recebe edição permitida e checklist derivado sem duplicar
   };
   const repository = makeRepository({ findByScope: async () => publication });
   const prisma = makePrisma({ event: { findUnique: async () => completeEvent } });
-  const service = new EventPublicationService(prisma, authorization, repository);
+  const service = new EventPublicationService(prisma, authorization, repository, termsStorage);
 
   const payload = await service.getAdmin('user_1', event.id);
 
@@ -204,13 +205,11 @@ test('EVA explica homologação conforme permissão efetiva sem revelar o papel 
   const managerPayload = await new EventPublicationService(
     prisma,
     { requireMembership: async () => ({ role: 'MANAGER' }) },
-    repository,
-  ).getAdmin('user_manager', event.id);
+    repository, termsStorage).getAdmin('user_manager', event.id);
   const ownerPayload = await new EventPublicationService(
     prisma,
     { requireMembership: async () => ({ role: 'OWNER' }) },
-    repository,
-  ).getAdmin('user_owner', event.id);
+    repository, termsStorage).getAdmin('user_owner', event.id);
 
   assert.equal(managerPayload.evaGuidance.nextStep.code, 'WAIT_FOR_APPROVAL');
   assert.equal(ownerPayload.evaGuidance.nextStep.code, 'APPROVE_HOMOLOGATION');
@@ -229,8 +228,7 @@ test('EVA trata timezone legado pendente como fundação do evento, não como ca
   const service = new EventPublicationService(
     makePrisma({ event: { findUnique: async () => legacyEvent } }),
     { requireMembership: async () => ({ role: 'OWNER' }) },
-    makeRepository({ findByScope: async () => publication }),
-  );
+    makeRepository({ findByScope: async () => publication }), termsStorage);
 
   const payload = await service.getAdmin('user_owner', event.id);
 
@@ -252,7 +250,7 @@ test('leitura de seções usa o mesmo organizationId + eventId + publicationId d
       return [makeSection()];
     },
   });
-  const service = new EventPublicationService(makePrisma(), authorization, repository);
+  const service = new EventPublicationService(makePrisma(), authorization, repository, termsStorage);
 
   const payload = await service.getAdmin('user_1', event.id);
 
@@ -282,10 +280,10 @@ test('salvar divulgação sem a marca mantém o evento na vitrine', async () => 
   dto.shortDescription = 'Página pública';
   assert.equal(Object.prototype.hasOwnProperty.call(dto, 'catalogListed'), true);
   assert.equal(dto.catalogListed, undefined);
-  await new EventPublicationService(makePrisma(), authorization, repository).updateAdmin('user_1', event.id, dto);
+  await new EventPublicationService(makePrisma(), authorization, repository, termsStorage).updateAdmin('user_1', event.id, dto);
   assert.equal(received.catalogListed, true);
   dto.catalogListed = false;
-  await new EventPublicationService(makePrisma(), authorization, repository).updateAdmin('user_1', event.id, dto);
+  await new EventPublicationService(makePrisma(), authorization, repository, termsStorage).updateAdmin('user_1', event.id, dto);
   assert.equal(received.catalogListed, false);
 });
 
@@ -300,7 +298,7 @@ test('themeConfig aceita somente presets e tokens controlados', async () => {
       return makePublication({ themeConfig: editable.themeConfig });
     },
   });
-  const service = new EventPublicationService(makePrisma(), authorization, repository);
+  const service = new EventPublicationService(makePrisma(), authorization, repository, termsStorage);
 
   await service.updateAdmin('user_1', event.id, {
     revision: 0,
@@ -326,7 +324,7 @@ test('themeConfig rejeita CSS ou chaves arbitrárias', async () => {
   const authorization = {
     requireMembership: async () => ({ role: 'OWNER' }),
   };
-  const service = new EventPublicationService(makePrisma(), authorization, makeRepository());
+  const service = new EventPublicationService(makePrisma(), authorization, makeRepository(), termsStorage);
 
   await assert.rejects(
     () => service.updateAdmin('user_1', event.id, {
@@ -341,7 +339,7 @@ test('themeConfig rejeita cor fora de #RRGGBB', async () => {
   const authorization = {
     requireMembership: async () => ({ role: 'OWNER' }),
   };
-  const service = new EventPublicationService(makePrisma(), authorization, makeRepository());
+  const service = new EventPublicationService(makePrisma(), authorization, makeRepository(), termsStorage);
 
   await assert.rejects(
     () => service.updateAdmin('user_1', event.id, {
@@ -356,7 +354,7 @@ test('themeConfig rejeita valores fora dos presets controlados', async () => {
   const authorization = {
     requireMembership: async () => ({ role: 'OWNER' }),
   };
-  const service = new EventPublicationService(makePrisma(), authorization, makeRepository());
+  const service = new EventPublicationService(makePrisma(), authorization, makeRepository(), termsStorage);
 
   await assert.rejects(
     () => service.updateAdmin('user_1', event.id, {
@@ -385,7 +383,7 @@ for (const status of ['HOMOLOGATION', 'READY_TO_PUBLISH', 'PUBLISHED', 'SUSPENDE
       },
     });
     const service = new EventPublicationService(prisma,
-      { requireMembership: async () => ({ role: 'OWNER' }) }, repository);
+      { requireMembership: async () => ({ role: 'OWNER' }) }, repository, termsStorage);
     const before = await service.getAdmin('user_1', event.id);
     assert.equal(before.permissions.canEdit, true);
     assert.equal(before.permissions.canEditSections, true);

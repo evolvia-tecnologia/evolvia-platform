@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EventPublicationService } from '../dist/event-publication/event-publication.service.js';
+const termsStorage = { exists: async () => true };
 
 const baseEvent = {
   id: 'evt_transition_1',
@@ -62,7 +63,7 @@ function makeHarness({ role = 'OWNER', event = baseEvent, publication = basePubl
     },
   };
   return {
-    service: new EventPublicationService(prisma, authorization, repository),
+    service: new EventPublicationService(prisma, authorization, repository, termsStorage),
     audits,
     get transitionCalls() { return transitionCalls; },
   };
@@ -180,8 +181,7 @@ test('VIEWER é negado antes de abrir transação de estado', async () => {
   const service = new EventPublicationService(
     prisma,
     { requireMembership: async () => ({ role: 'VIEWER' }) },
-    {},
-  );
+    {}, termsStorage);
 
   await assert.rejects(
     () => service.transitionStatus('user_viewer', baseEvent.id, {
