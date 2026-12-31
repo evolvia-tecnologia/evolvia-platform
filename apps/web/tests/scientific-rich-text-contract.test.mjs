@@ -55,3 +55,9 @@ test('astral code points count once across formatted runs', () => {
   assert.throws(() => validate(input, 1));
   assert.equal(scientificRichTextToEditorHtml(input, 2), '<p><strong>🧬</strong>β</p>');
 });
+
+
+test('hydration escapes quotes and ampersands and normalizes CRLF without enabling attributes', () => {
+  const input = { version: 1, runs: [{ text: '"\' & <a href="javascript:alert(1)">\r\nnext', italic: true }] };
+  assert.equal(scientificRichTextToEditorHtml(input, 100), '<p><i>&quot;&#39; &amp; &lt;a href=&quot;javascript:alert(1)&quot;&gt;<br>next</i></p>');
+});
