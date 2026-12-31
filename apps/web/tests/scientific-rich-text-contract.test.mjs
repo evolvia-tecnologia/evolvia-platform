@@ -61,3 +61,13 @@ test('hydration escapes quotes and ampersands and normalizes CRLF without enabli
   const input = { version: 1, runs: [{ text: '"\' & <a href="javascript:alert(1)">\r\nnext', italic: true }] };
   assert.equal(scientificRichTextToEditorHtml(input, 100), '<p><i>&quot;&#39; &amp; &lt;a href=&quot;javascript:alert(1)&quot;&gt;<br>next</i></p>');
 });
+
+ test('canonical line endings count once even across formatting boundaries', () => {
+  const input = { version: 1, runs: [{ text: 'a\r', bold: true }, { text: '\nb\r\nc\rd' }] };
+  const result = validate(input, 7);
+  assert.equal(result.plainText, 'a\nb\nc\nd');
+  assert.deepEqual(result.document.runs, [{ text: 'a\n', bold: true }, { text: 'b\nc\nd' }]);
+  assert.deepEqual(validate(result.document, 7), result);
+  assert.throws(() => validate(input, 6));
+  assert.equal(scientificRichTextToEditorHtml(input, 7), '<p><strong>a<br></strong>b<br>c<br>d</p>');
+});
