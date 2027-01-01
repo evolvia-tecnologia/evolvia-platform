@@ -39,8 +39,8 @@ export function scientificRichTextToEditorHtml(input: unknown, maxText: number, 
   const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   return '<p>' + document.runs.map(run => {
     let html = escape(run.text).replace(/\r\n|\r|\n/g, '<br>');
-    if (run.italic) html = '<i>' + html + '</i>';
-    if (run.bold) html = '<strong>' + html + '</strong>';
+    if (Object.hasOwn(run, 'italic') && run.italic === true) html = '<i>' + html + '</i>';
+    if (Object.hasOwn(run, 'bold') && run.bold === true) html = '<strong>' + html + '</strong>';
     return html;
   }).join('') + '</p>';
 }
