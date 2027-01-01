@@ -22,8 +22,11 @@ export function validateScientificRichText(input: unknown, maxText: number, maxR
     // Count Unicode code points rather than UTF-16 code units.
     const text = (previousEndedWithCR ? run.text.replace(/^\n/, '') : run.text).replace(/\r\n|\r/g, '\n');
     previousEndedWithCR = run.text.endsWith('\r');
-    length += Array.from(text).length;
-    if (length > maxText) throw new Error('Scientific text limit exceeded');
+    // Reject malformed UTF-16, including surrogate pairs split across formatting runs.
+    if (/[\uD800-\uDFFF]/u.test(text)) throw new Error('Invalid scientific Unicode');
+    for (const _codePoint of text) {
+      if (++length > maxText) throw new Error('Scientific text limit exceeded');
+    }
     if (text.length) runs.push({ text, ...(run.bold === true ? { bold: true as const } : {}), ...(run.italic === true ? { italic: true as const } : {}) });
   }
   return { document: { version: 1, runs }, plainText: runs.map(run => run.text).join('') };
