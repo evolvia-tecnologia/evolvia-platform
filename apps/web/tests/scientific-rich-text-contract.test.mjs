@@ -71,3 +71,13 @@ test('hydration escapes quotes and ampersands and normalizes CRLF without enabli
   assert.throws(() => validate(input, 6));
   assert.equal(scientificRichTextToEditorHtml(input, 7), '<p><strong>a<br></strong>b<br>c<br>d</p>');
 });
+
+
+test('rejects malformed UTF-16 and split surrogate pairs', () => {
+  for (const runs of [[{ text: '\uD800' }], [{ text: '\uDC00' }], [{ text: '\uD83E', bold: true }, { text: '\uDDEC' }]]) {
+    const input = { version: 1, runs };
+    assert.throws(() => validate(input, 100), /Invalid scientific Unicode/);
+    assert.throws(() => scientificRichTextToEditorHtml(input, 100), /Invalid scientific Unicode/);
+  }
+  assert.equal(validate({ version: 1, runs: [{ text: '\uD83E\uDDEC' }] }, 1).plainText, '🧬');
+});
