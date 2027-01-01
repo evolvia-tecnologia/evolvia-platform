@@ -9,13 +9,13 @@ export function validateScientificRichText(input: unknown, maxText: number, maxR
     typeof value === 'object' && value !== null && !Array.isArray(value) &&
     (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
   if (!record(input) || Object.keys(input).some(key => key !== 'version' && key !== 'runs') ||
-      input.version !== 1 || !Array.isArray(input.runs) || input.runs.length > maxRuns) throw new Error('Invalid scientific document');
+      !Object.hasOwn(input, 'version') || !Object.hasOwn(input, 'runs') || input.version !== 1 || !Array.isArray(input.runs) || input.runs.length > maxRuns) throw new Error('Invalid scientific document');
   const runs: ScientificTextRun[] = [];
   let length = 0;
   let previousEndedWithCR = false;
   for (const run of input.runs) {
     if (!record(run) || Object.keys(run).some(key => !['text', 'bold', 'italic'].includes(key)) ||
-        typeof run.text !== 'string' || !run.text.length ||
+        !Object.hasOwn(run, 'text') || typeof run.text !== 'string' || !run.text.length ||
         (Object.hasOwn(run, 'bold') && run.bold !== true) ||
         (Object.hasOwn(run, 'italic') && run.italic !== true) ||
         /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(run.text)) throw new Error('Invalid scientific run');
@@ -27,7 +27,7 @@ export function validateScientificRichText(input: unknown, maxText: number, maxR
     for (const _codePoint of text) {
       if (++length > maxText) throw new Error('Scientific text limit exceeded');
     }
-    if (text.length) runs.push({ text, ...(run.bold === true ? { bold: true as const } : {}), ...(run.italic === true ? { italic: true as const } : {}) });
+    if (text.length) runs.push({ text, ...(Object.hasOwn(run, 'bold') && run.bold === true ? { bold: true as const } : {}), ...(Object.hasOwn(run, 'italic') && run.italic === true ? { italic: true as const } : {}) });
   }
   return { document: { version: 1, runs }, plainText: runs.map(run => run.text).join('') };
 }
