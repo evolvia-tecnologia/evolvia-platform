@@ -81,3 +81,30 @@ test('rejects malformed UTF-16 and split surrogate pairs', () => {
   }
   assert.equal(validate({ version: 1, runs: [{ text: '\uD83E\uDDEC' }] }, 1).plainText, '🧬');
 });
+
+test('requires own version, runs and text properties even with polluted Object.prototype', () => {
+  for (const [key, value, input] of [
+    ['version', 1, { runs: [] }],
+    ['runs', [], { version: 1 }],
+    ['text', 'inherited', { version: 1, runs: [{}] }],
+  ]) {
+    Object.defineProperty(Object.prototype, key, { value, configurable: true, writable: true });
+    try {
+      assert.throws(() => validate(input, 100));
+    } finally {
+      delete Object.prototype[key];
+    }
+  }
+});
+
+test('ignores inherited formatting flags rather than emitting markup', () => {
+  Object.defineProperty(Object.prototype, 'bold', { value: true, configurable: true, writable: true });
+  Object.defineProperty(Object.prototype, 'italic', { value: true, configurable: true, writable: true });
+  try {
+    const input = { version: 1, runs: [{ text: 'plain' }] };
+    assert.equal(scientificRichTextToEditorHtml(input, 5), '<p>plain</p>');
+  } finally {
+    delete Object.prototype.bold;
+    delete Object.prototype.italic;
+  }
+});
